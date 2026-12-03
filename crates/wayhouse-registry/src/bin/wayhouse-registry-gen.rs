@@ -263,11 +263,15 @@ fn main() -> Result<()> {
                 std::fs::read(&feed).with_context(|| format!("reading {}", feed.display()))?;
             let sig = std::fs::read(&signature)
                 .with_context(|| format!("reading {}", signature.display()))?;
-            let key = key
-                .as_deref()
-                .or(wayhouse_registry::RELEASE_FEED_PUBKEY)
-                .context("no release key is pinned yet; pass --key")?;
-            let parsed = wayhouse_registry::verify_release_feed(&bytes, &sig, key)?;
+            let pinned = wayhouse_registry::release_feed_keys();
+            let keys: Vec<&str> = match key.as_deref() {
+                Some(k) => vec![k],
+                None => pinned,
+            };
+            if keys.is_empty() {
+                anyhow::bail!("no release key is pinned yet; pass --key");
+            }
+            let parsed = wayhouse_registry::verify_release_feed(&bytes, &sig, &keys)?;
             println!("ok: {} releases, signature verified", parsed.releases.len());
         }
         Command::Keygen {

@@ -84,7 +84,7 @@ pub fn parse_release_feed(bytes: &[u8]) -> Result<ReleaseFeed, FeedError> {
     Ok(feed)
 }
 
-/// Check `sig` (ML-DSA signature text) over `bytes` with `key` (`wayhouse-pk1:ml-dsa-65:...`),
+/// Check `sig` (ML-DSA signature text) over `bytes` with any one of `keys` (`wayhouse-pk1:ml-dsa-65:...`),
 /// then parse. The signed claim must be [`FEED_CLAIM`].
 ///
 /// # Errors
@@ -93,11 +93,15 @@ pub fn parse_release_feed(bytes: &[u8]) -> Result<ReleaseFeed, FeedError> {
 pub fn verify_release_feed(
     bytes: &[u8],
     sig: &[u8],
-    key_text: &str,
+    key_texts: &[&str],
 ) -> Result<ReleaseFeed, FeedError> {
     let bad = |e: String| FeedError::Signature(e);
-    let key = crate::pqsig::PublicKey::decode(key_text).map_err(bad)?;
-    crate::verify::verify_claimed(&key, sig, bytes, FEED_CLAIM).map_err(bad)?;
+    let keys = key_texts
+        .iter()
+        .map(|k| crate::pqsig::PublicKey::decode(k))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(bad)?;
+    crate::verify::verify_claimed(&keys, sig, bytes, FEED_CLAIM).map_err(bad)?;
     parse_release_feed(bytes)
 }
 
@@ -248,11 +252,26 @@ mod tests {
     }
 
     #[test]
+    fn a_feed_signed_with_the_backup_key_verifies_when_both_are_pinned() {
+        let bytes = feed();
+        let (active, _) = sign(&bytes, FEED_CLAIM);
+        let (backup, sig) = sign(&bytes, FEED_CLAIM);
+        assert!(verify_release_feed(&bytes, &sig, &[&active, &backup]).is_ok());
+        assert!(verify_release_feed(&bytes, &sig, &[&backup, &active]).is_ok());
+        // Not by the active key alone, and not by a key that is neither.
+        assert!(verify_release_feed(&bytes, &sig, &[&active]).is_err());
+        let (stranger, _) = sign(&bytes, FEED_CLAIM);
+        assert!(verify_release_feed(&bytes, &sig, &[&active, &stranger]).is_err());
+        // No keys pinned verifies nothing.
+        assert!(verify_release_feed(&bytes, &sig, &[]).is_err());
+    }
+
+    #[test]
     fn a_feed_signed_with_the_key_verifies_and_anything_else_does_not() {
         let bytes = feed();
         let (key, sig) = sign(&bytes, FEED_CLAIM);
         assert_eq!(
-            verify_release_feed(&bytes, &sig, &key)
+            verify_release_feed(&bytes, &sig, &[&key])
                 .unwrap()
                 .releases
                 .len(),
@@ -262,19 +281,19 @@ mod tests {
         let mut altered = bytes.clone();
         altered[20] ^= 1;
         assert!(matches!(
-            verify_release_feed(&altered, &sig, &key),
+            verify_release_feed(&altered, &sig, &[&key]),
             Err(FeedError::Signature(_))
         ));
         // Another key.
         let (other, _) = sign(&bytes, FEED_CLAIM);
         assert!(matches!(
-            verify_release_feed(&bytes, &sig, &other),
+            verify_release_feed(&bytes, &sig, &[&other]),
             Err(FeedError::Signature(_))
         ));
         // A signature made for something else (a module claim) is not a feed signature.
         let (key2, other_sig) = sign(&bytes, "wayhouse-v1 sniffer x 1.0.0 a b");
         assert!(matches!(
-            verify_release_feed(&bytes, &other_sig, &key2),
+            verify_release_feed(&bytes, &other_sig, &[&key2]),
             Err(FeedError::Signature(_))
         ));
     }

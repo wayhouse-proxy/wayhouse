@@ -37,27 +37,38 @@ pub fn signed_claim(kind: &str, name: &str, version: &str, abi: &str, sha256: &s
     format!("wayhouse-v1 {kind} {name} {version} {abi} {sha256}")
 }
 
-/// Verify `sig` over `bytes` and that its signed claim is `claim`.
+/// Verify `sig` over `bytes` and that its signed claim is `claim`, against any one of the
+/// pinned `keys` (the active key, and the backup key once one is pinned). A signature names
+/// the key that made it, so at most one key can match. No keys, or no match, is an error:
+/// an empty slot trusts nothing.
 pub(crate) fn verify_claimed(
-    key: &crate::pqsig::PublicKey,
+    keys: &[crate::pqsig::PublicKey],
     sig: &[u8],
     bytes: &[u8],
     claim: &str,
 ) -> Result<(), String> {
-    key.verify_claimed(bytes, sig, claim)
+    let mut first_error = None;
+    for key in keys {
+        match key.verify_claimed(bytes, sig, claim) {
+            Ok(()) => return Ok(()),
+            Err(e) => first_error = first_error.or(Some(e)),
+        }
+    }
+    Err(first_error.unwrap_or_else(|| "no key is pinned to check the signature with".into()))
 }
 
 /// Check size, then sha256, then the signature, then the module itself, in that order.
 ///
 /// A signature that is present is checked whenever a key is given, and a failure is
-/// an error, never a quiet downgrade to "unsigned". No signature (or no key to check
+/// an error, never a quiet downgrade to "unsigned". It verifies against any one of
+/// `official_keys` (the active key or the pinned backup). No signature (or no key to check
 /// it with) gives `signed: false`: signatures are optional in the first cut.
 pub fn verify_artifact(
     name: &str,
     v: &VersionEntry,
     bytes: &[u8],
     signature: Option<&[u8]>,
-    official_key: Option<&crate::pqsig::PublicKey>,
+    official_keys: &[crate::pqsig::PublicKey],
 ) -> Result<Verified, VerifyError> {
     if bytes.len() as u64 != v.size {
         return Err(VerifyError::Size {
@@ -75,10 +86,10 @@ pub fn verify_artifact(
             got,
         });
     }
-    let signed = match (signature, official_key) {
-        (Some(sig), Some(key)) => {
+    let signed = match signature {
+        Some(sig) if !official_keys.is_empty() => {
             let claim = signed_claim("sniffer", name, &v.version.to_string(), &v.abi, &v.sha256);
-            verify_claimed(key, sig, bytes, &claim).map_err(VerifyError::Signature)?;
+            verify_claimed(official_keys, sig, bytes, &claim).map_err(VerifyError::Signature)?;
             true
         }
         _ => false,
@@ -201,7 +212,7 @@ mod tests {
         for (name, version) in [("other", "0.1.0"), ("demo", "9.9.9")] {
             let mut replay = e.clone();
             replay.version = version.parse().unwrap();
-            let r = verify_artifact(name, &replay, &m, Some(&sig), Some(&pk));
+            let r = verify_artifact(name, &replay, &m, Some(&sig), std::slice::from_ref(&pk));
             assert!(
                 matches!(r, Err(VerifyError::Signature(_))),
                 "{name} {version}: {r:?}"
@@ -209,7 +220,7 @@ mod tests {
         }
         // An old-format signature (no claim) no longer verifies.
         let (pk, old) = sign_claim(&m, "");
-        let r = verify_artifact("demo", &e, &m, Some(&old), Some(&pk));
+        let r = verify_artifact("demo", &e, &m, Some(&old), std::slice::from_ref(&pk));
         assert!(matches!(r, Err(VerifyError::Signature(_))), "{r:?}");
     }
 
@@ -217,7 +228,7 @@ mod tests {
     fn ok_unsigned() {
         let m = module(true, false);
         assert_eq!(
-            verify_artifact("demo", &entry_for(&m), &m, None, None),
+            verify_artifact("demo", &entry_for(&m), &m, None, &[]),
             Ok(Verified { signed: false })
         );
     }
@@ -227,7 +238,13 @@ mod tests {
         let m = module(true, false);
         let (pk, sig) = sign(&m);
         assert_eq!(
-            verify_artifact("demo", &entry_for(&m), &m, Some(&sig), Some(&pk)),
+            verify_artifact(
+                "demo",
+                &entry_for(&m),
+                &m,
+                Some(&sig),
+                std::slice::from_ref(&pk)
+            ),
             Ok(Verified { signed: true })
         );
     }
@@ -239,7 +256,7 @@ mod tests {
         let mut e = entry_for(&m);
         e.sha256 = "0".repeat(64);
         // The signature is garbage too; sha256 is checked first.
-        let r = verify_artifact("demo", &e, &m, Some(b"garbage"), Some(&pk));
+        let r = verify_artifact("demo", &e, &m, Some(b"garbage"), std::slice::from_ref(&pk));
         assert!(matches!(r, Err(VerifyError::Sha256 { .. })), "{r:?}");
     }
 
@@ -251,7 +268,7 @@ mod tests {
         let mut tampered = m.clone();
         tampered.extend_from_slice(&[0, 1, b'x']); // an extra, valid custom section
         let e = entry_for(&tampered);
-        let r = verify_artifact("demo", &e, &tampered, Some(&sig), Some(&pk));
+        let r = verify_artifact("demo", &e, &tampered, Some(&sig), std::slice::from_ref(&pk));
         assert!(matches!(r, Err(VerifyError::Signature(_))), "{r:?}");
     }
 
@@ -260,7 +277,7 @@ mod tests {
         let m = module(true, false);
         let (_, sig) = sign(&m);
         assert_eq!(
-            verify_artifact("demo", &entry_for(&m), &m, Some(&sig), None),
+            verify_artifact("demo", &entry_for(&m), &m, Some(&sig), &[]),
             Ok(Verified { signed: false })
         );
     }
@@ -270,7 +287,7 @@ mod tests {
         let m = module(true, false);
         let (pk, _) = sign(&m);
         assert_eq!(
-            verify_artifact("demo", &entry_for(&m), &m, None, Some(&pk)),
+            verify_artifact("demo", &entry_for(&m), &m, None, std::slice::from_ref(&pk)),
             Ok(Verified { signed: false })
         );
     }
@@ -280,7 +297,55 @@ mod tests {
         let m = module(true, false);
         let (pk, _) = sign(&m);
         let (_, other_sig) = sign(&m);
-        let r = verify_artifact("demo", &entry_for(&m), &m, Some(&other_sig), Some(&pk));
+        let r = verify_artifact(
+            "demo",
+            &entry_for(&m),
+            &m,
+            Some(&other_sig),
+            std::slice::from_ref(&pk),
+        );
+        assert!(matches!(r, Err(VerifyError::Signature(_))), "{r:?}");
+    }
+
+    #[test]
+    fn a_signature_by_the_backup_key_verifies_when_both_keys_are_pinned() {
+        let m = module(true, false);
+        let (active, _) = sign(&m);
+        let (backup, backup_sig) = sign(&m);
+        let e = entry_for(&m);
+        for keys in [
+            [active.clone(), backup.clone()],
+            [backup.clone(), active.clone()],
+        ] {
+            assert_eq!(
+                verify_artifact("demo", &e, &m, Some(&backup_sig), &keys),
+                Ok(Verified { signed: true })
+            );
+        }
+        // The active key alone does not vouch for the backup key's signature.
+        let r = verify_artifact(
+            "demo",
+            &e,
+            &m,
+            Some(&backup_sig),
+            std::slice::from_ref(&active),
+        );
+        assert!(matches!(r, Err(VerifyError::Signature(_))), "{r:?}");
+    }
+
+    #[test]
+    fn a_signature_by_a_key_that_is_neither_pinned_key_fails() {
+        let m = module(true, false);
+        let (active, _) = sign(&m);
+        let (backup, _) = sign(&m);
+        let (_, stranger_sig) = sign(&m);
+        let r = verify_artifact(
+            "demo",
+            &entry_for(&m),
+            &m,
+            Some(&stranger_sig),
+            &[active, backup],
+        );
         assert!(matches!(r, Err(VerifyError::Signature(_))), "{r:?}");
     }
 
@@ -290,7 +355,7 @@ mod tests {
         let mut e = entry_for(&m);
         e.size += 1;
         assert_eq!(
-            verify_artifact("demo", &e, &m, None, None),
+            verify_artifact("demo", &e, &m, None, &[]),
             Err(VerifyError::Size {
                 expected: e.size,
                 got: m.len()
@@ -301,7 +366,7 @@ mod tests {
     #[test]
     fn module_with_import_rejected() {
         let m = module(true, true);
-        let r = verify_artifact("demo", &entry_for(&m), &m, None, None);
+        let r = verify_artifact("demo", &entry_for(&m), &m, None, &[]);
         assert!(matches!(r, Err(VerifyError::Module(msg)) if msg.contains("import")));
     }
 
@@ -326,7 +391,7 @@ mod tests {
         let m = module(true, false);
         let mut e = entry_for(&m);
         e.abi = "0.2".into();
-        let r = verify_artifact("demo", &e, &m, None, None);
+        let r = verify_artifact("demo", &e, &m, None, &[]);
         assert!(matches!(r, Err(VerifyError::Module(msg)) if msg.contains("0.2")));
     }
 

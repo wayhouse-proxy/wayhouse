@@ -202,7 +202,7 @@ fn compatible(entry: &SnifferEntry, env: &Environment) -> serde_json::Value {
 /// Everything else installs unverified.
 fn version_verifiable(reg: &RegistryRef, version: &VersionEntry) -> bool {
     reg.official
-        && crate::registry_keys::official_key().is_some()
+        && !crate::registry_keys::official_keys().is_empty()
         && version.signature_url.is_some()
 }
 
@@ -454,7 +454,7 @@ async fn install(
 
     if let Err(why) = require_signature(
         &reg,
-        crate::registry_keys::official_key().is_some(),
+        !crate::registry_keys::official_keys().is_empty(),
         version,
     ) {
         return error(StatusCode::UNPROCESSABLE_ENTITY, why);
@@ -468,26 +468,22 @@ async fn install(
         Ok(b) => b,
         Err(e) => return fetch_failure(&e),
     };
-    let key = reg
-        .official
-        .then(crate::registry_keys::official_key)
-        .flatten();
+    let keys = if reg.official {
+        crate::registry_keys::official_keys()
+    } else {
+        Vec::new()
+    };
     // Only the official registry with a configured key verifies a signature, so
     // fetch it only then: a dead signature URL elsewhere must not block an install.
-    let signature = match (&version.signature_url, &key) {
-        (Some(url), Some(_)) => match state.registry_client.fetch_signature(url).await {
+    let signature = match (&version.signature_url, keys.is_empty()) {
+        (Some(url), false) => match state.registry_client.fetch_signature(url).await {
             Ok(s) => Some(s),
             Err(e) => return fetch_failure(&e),
         },
         _ => None,
     };
-    let verified = match verify_artifact(
-        &entry.name,
-        version,
-        &bytes,
-        signature.as_deref(),
-        key.as_ref(),
-    ) {
+    let verified = match verify_artifact(&entry.name, version, &bytes, signature.as_deref(), &keys)
+    {
         Ok(v) => v,
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
     };

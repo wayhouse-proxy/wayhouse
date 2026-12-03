@@ -28,5 +28,5 @@ pub use release_feed::{
     from_github_releases, newer_than, parse_release_feed, verify_release_feed, FeedError,
     ReleaseEntry, ReleaseFeed, FEED_CLAIM, FEED_SCHEMA,
 };
-pub use release_key::RELEASE_FEED_PUBKEY;
+pub use release_key::{release_feed_keys, RELEASE_FEED_BACKUP_PUBKEY, RELEASE_FEED_PUBKEY};
 pub use verify::{check_module, signed_claim, verify_artifact, AbiDecl, Verified, VerifyError};

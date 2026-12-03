@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use semver::Version;
 use serde::Serialize;
 use wayhouse_registry::release_feed::MAX_FEED_BYTES;
-use wayhouse_registry::{newer_than, verify_release_feed, ReleaseEntry, RELEASE_FEED_PUBKEY};
+use wayhouse_registry::{newer_than, release_feed_keys, verify_release_feed, ReleaseEntry};
 
 use crate::registry_client::RegistryClient;
 
@@ -87,8 +87,8 @@ impl ReleaseWatch {
     ///
     /// # Errors
     /// The signature or the feed is invalid.
-    pub fn apply(&self, feed: &[u8], sig: &[u8], key: &str, now: u64) -> Result<(), String> {
-        let parsed = verify_release_feed(feed, sig, key).map_err(|e| e.to_string())?;
+    pub fn apply(&self, feed: &[u8], sig: &[u8], keys: &[&str], now: u64) -> Result<(), String> {
+        let parsed = verify_release_feed(feed, sig, keys).map_err(|e| e.to_string())?;
         let latest = newer_than(&parsed, &self.current).map(|r: &ReleaseEntry| Latest {
             version: r.version.to_string(),
             date: r.date.clone(),
@@ -102,9 +102,10 @@ impl ReleaseWatch {
         let Some(url) = &self.url else {
             return Ok(());
         };
-        let Some(key) = RELEASE_FEED_PUBKEY else {
+        let keys = release_feed_keys();
+        if keys.is_empty() {
             return Err("no release key is pinned in this build, so no feed can be trusted".into());
-        };
+        }
         let feed = client
             .fetch_artifact(url, MAX_FEED_BYTES as u64)
             .await
@@ -113,7 +114,7 @@ impl ReleaseWatch {
             .fetch_signature(&format!("{url}.sig"))
             .await
             .map_err(|e| e.to_string())?;
-        self.apply(&feed, &sig, key, unix_now())
+        self.apply(&feed, &sig, &keys, unix_now())
     }
 
     /// Starts the daily check. Nothing runs when the feed is off.
@@ -175,13 +176,13 @@ mod tests {
         let behind = ReleaseWatch::new("0.4.0", Some("https://x".into()));
         assert_eq!(behind.status().latest, None);
         assert_eq!(behind.status().checked_at, None);
-        behind.apply(&bytes, &sig, &key, 77).unwrap();
+        behind.apply(&bytes, &sig, &[&key], 77).unwrap();
         let s = behind.status();
         assert_eq!(s.latest.unwrap().version, "0.4.1");
         assert_eq!(s.checked_at, Some(77));
 
         let current = ReleaseWatch::new("0.4.1", Some("https://x".into()));
-        current.apply(&bytes, &sig, &key, 1).unwrap();
+        current.apply(&bytes, &sig, &[&key], 1).unwrap();
         assert_eq!(current.status().latest, None);
         assert!(current.status().checked_at.is_some());
     }
@@ -191,12 +192,12 @@ mod tests {
         let bytes = feed(&["0.4.1"]);
         let (key, sig) = sign(&bytes);
         let w = ReleaseWatch::new("0.4.0", Some("https://x".into()));
-        w.apply(&bytes, &sig, &key, 1).unwrap();
+        w.apply(&bytes, &sig, &[&key], 1).unwrap();
         // Altered bytes, and a feed signed by another key: both refused, last answer kept.
         let altered = feed(&["9.9.9"]);
-        assert!(w.apply(&altered, &sig, &key, 2).is_err());
+        assert!(w.apply(&altered, &sig, &[&key], 2).is_err());
         let (other_key, _) = sign(&bytes);
-        assert!(w.apply(&bytes, &sig, &other_key, 3).is_err());
+        assert!(w.apply(&bytes, &sig, &[&other_key], 3).is_err());
         let s = w.status();
         assert_eq!(s.latest.unwrap().version, "0.4.1");
         assert_eq!(s.checked_at, Some(1));
