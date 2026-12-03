@@ -136,17 +136,42 @@ mod tests {
         );
     }
 
-    /// Routes the source scan below cannot see or must not list.
+    /// The exact paths the source scan below cannot pair up, each with the reason. A path is
+    /// listed whole, never by prefix, so a literal route added next to one of them is still checked.
+    const OUTSIDE_THE_SCAN: &[&str] = &[
+        // The Raft replicas' own calls: in the sources, not part of the public API.
+        "/raft/append",
+        "/raft/plugin-blob/{sha256}",
+        "/raft/plugin-hook/{id}",
+        "/raft/plugin-secret",
+        "/raft/pre-ha",
+        "/raft/snapshot",
+        "/raft/vote",
+        "/raft/whoami",
+        // Registered from a base path or a loop at run time (`format!("{base}/{{name}}")`), so no
+        // `.route("...")` literal exists to find. `peers/api.rs`, `registry.rs`, `ui_data/api.rs`.
+        "/peers",
+        "/peers/subscribe",
+        "/peers/{name}",
+        "/proxy-peers",
+        "/proxy-peers/subscribe",
+        "/proxy-peers/{name}",
+        "/ui/dashboards",
+        "/ui/dashboards/{name}",
+        "/ui/defaults",
+        "/ui/filters",
+        "/ui/filters/{name}",
+        "/ui/layout",
+        "/ui/node-tags",
+        "/ui/node-tags/{name}",
+        "/ui/themes",
+        "/ui/themes/{name}",
+        // Served by `wayhouse_http::metrics::router`.
+        "/metrics",
+    ];
+
     fn outside_the_scan(path: &str) -> bool {
-        // The Raft replicas' own calls are not part of the public API.
-        path.starts_with("/raft/")
-            // Built from a base path at run time (`format!("{base}/{{name}}")`, loops over
-            // kinds), so no `.route("...")` literal exists to find.
-            || path == "/peers" || path.starts_with("/peers/")
-            || path == "/proxy-peers" || path.starts_with("/proxy-peers/")
-            || path.starts_with("/ui/")
-            // Served by `wayhouse_http::metrics::router`.
-            || path == "/metrics"
+        OUTSIDE_THE_SCAN.contains(&path)
     }
 
     /// The text of the balanced `(...)` group that opens at `open`.
@@ -194,7 +219,7 @@ mod tests {
                 let Some(rest) = call.strip_prefix('(').map(str::trim_start) else {
                     continue;
                 };
-                // A path that is not a literal is covered by `outside_the_scan`.
+                // A path that is not a literal is listed in `OUTSIDE_THE_SCAN`.
                 let Some(rest) = rest.strip_prefix('"') else {
                     continue;
                 };
@@ -215,7 +240,10 @@ mod tests {
 
     /// The router and the description agree: every route the sources register is described, and
     /// every described route is registered. A route that cannot be found by reading the sources is
-    /// listed in `outside_the_scan`.
+    /// listed in `OUTSIDE_THE_SCAN`.
+    ///
+    /// The scan reads `.route("literal", get(..).post(..))` calls outside `#[cfg(test)] mod`s; a
+    /// route registered any other way must be listed there or it fails this test.
     #[test]
     fn the_spec_matches_the_routes_in_the_sources() {
         let served = routes_in_the_sources();
