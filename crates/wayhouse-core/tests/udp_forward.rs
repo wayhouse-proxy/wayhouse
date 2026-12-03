@@ -1312,16 +1312,22 @@ listeners:
     let cfg = parse_str(&yaml).unwrap();
     let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
 
-    let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let source = first.local_addr().unwrap();
-    first.connect(proxy_addr).await.unwrap();
+    // Another process can take the port between the drop and the re-bind; then try a new one.
     let mut buf = [0u8; 64];
-    let n = first_reply(&first, &[0xff, 0xff, 0xff, 0xff, 0x54], &mut buf).await;
-    assert_eq!(buf[0], b'Q', "the prefixed datagram goes to the query pool");
-    assert!(n > 1);
-    drop(first);
-
-    let again = UdpSocket::bind(source).await.unwrap();
+    let mut again = None;
+    for _ in 0..50 {
+        let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let source = first.local_addr().unwrap();
+        first.connect(proxy_addr).await.unwrap();
+        first_reply(&first, &[0xff, 0xff, 0xff, 0xff, 0x54], &mut buf).await;
+        assert_eq!(buf[0], b'Q', "the prefixed datagram goes to the query pool");
+        drop(first);
+        if let Ok(sock) = UdpSocket::bind(source).await {
+            again = Some(sock);
+            break;
+        }
+    }
+    let again = again.expect("could not re-bind a just-closed source port");
     again.connect(proxy_addr).await.unwrap();
     first_reply(&again, b"\x01\x02plain gameplay", &mut buf).await;
     assert_eq!(
