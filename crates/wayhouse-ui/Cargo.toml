@@ -37,7 +37,7 @@ serde_norway.workspace = true
 argon2 = "0.6.0"
 zeroize = "1"
 wayhouse-registry = { path = "../wayhouse-registry" }
-utoipa = "6"
+utoipa.workspace = true
 sha2.workspace = true
 wayhouse-plugin-abi = { path = "../wayhouse-plugin-abi" }
 wayhouse-sniffer-abi = { path = "../wayhouse-sniffer-abi" }

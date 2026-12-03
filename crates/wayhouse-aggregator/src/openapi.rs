@@ -4,6 +4,8 @@
 //! small `…Doc` type that lists them; [`openapi`] merges those into one document.
 //! `docs/reference/openapi/aggregator.json` is the checked-in rendering the docs site is built
 //! from, and the test `the_checked_in_spec_is_current` fails when it is stale.
+//! `the_spec_matches_the_router` fails when a route is served without a description or the
+//! other way round.
 
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -104,5 +106,114 @@ mod tests {
             "{} is out of date; run `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-aggregator openapi` and commit it",
             path.display()
         );
+    }
+
+    /// The router and the description agree: every described route exists, and no route exists
+    /// that is not described.
+    #[tokio::test]
+    async fn the_spec_matches_the_router() {
+        use axum::body::Body;
+        use axum::http::{Method, Request, StatusCode};
+        use tower::ServiceExt;
+
+        let store = std::sync::Arc::new(crate::ingest::IngestStore::new());
+        let app = crate::api::router(crate::api::AppState::new(store));
+        let send = |method: &str, path: String| {
+            let app = app.clone();
+            let method: Method = method.parse().unwrap();
+            async move {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    // `/ingest` is behind the protocol gate, which answers before the router
+                    // can tell a missing method from a present one.
+                    .header(
+                        wayhouse_http::protocol::HEADER,
+                        wayhouse_http::protocol::ProtocolVersion::CURRENT.to_string(),
+                    )
+                    .body(Body::empty())
+                    .unwrap();
+                let resp = app.oneshot(req).await.unwrap();
+                let status = resp.status();
+                // Read a body only for a 404: `/fleet/subscribe` streams and never ends.
+                let empty = status == StatusCode::NOT_FOUND
+                    && axum::body::to_bytes(resp.into_body(), 1 << 20)
+                        .await
+                        .unwrap()
+                        .is_empty();
+                // An unmatched route answers 404 with no body; a handler's own 404 carries one.
+                status == StatusCode::METHOD_NOT_ALLOWED || empty
+            }
+        };
+        let fill = |path: &str| {
+            let mut out = String::new();
+            let mut in_param = false;
+            for c in path.chars() {
+                match c {
+                    '{' => {
+                        in_param = true;
+                        out.push('x');
+                    }
+                    '}' => in_param = false,
+                    _ if !in_param => out.push(c),
+                    _ => {}
+                }
+            }
+            out
+        };
+
+        let doc = super::openapi_json();
+        let mut described = std::collections::BTreeSet::new();
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            for method in item.as_object().unwrap().keys() {
+                described.insert((method.to_uppercase(), path.clone()));
+            }
+        }
+        for (method, path) in &described {
+            // Served by `serve.rs`, outside `api::router`.
+            if path == "/healthz" || path == "/metrics" {
+                continue;
+            }
+            assert!(
+                !send(method, fill(path)).await,
+                "{method} {path} is described but the router has no such route"
+            );
+        }
+        // The other direction: no method on a described path is served without being described.
+        let paths: std::collections::BTreeSet<&String> = described.iter().map(|(_, p)| p).collect();
+        for path in paths {
+            if path == "/healthz" || path == "/metrics" {
+                continue;
+            }
+            for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+                if !send(method, fill(path)).await {
+                    assert!(
+                        described.contains(&(method.to_string(), path.clone())),
+                        "{method} {path} is served but not described"
+                    );
+                }
+            }
+        }
+        // And no route path in the sources is left out of the description.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let file = entry.unwrap().path();
+            if file.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).unwrap();
+            let code = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+            for part in code.split(".route(").skip(1) {
+                let Some(rest) = part.trim_start().strip_prefix('"') else {
+                    continue;
+                };
+                let path = &rest[..rest.find('"').unwrap()];
+                assert!(
+                    doc["paths"].get(path).is_some(),
+                    "{} serves {path}, which the spec does not describe",
+                    file.display()
+                );
+            }
+        }
     }
 }

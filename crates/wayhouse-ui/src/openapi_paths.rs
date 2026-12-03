@@ -130,7 +130,7 @@ async fn get_openapi_json() {}
 #[utoipa::path(
     get, path = "/api/fleet/pools", tag = "Fleet",
     summary = "Pools and backends of every instance",
-    description = "Forwards to the aggregator's `GET /fleet/pools` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/pools` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -147,7 +147,7 @@ async fn get_api_fleet_pools() {}
 #[utoipa::path(
     get, path = "/api/fleet/sessions", tag = "Fleet",
     summary = "Session counts of every instance",
-    description = "Forwards to the aggregator's `GET /fleet/sessions` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/sessions` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -164,7 +164,7 @@ async fn get_api_fleet_sessions() {}
 #[utoipa::path(
     get, path = "/api/fleet/healthz", tag = "Fleet",
     summary = "When each instance was last heard from",
-    description = "Forwards to the aggregator's `GET /fleet/healthz` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/healthz` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -181,7 +181,7 @@ async fn get_api_fleet_healthz() {}
 #[utoipa::path(
     get, path = "/api/fleet/features", tag = "Fleet",
     summary = "How each feature flag stands across the fleet",
-    description = "Forwards to the aggregator's `GET /fleet/features` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/features` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -198,7 +198,7 @@ async fn get_api_fleet_features() {}
 #[utoipa::path(
     get, path = "/api/fleet/stats", tag = "Fleet",
     summary = "Rates and gauges over time",
-    description = "Forwards to the aggregator's `GET /fleet/stats` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The `range` query goes along unchanged and the aggregator validates it.",
+    description = "Forwards to the aggregator's `GET /fleet/stats` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The `range` query goes along unchanged and the aggregator validates it.",
     security(("session" = [])),
     params(
         ("range" = Option<String>, Query, description = "`5m`, `15m` (default) or `1h`.", example = "15m")
@@ -271,7 +271,7 @@ async fn post_api_fleet_nodes_resolve() {}
 #[utoipa::path(
     get, path = "/api/fleet/nodes/{instance}/pools", tag = "Fleet",
     summary = "Pools and backends of one instance",
-    description = "Forwards to the aggregator's `GET /fleet/nodes/{instance}/pools` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/nodes/{instance}/pools` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     params(
         ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1")
@@ -291,7 +291,7 @@ async fn get_api_fleet_nodes_by_instance_pools() {}
 #[utoipa::path(
     get, path = "/api/fleet/instances/{instance}/sniffers", tag = "Fleet",
     summary = "List one instance's sniffer modules",
-    description = "Forwards to the aggregator's `GET /fleet/instances/{instance}/sniffers` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+    description = "Forwards to the aggregator's `GET /fleet/instances/{instance}/sniffers` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
     security(("session" = [])),
     params(
         ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1")
@@ -311,7 +311,7 @@ async fn get_api_fleet_instances_by_instance_sniffers() {}
 #[utoipa::path(
     post, path = "/api/fleet/instances/{instance}/drain", tag = "Fleet",
     summary = "Take an instance out of rotation",
-    description = "Forwards to the aggregator's `POST /fleet/instances/{instance}/drain` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/instances/{instance}/drain` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1")
@@ -331,7 +331,7 @@ async fn post_api_fleet_instances_by_instance_drain() {}
 #[utoipa::path(
     post, path = "/api/fleet/instances/{instance}/undrain", tag = "Fleet",
     summary = "Put an instance back into rotation",
-    description = "Forwards to the aggregator's `POST /fleet/instances/{instance}/undrain` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/instances/{instance}/undrain` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1")
@@ -351,7 +351,7 @@ async fn post_api_fleet_instances_by_instance_undrain() {}
 #[utoipa::path(
     post, path = "/api/fleet/pools/{pool}/backends", tag = "Fleet",
     summary = "Add a backend to a pool everywhere",
-    description = "Forwards to the aggregator's `POST /fleet/pools/{pool}/backends` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/pools/{pool}/backends` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("pool" = String, Path, description = "The pool's name.", example = "survival")
@@ -372,7 +372,7 @@ async fn post_api_fleet_pools_by_pool_backends() {}
 #[utoipa::path(
     patch, path = "/api/fleet/pools/{pool}/backends/{addr}", tag = "Fleet",
     summary = "Set a backend's operator state everywhere",
-    description = "Forwards to the aggregator's `PATCH /fleet/pools/{pool}/backends/{addr}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `PATCH /fleet/pools/{pool}/backends/{addr}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("pool" = String, Path, description = "The pool's name.", example = "survival"),
@@ -394,7 +394,7 @@ async fn patch_api_fleet_pools_by_pool_backends_by_addr() {}
 #[utoipa::path(
     delete, path = "/api/fleet/pools/{pool}/backends/{addr}", tag = "Fleet",
     summary = "Remove a backend from a pool everywhere",
-    description = "Forwards to the aggregator's `DELETE /fleet/pools/{pool}/backends/{addr}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `DELETE /fleet/pools/{pool}/backends/{addr}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("pool" = String, Path, description = "The pool's name.", example = "survival"),
@@ -415,7 +415,7 @@ async fn delete_api_fleet_pools_by_pool_backends_by_addr() {}
 #[utoipa::path(
     post, path = "/api/fleet/route-hint", tag = "Fleet",
     summary = "Push a route hint to every instance",
-    description = "Forwards to the aggregator's `POST /fleet/route-hint` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/route-hint` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     request_body(content = serde_json::Value, content_type = "application/json", description = "`{\"src_ip\", \"pool\", \"ttl_sec\"}`."),
     responses(
@@ -433,7 +433,7 @@ async fn post_api_fleet_route_hint() {}
 #[utoipa::path(
     post, path = "/api/fleet/sniffers", tag = "Fleet",
     summary = "Upload a sniffer module to every instance",
-    description = "Forwards to the aggregator's `POST /fleet/sniffers` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The body is the raw `.wasm` module (up to 8 MiB); the answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/sniffers` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The body is the raw `.wasm` module (up to 8 MiB); the answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("name" = String, Query, description = "The module's name.", example = "minecraft")
@@ -454,7 +454,7 @@ async fn post_api_fleet_sniffers() {}
 #[utoipa::path(
     delete, path = "/api/fleet/sniffers/{name}", tag = "Fleet",
     summary = "Remove a sniffer module everywhere",
-    description = "Forwards to the aggregator's `DELETE /fleet/sniffers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `DELETE /fleet/sniffers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -474,7 +474,7 @@ async fn delete_api_fleet_sniffers_by_name() {}
 #[utoipa::path(
     post, path = "/api/fleet/sniffers/{name}/rollback", tag = "Fleet",
     summary = "Roll a sniffer module back everywhere",
-    description = "Forwards to the aggregator's `POST /fleet/sniffers/{name}/rollback` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+    description = "Forwards to the aggregator's `POST /fleet/sniffers/{name}/rollback` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -558,7 +558,7 @@ async fn post_api_fleet_node_tags_prune() {}
 #[utoipa::path(
     get, path = "/api/config", tag = "Configuration",
     summary = "The current config",
-    description = "Forwards to the controller's `GET /config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The config is read from the controller with the inline secrets scrubbed (`settings.admin.auth_token`, `settings.gossip.psk`) for a viewer or operator; an admin gets them. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+    description = "Forwards to the controller's `GET /config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The config is read from the controller with the inline secrets scrubbed (`settings.admin.auth_token`, `settings.gossip.psk`) for a viewer or operator; an admin gets them. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -575,7 +575,7 @@ async fn get_api_config() {}
 #[utoipa::path(
     get, path = "/api/config/schema", tag = "Configuration",
     summary = "The JSON Schema of the config",
-    description = "Forwards to the controller's `GET /config/schema` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The schema the config editor validates against. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+    description = "Forwards to the controller's `GET /config/schema` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The schema the config editor validates against. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -592,7 +592,7 @@ async fn get_api_config_schema() {}
 #[utoipa::path(
     get, path = "/api/config/revisions", tag = "Configuration",
     summary = "List config revisions",
-    description = "Forwards to the controller's `GET /config/revisions` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /config/revisions` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -609,7 +609,7 @@ async fn get_api_config_revisions() {}
 #[utoipa::path(
     get, path = "/api/config/revisions/{revision}", tag = "Configuration",
     summary = "Read one config revision",
-    description = "Forwards to the controller's `GET /config/revisions/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator, as for the current config.",
+    description = "Forwards to the controller's `GET /config/revisions/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator, as for the current config.",
     security(("session" = [])),
     params(
         ("revision" = String, Path, description = "The revision number.", example = "7")
@@ -629,7 +629,7 @@ async fn get_api_config_revisions_by_revision() {}
 #[utoipa::path(
     get, path = "/api/config/revisions/{revision}/diff", tag = "Configuration",
     summary = "Diff a revision against another",
-    description = "Forwards to the controller's `GET /config/revisions/{revision}/diff` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator. Only `against` is forwarded from the query.",
+    description = "Forwards to the controller's `GET /config/revisions/{revision}/diff` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator. Only `against` is forwarded from the query.",
     security(("session" = [])),
     params(
         ("revision" = String, Path, description = "The revision number.", example = "7"),
@@ -650,7 +650,7 @@ async fn get_api_config_revisions_by_revision_diff() {}
 #[utoipa::path(
     get, path = "/api/config/pending", tag = "Configuration",
     summary = "The revision on trial",
-    description = "Forwards to the controller's `GET /config/pending` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The revision awaiting confirmation, with its remaining time.",
+    description = "Forwards to the controller's `GET /config/pending` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The revision awaiting confirmation, with its remaining time.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -667,7 +667,7 @@ async fn get_api_config_pending() {}
 #[utoipa::path(
     post, path = "/api/config", tag = "Configuration",
     summary = "Submit a config",
-    description = "Forwards to the controller's `POST /config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The body is the config as raw YAML text and is forwarded byte for byte. Of the query only `base`, `stage`, `group` and `confirm_within` are forwarded; the controller's `409` for a stale `base` passes through untouched. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The body is the config as raw YAML text and is forwarded byte for byte. Of the query only `base`, `stage`, `group` and `confirm_within` are forwarded; the controller's `409` for a stale `base` passes through untouched. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("base" = Option<u64>, Query, description = "The revision the edit is based on; a newer head is refused.", example = 6),
@@ -691,7 +691,7 @@ async fn post_api_config() {}
 #[utoipa::path(
     post, path = "/api/config/validate", tag = "Configuration",
     summary = "Validate a config",
-    description = "Forwards to the controller's `POST /config/validate` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Nothing is stored. It is a read on the controller but admin-only here, because it is the editor's save-time check. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+    description = "Forwards to the controller's `POST /config/validate` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Nothing is stored. It is a read on the controller but admin-only here, because it is the editor's save-time check. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
     security(("session" = [])),
     request_body(content = String, content_type = "text/plain", description = "The config as YAML."),
     responses(
@@ -709,7 +709,7 @@ async fn post_api_config_validate() {}
 #[utoipa::path(
     post, path = "/api/config/rollback/{revision}", tag = "Configuration",
     summary = "Roll back to a revision",
-    description = "Forwards to the controller's `POST /config/rollback/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /config/rollback/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("revision" = String, Path, description = "The revision number.", example = "7")
@@ -729,7 +729,7 @@ async fn post_api_config_rollback_by_revision() {}
 #[utoipa::path(
     post, path = "/api/config/promote/{revision}", tag = "Configuration",
     summary = "Promote a staged revision",
-    description = "Forwards to the controller's `POST /config/promote/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /config/promote/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("revision" = String, Path, description = "The revision number.", example = "7")
@@ -749,7 +749,7 @@ async fn post_api_config_promote_by_revision() {}
 #[utoipa::path(
     post, path = "/api/config/confirm/{revision}", tag = "Configuration",
     summary = "Confirm a revision on trial",
-    description = "Forwards to the controller's `POST /config/confirm/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /config/confirm/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("revision" = String, Path, description = "The revision number.", example = "7")
@@ -769,7 +769,7 @@ async fn post_api_config_confirm_by_revision() {}
 #[utoipa::path(
     post, path = "/api/config/revert", tag = "Configuration",
     summary = "Revert the revision on trial now",
-    description = "Forwards to the controller's `POST /config/revert` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Only the `revision` query value is forwarded. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /config/revert` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Only the `revision` query value is forwarded. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("revision" = Option<u64>, Query, description = "The trial the operator saw; the revert applies only to it.", example = 7)
@@ -789,7 +789,7 @@ async fn post_api_config_revert() {}
 #[utoipa::path(
     get, path = "/api/tunnel/addresses", tag = "Tunnel and enrollment",
     summary = "The tunnel address table",
-    description = "Forwards to the controller's `GET /tunnel/addresses` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /tunnel/addresses` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -806,7 +806,7 @@ async fn get_api_tunnel_addresses() {}
 #[utoipa::path(
     delete, path = "/api/tunnel/origins/{name}", tag = "Tunnel and enrollment",
     summary = "Release an origin's tunnel address",
-    description = "Forwards to the controller's `DELETE /peers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /peers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -826,7 +826,7 @@ async fn delete_api_tunnel_origins_by_name() {}
 #[utoipa::path(
     delete, path = "/api/tunnel/proxies/{name}", tag = "Tunnel and enrollment",
     summary = "Release a proxy's tunnel address",
-    description = "Forwards to the controller's `DELETE /proxy-peers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /proxy-peers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -846,7 +846,7 @@ async fn delete_api_tunnel_proxies_by_name() {}
 #[utoipa::path(
     post, path = "/api/tunnel/origins/{name}/psk/rotate", tag = "Tunnel and enrollment",
     summary = "Rotate an origin's tunnel key",
-    description = "Forwards to the controller's `POST /peers/{name}/psk/rotate` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /peers/{name}/psk/rotate` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -886,7 +886,7 @@ async fn post_api_enrollments() {}
 #[utoipa::path(
     get, path = "/api/enrollments", tag = "Tunnel and enrollment",
     summary = "List enrollment codes",
-    description = "Forwards to the controller's `GET /enrollments` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Codes with their state, never the code itself.",
+    description = "Forwards to the controller's `GET /enrollments` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Codes with their state, never the code itself.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -903,7 +903,7 @@ async fn get_api_enrollments() {}
 #[utoipa::path(
     delete, path = "/api/enrollments/{id}", tag = "Tunnel and enrollment",
     summary = "Revoke an enrollment code",
-    description = "Forwards to the controller's `DELETE /enrollments/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Revokes a code, spent or not. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /enrollments/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Revokes a code, spent or not. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The code's id.", example = "0123abcd")
@@ -923,7 +923,7 @@ async fn delete_api_enrollments_by_id() {}
 #[utoipa::path(
     get, path = "/api/plugins", tag = "Plugins",
     summary = "List plugin installs",
-    description = "Forwards to the controller's `GET /plugins` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugins` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -940,7 +940,7 @@ async fn get_api_plugins() {}
 #[utoipa::path(
     get, path = "/api/plugin-routes", tag = "Plugins",
     summary = "The routes plugins have set",
-    description = "Forwards to the controller's `GET /plugin-routes` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugin-routes` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -957,7 +957,7 @@ async fn get_api_plugin_routes() {}
 #[utoipa::path(
     get, path = "/api/plugins/{id}", tag = "Plugins",
     summary = "Read one plugin install",
-    description = "Forwards to the controller's `GET /plugins/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugins/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -977,7 +977,7 @@ async fn get_api_plugins_by_id() {}
 #[utoipa::path(
     get, path = "/api/plugins/{id}/status", tag = "Plugins",
     summary = "A plugin's status",
-    description = "Forwards to the controller's `GET /plugins/{id}/status` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugins/{id}/status` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -997,7 +997,7 @@ async fn get_api_plugins_by_id_status() {}
 #[utoipa::path(
     post, path = "/api/plugins/modules", tag = "Plugins",
     summary = "Upload a plugin module",
-    description = "Forwards to the controller's `POST /plugins/modules` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The module bytes (up to 8 MiB) go through untouched; the controller inspects and stores them. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins/modules` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The module bytes (up to 8 MiB) go through untouched; the controller inspects and stores them. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The `.wasm` module."),
     responses(
@@ -1015,7 +1015,7 @@ async fn post_api_plugins_modules() {}
 #[utoipa::path(
     post, path = "/api/plugins", tag = "Plugins",
     summary = "Install a plugin",
-    description = "Forwards to the controller's `POST /plugins` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     request_body(content = serde_json::Value, content_type = "application/json", description = "The install request."),
     responses(
@@ -1033,7 +1033,7 @@ async fn post_api_plugins() {}
 #[utoipa::path(
     delete, path = "/api/plugins/{id}", tag = "Plugins",
     summary = "Remove a plugin install",
-    description = "Forwards to the controller's `DELETE /plugins/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /plugins/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1053,7 +1053,7 @@ async fn delete_api_plugins_by_id() {}
 #[utoipa::path(
     post, path = "/api/plugins/{id}/enable", tag = "Plugins",
     summary = "Enable a plugin",
-    description = "Forwards to the controller's `POST /plugins/{id}/enable` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins/{id}/enable` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1073,7 +1073,7 @@ async fn post_api_plugins_by_id_enable() {}
 #[utoipa::path(
     post, path = "/api/plugins/{id}/disable", tag = "Plugins",
     summary = "Disable a plugin",
-    description = "Forwards to the controller's `POST /plugins/{id}/disable` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins/{id}/disable` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1093,7 +1093,7 @@ async fn post_api_plugins_by_id_disable() {}
 #[utoipa::path(
     put, path = "/api/plugins/{id}/config", tag = "Plugins",
     summary = "Replace a plugin's options",
-    description = "Forwards to the controller's `PUT /plugins/{id}/config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 80 KiB (the controller caps the config at 64 KiB). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /plugins/{id}/config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 80 KiB (the controller caps the config at 64 KiB). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1114,7 +1114,7 @@ async fn put_api_plugins_by_id_config() {}
 #[utoipa::path(
     get, path = "/api/plugins/file/plan", tag = "Plugins",
     summary = "Dry-run the plugins file",
-    description = "Forwards to the controller's `GET /plugins/file/plan` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugins/file/plan` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1131,7 +1131,7 @@ async fn get_api_plugins_file_plan() {}
 #[utoipa::path(
     post, path = "/api/plugins/{id}/webhook", tag = "Plugins",
     summary = "Enable a plugin's webhook",
-    description = "Forwards to the controller's `POST /plugins/{id}/webhook` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins/{id}/webhook` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1151,7 +1151,7 @@ async fn post_api_plugins_by_id_webhook() {}
 #[utoipa::path(
     delete, path = "/api/plugins/{id}/webhook", tag = "Plugins",
     summary = "Revoke a plugin's webhook",
-    description = "Forwards to the controller's `DELETE /plugins/{id}/webhook` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /plugins/{id}/webhook` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1171,7 +1171,7 @@ async fn delete_api_plugins_by_id_webhook() {}
 #[utoipa::path(
     get, path = "/api/secrets", tag = "Secrets and keys",
     summary = "List cluster secrets",
-    description = "Forwards to the controller's `GET /secrets` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Names only, never values.",
+    description = "Forwards to the controller's `GET /secrets` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Names only, never values.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1188,7 +1188,7 @@ async fn get_api_secrets() {}
 #[utoipa::path(
     put, path = "/api/secrets/{name}", tag = "Secrets and keys",
     summary = "Set a cluster secret",
-    description = "Forwards to the controller's `PUT /secrets/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value rides in the body to the controller, which seals it; the console never logs or keeps it. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /secrets/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value rides in the body to the controller, which seals it; the console never logs or keeps it. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -1209,7 +1209,7 @@ async fn put_api_secrets_by_name() {}
 #[utoipa::path(
     delete, path = "/api/secrets/{name}", tag = "Secrets and keys",
     summary = "Delete a cluster secret",
-    description = "Forwards to the controller's `DELETE /secrets/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /secrets/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -1229,7 +1229,7 @@ async fn delete_api_secrets_by_name() {}
 #[utoipa::path(
     get, path = "/api/plugins/{id}/secrets", tag = "Secrets and keys",
     summary = "List a plugin's secret slots",
-    description = "Forwards to the controller's `GET /plugins/{id}/secrets` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /plugins/{id}/secrets` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd")
@@ -1249,7 +1249,7 @@ async fn get_api_plugins_by_id_secrets() {}
 #[utoipa::path(
     put, path = "/api/plugins/{id}/secrets/{slot}", tag = "Secrets and keys",
     summary = "Set a plugin secret",
-    description = "Forwards to the controller's `PUT /plugins/{id}/secrets/{slot}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value is forwarded and never logged or echoed. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /plugins/{id}/secrets/{slot}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value is forwarded and never logged or echoed. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd"),
@@ -1271,7 +1271,7 @@ async fn put_api_plugins_by_id_secrets_by_slot() {}
 #[utoipa::path(
     delete, path = "/api/plugins/{id}/secrets/{slot}", tag = "Secrets and keys",
     summary = "Delete a plugin secret",
-    description = "Forwards to the controller's `DELETE /plugins/{id}/secrets/{slot}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /plugins/{id}/secrets/{slot}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("id" = String, Path, description = "The id.", example = "0123abcd"),
@@ -1292,7 +1292,7 @@ async fn delete_api_plugins_by_id_secrets_by_slot() {}
 #[utoipa::path(
     get, path = "/api/plugins/secrets/keys", tag = "Secrets and keys",
     summary = "The secret key ids each node holds",
-    description = "Forwards to the controller's `GET /plugins/secrets/keys` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Key ids only, never key material.",
+    description = "Forwards to the controller's `GET /plugins/secrets/keys` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Key ids only, never key material.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1309,7 +1309,7 @@ async fn get_api_plugins_secrets_keys() {}
 #[utoipa::path(
     post, path = "/api/plugins/secrets/rewrap", tag = "Secrets and keys",
     summary = "Re-encrypt plugin secrets under the active key",
-    description = "Forwards to the controller's `POST /plugins/secrets/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /plugins/secrets/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1326,7 +1326,7 @@ async fn post_api_plugins_secrets_rewrap() {}
 #[utoipa::path(
     post, path = "/api/acme/rewrap", tag = "Secrets and keys",
     summary = "Re-encrypt the ACME keys under the active key",
-    description = "Forwards to the controller's `POST /acme/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. A controller without ACME answers `404`. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /acme/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. A controller without ACME answers `404`. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1343,7 +1343,7 @@ async fn post_api_acme_rewrap() {}
 #[utoipa::path(
     post, path = "/api/secrets/rewrap", tag = "Secrets and keys",
     summary = "Re-encrypt cluster secrets under the active key",
-    description = "Forwards to the controller's `POST /secrets/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /secrets/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1360,7 +1360,7 @@ async fn post_api_secrets_rewrap() {}
 #[utoipa::path(
     get, path = "/api/acme/sites", tag = "Certificates",
     summary = "List ACME sites",
-    description = "Forwards to the controller's `GET /acme/sites` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /acme/sites` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1377,7 +1377,7 @@ async fn get_api_acme_sites() {}
 #[utoipa::path(
     get, path = "/api/acme/gateways", tag = "Certificates",
     summary = "List ACME gateways",
-    description = "Forwards to the controller's `GET /acme/gateways` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /acme/gateways` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1394,7 +1394,7 @@ async fn get_api_acme_gateways() {}
 #[utoipa::path(
     get, path = "/api/acme/account", tag = "Certificates",
     summary = "The ACME account",
-    description = "Forwards to the controller's `GET /acme/account` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /acme/account` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1411,7 +1411,7 @@ async fn get_api_acme_account() {}
 #[utoipa::path(
     put, path = "/api/acme/sites/{name}", tag = "Certificates",
     summary = "Create or replace an ACME site",
-    description = "Forwards to the controller's `PUT /acme/sites/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 64 KiB. The console logs one line per ACME write, naming the user and the site. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /acme/sites/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 64 KiB. The console logs one line per ACME write, naming the user and the site. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -1432,7 +1432,7 @@ async fn put_api_acme_sites_by_name() {}
 #[utoipa::path(
     delete, path = "/api/acme/sites/{name}", tag = "Certificates",
     summary = "Remove an ACME site",
-    description = "Forwards to the controller's `DELETE /acme/sites/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Removes the site, its certificates and its retry state. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /acme/sites/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Removes the site, its certificates and its retry state. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -1452,7 +1452,7 @@ async fn delete_api_acme_sites_by_name() {}
 #[utoipa::path(
     post, path = "/api/acme/gateways", tag = "Certificates",
     summary = "Register an ACME gateway",
-    description = "Forwards to the controller's `POST /acme/gateways` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The answer carries the gateway's token, once, and is passed through without being logged. At most 1 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /acme/gateways` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The answer carries the gateway's token, once, and is passed through without being logged. At most 1 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     request_body(content = serde_json::Value, content_type = "application/json", description = "The gateway's name."),
     responses(
@@ -1470,7 +1470,7 @@ async fn post_api_acme_gateways() {}
 #[utoipa::path(
     delete, path = "/api/acme/gateways/{name}", tag = "Certificates",
     summary = "Revoke an ACME gateway",
-    description = "Forwards to the controller's `DELETE /acme/gateways/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Its token answers `401` at once. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /acme/gateways/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Its token answers `401` at once. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The name.", example = "panel")
@@ -1490,7 +1490,7 @@ async fn delete_api_acme_gateways_by_name() {}
 #[utoipa::path(
     get, path = "/api/features", tag = "Feature flags",
     summary = "The effective feature flags",
-    description = "Forwards to the controller's `GET /features` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /features` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1507,7 +1507,7 @@ async fn get_api_features() {}
 #[utoipa::path(
     get, path = "/api/features/overrides", tag = "Feature flags",
     summary = "The feature overrides",
-    description = "Forwards to the controller's `GET /features/overrides` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /features/overrides` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1524,7 +1524,7 @@ async fn get_api_features_overrides() {}
 #[utoipa::path(
     put, path = "/api/features/overrides/{name}", tag = "Feature flags",
     summary = "Set a feature override",
-    description = "Forwards to the controller's `PUT /features/overrides/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 8 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /features/overrides/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 8 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The flag's name.", example = "panel")
@@ -1545,7 +1545,7 @@ async fn put_api_features_overrides_by_name() {}
 #[utoipa::path(
     delete, path = "/api/features/overrides/{name}", tag = "Feature flags",
     summary = "Clear a feature override",
-    description = "Forwards to the controller's `DELETE /features/overrides/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /features/overrides/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The flag's name.", example = "panel")
@@ -1565,7 +1565,7 @@ async fn delete_api_features_overrides_by_name() {}
 #[utoipa::path(
     get, path = "/api/ui/layout", tag = "Console records",
     summary = "Read the form layout override",
-    description = "Forwards to the controller's `GET /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1582,7 +1582,7 @@ async fn get_api_ui_layout() {}
 #[utoipa::path(
     put, path = "/api/ui/layout", tag = "Console records",
     summary = "Save the form layout override",
-    description = "Forwards to the controller's `PUT /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     request_body(content = serde_json::Value, content_type = "application/json", description = "The record."),
     responses(
@@ -1600,7 +1600,7 @@ async fn put_api_ui_layout() {}
 #[utoipa::path(
     delete, path = "/api/ui/layout", tag = "Console records",
     summary = "Delete the form layout override",
-    description = "Forwards to the controller's `DELETE /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1617,7 +1617,7 @@ async fn delete_api_ui_layout() {}
 #[utoipa::path(
     get, path = "/api/ui/defaults", tag = "Console records",
     summary = "Read the deployment defaults",
-    description = "Forwards to the controller's `GET /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1634,7 +1634,7 @@ async fn get_api_ui_defaults() {}
 #[utoipa::path(
     put, path = "/api/ui/defaults", tag = "Console records",
     summary = "Save the deployment defaults",
-    description = "Forwards to the controller's `PUT /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     request_body(content = serde_json::Value, content_type = "application/json", description = "The record."),
     responses(
@@ -1652,7 +1652,7 @@ async fn put_api_ui_defaults() {}
 #[utoipa::path(
     delete, path = "/api/ui/defaults", tag = "Console records",
     summary = "Delete the deployment defaults",
-    description = "Forwards to the controller's `DELETE /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1669,7 +1669,7 @@ async fn delete_api_ui_defaults() {}
 #[utoipa::path(
     get, path = "/api/ui/dashboards", tag = "Console records",
     summary = "List the dashboards",
-    description = "Forwards to the controller's `GET /ui/dashboards` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/dashboards` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1686,7 +1686,7 @@ async fn get_api_ui_dashboards() {}
 #[utoipa::path(
     get, path = "/api/ui/dashboards/{name}", tag = "Console records",
     summary = "Read a dashboard",
-    description = "Forwards to the controller's `GET /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1706,7 +1706,7 @@ async fn get_api_ui_dashboards_by_name() {}
 #[utoipa::path(
     put, path = "/api/ui/dashboards/{name}", tag = "Console records",
     summary = "Save a dashboard",
-    description = "Forwards to the controller's `PUT /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1727,7 +1727,7 @@ async fn put_api_ui_dashboards_by_name() {}
 #[utoipa::path(
     delete, path = "/api/ui/dashboards/{name}", tag = "Console records",
     summary = "Delete a dashboard",
-    description = "Forwards to the controller's `DELETE /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1747,7 +1747,7 @@ async fn delete_api_ui_dashboards_by_name() {}
 #[utoipa::path(
     get, path = "/api/ui/filters", tag = "Console records",
     summary = "List the saved filters",
-    description = "Forwards to the controller's `GET /ui/filters` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/filters` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1764,7 +1764,7 @@ async fn get_api_ui_filters() {}
 #[utoipa::path(
     get, path = "/api/ui/filters/{name}", tag = "Console records",
     summary = "Read a saved filter",
-    description = "Forwards to the controller's `GET /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1784,7 +1784,7 @@ async fn get_api_ui_filters_by_name() {}
 #[utoipa::path(
     put, path = "/api/ui/filters/{name}", tag = "Console records",
     summary = "Save a saved filter",
-    description = "Forwards to the controller's `PUT /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1805,7 +1805,7 @@ async fn put_api_ui_filters_by_name() {}
 #[utoipa::path(
     delete, path = "/api/ui/filters/{name}", tag = "Console records",
     summary = "Delete a saved filter",
-    description = "Forwards to the controller's `DELETE /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1825,7 +1825,7 @@ async fn delete_api_ui_filters_by_name() {}
 #[utoipa::path(
     get, path = "/api/ui/themes", tag = "Console records",
     summary = "List the themes",
-    description = "Forwards to the controller's `GET /ui/themes` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/themes` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     responses(
         (status = 200, description = "The upstream's answer; whatever status it sent is passed through.", body = serde_json::Value, content_type = "application/json"),
@@ -1842,7 +1842,7 @@ async fn get_api_ui_themes() {}
 #[utoipa::path(
     get, path = "/api/ui/themes/{name}", tag = "Console records",
     summary = "Read a theme",
-    description = "Forwards to the controller's `GET /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+    description = "Forwards to the controller's `GET /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1862,7 +1862,7 @@ async fn get_api_ui_themes_by_name() {}
 #[utoipa::path(
     put, path = "/api/ui/themes/{name}", tag = "Console records",
     summary = "Save a theme",
-    description = "Forwards to the controller's `PUT /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `PUT /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1883,7 +1883,7 @@ async fn put_api_ui_themes_by_name() {}
 #[utoipa::path(
     delete, path = "/api/ui/themes/{name}", tag = "Console records",
     summary = "Delete a theme",
-    description = "Forwards to the controller's `DELETE /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `DELETE /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")
@@ -1903,7 +1903,7 @@ async fn delete_api_ui_themes_by_name() {}
 #[utoipa::path(
     post, path = "/api/ui/dashboards/{name}/rename", tag = "Console records",
     summary = "Rename a dashboard",
-    description = "Forwards to the controller's `POST /ui/dashboards/{name}/rename` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+    description = "Forwards to the controller's `POST /ui/dashboards/{name}/rename` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
     security(("session" = [])),
     params(
         ("name" = String, Path, description = "The record's name.", example = "panel")

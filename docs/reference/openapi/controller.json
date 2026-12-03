@@ -6612,6 +6612,16 @@
           "204": {
             "description": "Turned off."
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The change was refused: the install's record no longer validates (`the webhook was refused`)."
+          },
           "404": {
             "content": {
               "application/json": {

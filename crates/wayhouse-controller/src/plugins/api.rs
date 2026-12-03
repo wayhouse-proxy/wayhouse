@@ -1500,6 +1500,7 @@ async fn enable_webhook(
     params(("id" = String, Path, description = "The install id.", example = "3f9c1d0a7b2e4c58")),
     responses(
         (status = 204, description = "Turned off."),
+        (status = 400, description = "The change was refused: the install's record no longer validates (`the webhook was refused`).", body = crate::openapi::ErrorBody),
         (status = 404, description = "No such install.", body = crate::openapi::ErrorBody),
     )
 )]

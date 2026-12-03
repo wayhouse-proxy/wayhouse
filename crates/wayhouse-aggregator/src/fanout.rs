@@ -154,7 +154,7 @@ fn actor_header(headers: &HeaderMap) -> Option<String> {
 #[utoipa::path(
     post, path = "/fleet/instances/{instance}/drain", tag = "Fleet actions",
     summary = "Take an instance out of rotation",
-    description = "Calls `POST /admin/drain` on one instance: its `/readyz` starts answering unready, so a load balancer in front of it stops sending new connections. Sessions already open keep running. `POST /fleet/instances/{instance}/undrain` reverses it.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+    description = "Calls `POST /admin/drain` on one instance: its `/readyz` starts answering unready, so a load balancer in front of it stops sending new connections. Sessions already open keep running. `POST /fleet/instances/{instance}/undrain` reverses it.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
     params(
     ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1"),
     ("X-Actor" = Option<String>, Header, description = "Who is acting. The console sets it to the signed-in user on a write; it is logged and passed on to each instance, and nothing else reads it.", example = "alice")
@@ -186,7 +186,7 @@ async fn drain_instance(
 #[utoipa::path(
     post, path = "/fleet/instances/{instance}/undrain", tag = "Fleet actions",
     summary = "Put an instance back into rotation",
-    description = "Calls `POST /admin/undrain` on one instance.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+    description = "Calls `POST /admin/undrain` on one instance.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
     params(
     ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1"),
     ("X-Actor" = Option<String>, Header, description = "Who is acting. The console sets it to the signed-in user on a write; it is logged and passed on to each instance, and nothing else reads it.", example = "alice")
@@ -223,7 +223,7 @@ async fn undrain_instance(
 #[utoipa::path(
     get, path = "/fleet/instances/{instance}/sniffers", tag = "Fleet actions",
     summary = "List one instance's sniffer modules",
-    description = "Calls `GET /admin/sniffers` on one instance. Listing has no fleet-wide meaning, because instances can load different modules, so the caller picks the instance.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+    description = "Calls `GET /admin/sniffers` on one instance. Listing has no fleet-wide meaning, because instances can load different modules, so the caller picks the instance.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
     params(
     ("instance" = String, Path, description = "The instance's name, as it reports it.", example = "edge-fra-1"),
     ("X-Actor" = Option<String>, Header, description = "Who is acting. The console sets it to the signed-in user on a write; it is logged and passed on to each instance, and nothing else reads it.", example = "alice")
