@@ -32,6 +32,7 @@ beforeEach(() => {
         first_seen: NOW - 86_400,
         last_seen: NOW - 120,
         stale: false,
+        keyless: false,
       },
       {
         role: "proxy",
@@ -40,6 +41,7 @@ beforeEach(() => {
         first_seen: NOW - 40 * 86_400,
         last_seen: NOW - 20 * 86_400,
         stale: true,
+        keyless: false,
       },
     ],
   });
@@ -61,6 +63,21 @@ describe("TunnelAddressesPage", () => {
     expect(within(proxy).getByText("proxy")).toBeInTheDocument();
     expect(within(proxy).getByText("20 d ago")).toBeInTheDocument();
     expect(within(proxy).getByText("stale")).toBeInTheDocument();
+  });
+
+  it("marks an origin registered without a tunnel key", async () => {
+    api.getTunnelAddresses.mockResolvedValue({
+      network: null,
+      allocated: 1,
+      capacity: null,
+      entries: [
+        { role: "origin", name: "old-origin", address: "10.200.0.9", first_seen: NOW, last_seen: NOW, stale: false, keyless: true },
+      ],
+    });
+    render(<TunnelAddressesPage />);
+    const row = (await screen.findByText("old-origin")).closest("tr")!;
+    expect(within(row).getByText("no tunnel key")).toBeInTheDocument();
+    expect(within(row).queryByText("active")).not.toBeInTheDocument();
   });
 
   it("links an origin to a pre-filled new code, and a proxy not at all", async () => {

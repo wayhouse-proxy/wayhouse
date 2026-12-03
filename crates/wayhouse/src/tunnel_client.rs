@@ -350,10 +350,9 @@ async fn subscribe_once(
                 // skipped, so a catch-up of N origins is not N sequential fetches.
                 let psk = match &ev {
                     Event::Registered(reg) if !matches!(plan(last_applied, &ev), Action::Skip) => {
-                        psk_for(base_url, token, keyring, reg, &mut fetch_failed).await
+                        Some(psk_for(base_url, token, keyring, reg, &mut fetch_failed).await)
                     }
-                    // Not applied, so never read.
-                    _ => Err(String::new()),
+                    _ => None,
                 };
                 if apply_event(wg, last_applied, warned, &ev, psk) {
                     retry_at.get_or_insert(tokio::time::Instant::now() + CONFIGURE_RETRY);
@@ -439,7 +438,7 @@ fn apply_event(
     last_applied: &mut HashMap<String, PeerRegistration>,
     warned: &mut HashSet<(String, String)>,
     ev: &Event,
-    psk: Result<Key, String>,
+    psk: Option<Result<Key, String>>,
 ) -> bool {
     let mut retry = false;
     match plan(last_applied, ev) {
@@ -460,7 +459,7 @@ fn apply_event(
             // drop the PSK protection. An origin that rotated its public key is cut off at once
             // (the old key must stop working); any other change keeps the installed peer and its
             // record, so a later removal still finds it, and the retry reconciles it again.
-            let psk = match psk {
+            let psk = match psk.unwrap_or_else(|| Err("its tunnel key was not fetched".into())) {
                 Ok(k) => k,
                 Err(why) => {
                     tracing::warn!(origin = %reg.name, "not configuring the peer: {why}");
@@ -706,7 +705,7 @@ mod tests {
                 &mut applied,
                 &mut HashSet::new(),
                 &ev,
-                Ok(Key::new([3; 32]))
+                Some(Ok(Key::new([3; 32])))
             ),
             "a failed configure asks for a retry"
         );
@@ -718,7 +717,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &ev,
-            Ok(Key::new([3; 32]))
+            Some(Ok(Key::new([3; 32])))
         ));
         assert_eq!(applied.get("home"), Some(&reg));
     }
@@ -821,13 +820,32 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &ev,
-            Err("no key".into())
+            Some(Err("no key".into()))
         ));
         assert!(applied.is_empty());
         assert!(
             wg.log.lock().unwrap().is_empty(),
             "nothing reached the device"
         );
+    }
+
+    #[test]
+    fn a_registration_to_apply_with_no_key_fetched_is_left_unconfigured_and_retried() {
+        let wg = fake_wg();
+        let ev = Event::Registered(origin(
+            "home",
+            Some(wayhouse_enroll::psk_secret_name("home")),
+        ));
+        let mut applied = HashMap::new();
+        assert!(apply_event(
+            &wg,
+            &mut applied,
+            &mut HashSet::new(),
+            &ev,
+            None
+        ));
+        assert!(applied.is_empty());
+        assert!(wg.log.lock().unwrap().is_empty(), "no peer without a key");
     }
 
     fn fake_wg() -> crate::live_interface::testing::Fake {
@@ -849,7 +867,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         let installed = wg.log.lock().unwrap().len();
         let mut changed = reg.clone();
@@ -859,7 +877,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(changed),
-            Err("controller down".into()),
+            Some(Err("controller down".into())),
         ));
         assert_eq!(applied.get("home"), Some(&reg), "the record stays");
         assert_eq!(wg.log.lock().unwrap().len(), installed, "device untouched");
@@ -869,7 +887,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Removed("home".into()),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         assert!(applied.is_empty());
         assert!(
@@ -888,7 +906,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         let installed = wg.log.lock().unwrap().len();
         let mut rotated = reg.clone();
@@ -898,7 +916,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(rotated),
-            Err("controller down".into()),
+            Some(Err("controller down".into())),
         ));
         assert!(applied.is_empty(), "no record of a peer that is gone");
         assert!(
@@ -932,7 +950,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         let mut broken = reg.clone();
         broken.tunnel_address = Some("not-an-address".into());
@@ -942,7 +960,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(broken),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         assert_eq!(applied.get("home"), Some(&reg));
         apply_event(
@@ -950,7 +968,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Removed("home".into()),
-            Ok(Key::new([3; 32])),
+            Some(Ok(Key::new([3; 32]))),
         );
         assert!(applied.is_empty());
     }

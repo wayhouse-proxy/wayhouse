@@ -24,6 +24,8 @@ pub struct AddressesState {
     /// Under HA the network is the one the cluster recorded, not the book's
     /// (the state machine hands the book the network with each entry).
     cluster: Option<Arc<ClusterState>>,
+    /// The origins' registrations and the sealed secrets, to flag one with no usable tunnel key.
+    peers: Option<(crate::peers::api::PeersState, crate::ui_data::UiStore)>,
 }
 
 impl AddressesState {
@@ -33,6 +35,38 @@ impl AddressesState {
             auth_token: auth_token.map(Arc::from),
             stale_after,
             cluster: None,
+            peers: None,
+        }
+    }
+
+    /// Reads the origins' registrations and the sealed secrets to flag an origin whose tunnel
+    /// key is missing.
+    pub fn with_peers(
+        mut self,
+        peers: crate::peers::api::PeersState,
+        secrets: crate::ui_data::UiStore,
+    ) -> Self {
+        self.peers = Some((peers, secrets));
+        self
+    }
+
+    /// True when `name` is registered as an origin whose tunnel key is missing: it names none
+    /// (stored before keys were mandatory) or the secret it names is gone. Both still replay,
+    /// and every proxy skips them.
+    fn keyless(&self, role: super::Role, name: &str) -> bool {
+        use crate::ui_data::Kind;
+        let Some((peers, secrets)) = &self.peers else {
+            return false;
+        };
+        if role != super::Role::Origin {
+            return false;
+        }
+        match peers.current_for(name) {
+            Ok(Some(r)) => match r.psk_secret {
+                None => true,
+                Some(key) => matches!(secrets.get(Kind::ClusterSecret, &key), Ok(None)),
+            },
+            _ => false,
         }
     }
 
@@ -121,6 +155,10 @@ struct EntryOut {
     last_seen: u64,
     /// Not re-registered for longer than `--tunnel-stale-after`.
     stale: bool,
+    /// An origin whose tunnel key is missing: it registered without one (before keys were
+    /// mandatory) or the secret it names was deleted. Proxies skip it, so it is not reachable.
+    /// Re-enroll it to give it a key.
+    keyless: bool,
 }
 
 /// The tunnel address book.
@@ -165,6 +203,7 @@ async fn list(State(state): State<AddressesState>) -> Response {
         entries: entries
             .into_iter()
             .map(|e| EntryOut {
+                keyless: state.keyless(e.role, &e.name),
                 stale: is_stale(&e.assignment, now, state.stale_after),
                 role: e.role,
                 name: e.name,
@@ -284,6 +323,74 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
         )
+    }
+
+    /// A registration stored before keys were mandatory still replays, and so does one whose key
+    /// was deleted since; proxies skip both.
+    #[tokio::test]
+    async fn an_origin_with_no_usable_tunnel_key_is_flagged_keyless() {
+        use crate::ui_data::{Kind, UiOp, UiStore};
+        let (s, book, d) = state(None);
+        let peers = crate::peers::api::PeersState::new(
+            Arc::new(crate::store::Store::open(&d.path().join("peers")).unwrap()),
+            None,
+            book.clone(),
+        );
+        let db = crate::kv::Db::open(d.path().join("ui")).unwrap();
+        let secrets = UiStore::open(&db).unwrap();
+        let ring = wayhouse_secrets::Keyring::parse("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+            .unwrap();
+        let sealed_name = wayhouse_enroll::psk_secret_name("sealed");
+        let sealed = ring
+            .seal_cluster_rev(&sealed_name, wayhouse_enroll::generate_psk().as_bytes(), 1)
+            .unwrap();
+        secrets
+            .apply_local(&UiOp::Put {
+                kind: Kind::ClusterSecret,
+                name: sealed_name.clone(),
+                value: serde_json::json!({
+                    "key_id": sealed.key_id, "nonce": sealed.nonce,
+                    "ciphertext": sealed.ciphertext, "set_at": 1, "rev": 1, "actor": "test",
+                }),
+            })
+            .unwrap();
+        let reg = |name: &str, key: Option<String>| crate::peers::PeerRegistration {
+            name: name.into(),
+            pubkey: crate::registry::test_pubkey(name),
+            endpoint: None,
+            backends: vec![],
+            tunnel_address: None,
+            psk_secret: key,
+        };
+        for r in [
+            reg("old", None),
+            reg("sealed", Some(sealed_name)),
+            reg("deleted", Some(wayhouse_enroll::psk_secret_name("deleted"))),
+        ] {
+            book.claim(Role::Origin, &r.name, None, unix_secs())
+                .unwrap();
+            peers.register_applied(&r, None).unwrap();
+        }
+        book.claim(Role::Origin, "unregistered", None, unix_secs())
+            .unwrap();
+        let (_, body) = get_json(router(s.with_peers(peers, secrets)), None).await;
+        let keyless = |n: &str| {
+            body["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["name"] == n)
+                .unwrap()["keyless"]
+                .clone()
+        };
+        assert_eq!(keyless("old"), true, "names no key");
+        assert_eq!(keyless("deleted"), true, "names a key that is gone");
+        assert_eq!(keyless("sealed"), false);
+        assert_eq!(
+            keyless("unregistered"),
+            false,
+            "no registration, nothing to skip"
+        );
     }
 
     #[tokio::test]

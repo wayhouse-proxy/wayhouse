@@ -390,6 +390,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "keyless": {
+            "description": "An origin whose tunnel key is missing: it registered without one (before keys were\nmandatory) or the secret it names was deleted. Proxies skip it, so it is not reachable.\nRe-enroll it to give it a key.",
+            "type": "boolean"
+          },
           "last_seen": {
             "description": "When it last registered, Unix seconds.",
             "format": "int64",
@@ -417,7 +421,8 @@
           "address",
           "first_seen",
           "last_seen",
-          "stale"
+          "stale",
+          "keyless"
         ],
         "type": "object"
       },

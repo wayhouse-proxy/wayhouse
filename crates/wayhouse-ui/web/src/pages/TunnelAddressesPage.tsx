@@ -138,6 +138,13 @@ export function TunnelAddressesPage() {
             </AlertBar>
           )}
 
+          {table.entries.some((e) => e.keyless) && (
+            <AlertBar>
+              An origin marked <span className="font-mono">no tunnel key</span> registered without one, or its key was
+              deleted. Proxies skip it, so it is not reachable: re-enroll it to give it a key.
+            </AlertBar>
+          )}
+
           <div>
             {table.entries.length === 0 ? (
               <EmptyState>No tunnel addresses assigned yet.</EmptyState>
@@ -167,7 +174,13 @@ export function TunnelAddressesPage() {
                         {ago(e.last_seen)}
                       </TD>
                       <TD>
-                        {e.stale ? <Badge tone="warn">stale</Badge> : <Badge tone="good">active</Badge>}
+                        {e.keyless ? (
+                          <Badge tone="bad">no tunnel key</Badge>
+                        ) : e.stale ? (
+                          <Badge tone="warn">stale</Badge>
+                        ) : (
+                          <Badge tone="good">active</Badge>
+                        )}
                       </TD>
                       <TD className="text-right whitespace-nowrap">
                         {e.role === "origin" && canWrite && (
