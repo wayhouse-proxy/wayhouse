@@ -321,13 +321,23 @@ listeners:
     let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    let roundtrip = |src_port_marker: &'static [u8]| async move {
-        let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        c.connect(proxy_addr).await.unwrap();
-        c.send(src_port_marker).await.unwrap();
-        let mut buf = [0u8; 32];
-        let r = tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf)).await;
-        r.map(|res| res.unwrap()).map(|n| buf[..n].to_vec())
+    // A session is keyed by the client's source address and outlives its socket until it
+    // idles out. A client socket dropped here would hand its port back to the kernel, and a
+    // later `bind("127.0.0.1:0")` can draw the same port and inherit the session (#869).
+    // Keep every client open until the test ends so each one is a new source address.
+    let held = std::sync::Mutex::new(Vec::<UdpSocket>::new());
+    let roundtrip = |src_port_marker: &'static [u8]| {
+        let held = &held;
+        async move {
+            let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            c.connect(proxy_addr).await.unwrap();
+            c.send(src_port_marker).await.unwrap();
+            let mut buf = [0u8; 32];
+            let r = tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf)).await;
+            let reply = r.map(|res| res.unwrap()).map(|n| buf[..n].to_vec());
+            held.lock().unwrap().push(c);
+            reply
+        }
     };
 
     let a = roundtrip(b"a").await.expect("first session should work");
@@ -458,16 +468,25 @@ listeners:
     let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    let recv_tag = |payload: &'static [u8]| async move {
-        let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        c.connect(proxy_addr).await.unwrap();
-        c.send(payload).await.unwrap();
-        let mut buf = [0u8; 64];
-        tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
-            .await
-            .expect("reply timed out")
-            .unwrap();
-        buf[0]
+    // A session is keyed by the client's source address and outlives its socket until it
+    // idles out. A client socket dropped here would hand its port back to the kernel, and a
+    // later `bind("127.0.0.1:0")` can draw the same port and inherit the session (#869).
+    // Keep every client open until the test ends so each one is a new source address.
+    let held = std::sync::Mutex::new(Vec::<UdpSocket>::new());
+    let recv_tag = |payload: &'static [u8]| {
+        let held = &held;
+        async move {
+            let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            c.connect(proxy_addr).await.unwrap();
+            c.send(payload).await.unwrap();
+            let mut buf = [0u8; 64];
+            tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
+                .await
+                .expect("reply timed out")
+                .unwrap();
+            held.lock().unwrap().push(c);
+            buf[0]
+        }
     };
 
     assert_eq!(recv_tag(&[0xff, 0xff, 0xff, 0xff, 0x54, 0x53]).await, b'Q');
@@ -510,16 +529,25 @@ listeners:
     let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    let tag = |bytes: Vec<u8>| async move {
-        let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        c.connect(proxy_addr).await.unwrap();
-        c.send(&bytes).await.unwrap();
-        let mut buf = [0u8; 64];
-        tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
-            .await
-            .expect("reply timed out")
-            .unwrap();
-        buf[0]
+    // A session is keyed by the client's source address and outlives its socket until it
+    // idles out. A client socket dropped here would hand its port back to the kernel, and a
+    // later `bind("127.0.0.1:0")` can draw the same port and inherit the session (#869).
+    // Keep every client open until the test ends so each one is a new source address.
+    let held = std::sync::Mutex::new(Vec::<UdpSocket>::new());
+    let tag = |bytes: Vec<u8>| {
+        let held = &held;
+        async move {
+            let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            c.connect(proxy_addr).await.unwrap();
+            c.send(&bytes).await.unwrap();
+            let mut buf = [0u8; 64];
+            tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
+                .await
+                .expect("reply timed out")
+                .unwrap();
+            held.lock().unwrap().push(c);
+            buf[0]
+        }
     };
 
     assert_eq!(tag(vec![1, 2, 3, 4]).await, b'S');
@@ -568,16 +596,25 @@ listeners:
 
     // The client `connect`s to the sub-address, so it only accepts a reply whose
     // source is exactly that address — proving the sendmsg pktinfo source.
-    let hit = |dst: &'static str| async move {
-        let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        c.connect(format!("{dst}:{port}")).await.unwrap();
-        c.send(b"ping").await.unwrap();
-        let mut buf = [0u8; 32];
-        let n = tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
-            .await
-            .expect("no reply (wrong reply source address?)")
-            .unwrap();
-        buf[..n].to_vec()
+    // A session is keyed by the client's source address and outlives its socket until it
+    // idles out. A client socket dropped here would hand its port back to the kernel, and a
+    // later `bind("127.0.0.1:0")` can draw the same port and inherit the session (#869).
+    // Keep every client open until the test ends so each one is a new source address.
+    let held = std::sync::Mutex::new(Vec::<UdpSocket>::new());
+    let hit = |dst: &'static str| {
+        let held = &held;
+        async move {
+            let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            c.connect(format!("{dst}:{port}")).await.unwrap();
+            c.send(b"ping").await.unwrap();
+            let mut buf = [0u8; 32];
+            let n = tokio::time::timeout(Duration::from_millis(500), c.recv(&mut buf))
+                .await
+                .expect("no reply (wrong reply source address?)")
+                .unwrap();
+            held.lock().unwrap().push(c);
+            buf[..n].to_vec()
+        }
     };
 
     assert_eq!(hit("127.0.0.2").await, b"Aping");
@@ -1240,4 +1277,59 @@ listeners:
         moved,
         "the client of the replaced group never got an answer again"
     );
+}
+
+/// Why the tests above keep their client sockets open (#869): a session is keyed by the
+/// client's source address, so a new socket that draws a closed client's port inherits that
+/// client's session, and with it the pool its first datagram was routed to.
+#[tokio::test]
+async fn a_source_port_reused_after_its_socket_closed_keeps_the_old_session() {
+    let query = echo_backend(b'Q').await;
+    let game = echo_backend(b'G').await;
+    let proxy_addr = free_udp_addr();
+    let yaml = format!(
+        r#"
+pools:
+  - name: query
+    targets: ["{query}"]
+    health_check:
+      type: none
+  - name: game
+    targets: ["{game}"]
+    health_check:
+      type: none
+listeners:
+  - name: l
+    bind: "{proxy_addr}"
+    protocol: udp
+    routes:
+      - match: {{ type: first_bytes, prefix: "hex:ffffffff" }}
+        action: {{ pool: query }}
+      - match: {{ type: always }}
+        action: {{ pool: game }}
+"#
+    );
+    let cfg = parse_str(&yaml).unwrap();
+    let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
+
+    let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let source = first.local_addr().unwrap();
+    first.connect(proxy_addr).await.unwrap();
+    let mut buf = [0u8; 64];
+    let n = first_reply(&first, &[0xff, 0xff, 0xff, 0xff, 0x54], &mut buf).await;
+    assert_eq!(buf[0], b'Q', "the prefixed datagram goes to the query pool");
+    assert!(n > 1);
+    drop(first);
+
+    let again = UdpSocket::bind(source).await.unwrap();
+    again.connect(proxy_addr).await.unwrap();
+    first_reply(&again, b"\x01\x02plain gameplay", &mut buf).await;
+    assert_eq!(
+        buf[0], b'Q',
+        "the same source address is still in its session"
+    );
+
+    runtime
+        .shutdown_with_grace(std::time::Duration::from_millis(100))
+        .await;
 }
