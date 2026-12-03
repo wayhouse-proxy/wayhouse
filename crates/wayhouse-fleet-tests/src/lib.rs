@@ -657,17 +657,17 @@ pub const LAB_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 /// and returns the `psk_secret` a registration of that origin must name. Retried while an HA
 /// cluster is still electing a leader.
 pub async fn seal_origin_key(base: &str, token: Option<&str>, name: &str) -> Result<String> {
-    let secret = wayhouse_enroll::psk_secret_name(name);
+    let entry = wayhouse_enroll::psk_secret_name(name);
     let body = serde_json::json!({ "value": &*wayhouse_enroll::generate_psk() });
     let mut last = String::new();
     for _ in 0..60 {
-        let mut req = wayhouse_http::client().put(format!("{base}/secrets/{secret}"));
+        let mut req = wayhouse_http::client().put(format!("{base}/secrets/{entry}"));
         if let Some(t) = token {
             req = req.bearer_auth(t);
         }
         let r = req.json(&body).send().await?;
         if r.status().is_success() {
-            return Ok(secret);
+            return Ok(entry);
         }
         last = format!("{} {}", r.status(), r.text().await?);
         tokio::time::sleep(Duration::from_millis(250)).await;
