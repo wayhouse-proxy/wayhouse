@@ -1,0 +1,41 @@
+---
+title: Rotate keys
+description: Every key, token and certificate wayhouse uses, how to replace each one, and what does not yet have a fast path.
+sidebar:
+    order: 3
+---
+
+Plan to be able to replace any key quickly. If a signature scheme or a curve is found to be weaker than assumed, the time it takes to swap the affected key is the time you stay exposed. This page lists every key and secret, how to replace it, and whether that needs a restart.
+
+Two kinds of key matter most:
+
+- **Signing and certificate keys** (release feed, registries, step-up, the private CA) prove who something is. A broken one lets an attacker forge it, so these are the ones to swap first. The registries, the release feed and the step-up key use ML-DSA-65, a post-quantum signature scheme (FIPS 204); Ed25519 is no longer accepted for them.
+- **Symmetric secrets** (the keyring, tokens, preshared keys, the gossip key) are not affected by a weaker curve, but they travel over TLS, so a weak certificate key puts their transport at risk too.
+
+## What to rotate, and how
+
+| What                                                                | Rotate with                                                                                                                                                                                                                                                                                                                                                                                                    | Restart?     |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Sealed-secret keyring (`secret.keys`, `--plugin-secret-key-file`)   | Add a new key as the **last line** of the file on every node, then `POST /api/secrets/rewrap` (admin) so every secret is re-sealed under it. The file is polled every 5 seconds and old keys stay readable. Remove an old key only after the rewrap. See [secrets](../../deep-dive/topics/secrets.md).                                                                                                         | No           |
+| Tunnel preshared key of an origin                                   | `POST /api/tunnel/origins/{name}/psk/rotate` (admin), or the Rotate button on `/tunnel`. See [Reach origins over WireGuard](../pools/wireguard-tunnel.md).                                                                                                                                                                                                                                                     | No           |
+| Admin token, other bearer tokens (`--auth-token-file` and the like) | Write the new value to the token file and update every client that presents it. The proxy's admin API holds its token as a rotating secret and changes without a restart; for the other binaries, restart the process after changing the file. See [Tokens and secrets](secrets-and-tokens.md).                                                                                                                | Per binary   |
+| HA peer token (`--ha-token-file`)                                   | Replicas authenticate each other with it, so change it on every replica; restart them one at a time and keep a quorum up.                                                                                                                                                                                                                                                                                      | Yes, rolling |
+| Controller, aggregator and UI certificates                          | `wayhouse-controller cert <name> --tls-dir <dir>/tls`. Servers reload the new pair within 30 seconds. An agent enrolled with `--pin` needs the printed fingerprint.                                                                                                                                                                                                                                            | No           |
+| The private CA (`ca.key`, `ca.pem`)                                 | There is no in-place CA renewal. Start over with `wayhouse-controller init` (new CA and leaves), then distribute the new `ca.pem` to every process (`--ca-file` is read once at startup, so restart them).                                                                                                                                                                                                     | Yes          |
+| Step-up key (`--enroll-step-up-pubkey-file`)                        | Pick a new passphrase, run `wayhouse-controller step-up init --passphrase-file <file> --out <file>`, point the controller at the new public key file and restart it. Operators must use the new passphrase from then on. An old `v1` (Ed25519) key file is refused.                                                                                                                                            | Controller   |
+| Registry signing key (official sniffers and plugins)                | Generate a new pair with `wayhouse-registry-gen keygen`, set it as the `SIGNING_KEY` secret of the sniffers and plugins repositories, and pin the new public key in `crates/wayhouse-ui/src/registry_keys.rs`. Pinned keys are compiled in, so this takes a new wayhouse release, and every version signed with the old key must be re-published with a new version number (published versions are immutable). | New build    |
+| Release feed key                                                    | Generate a new pair with `wayhouse-registry-gen keygen`, set it as `RELEASE_SIGNING_KEY` in the `release` environment and pin the public key in `crates/wayhouse-registry/src/release_key.rs`. Running installs only learn the new key from a new build.                                                                                                                                                       | New build    |
+| ACME account key                                                    | Follows the same steps as plugin secrets; see [ACME](../../acme.md).                                                                                                                                                                                                                                                                                                                                           | No           |
+| ACME gateway tokens                                                 | Delete the gateway and register it again (only a hash of the token is stored). See [ACME](../../acme.md).                                                                                                                                                                                                                                                                                                      | No           |
+
+## What has no fast path yet
+
+- **Compiled-in public keys.** The registry and release feed keys are in the source. There is only one slot for each, so replacing one means a new build, and a client on an older build keeps trusting the old key until it is upgraded. A spare key slot that lets a release add the next key ahead of time is planned but not yet scheduled.
+- **The private CA** has no renewal command: replacing it means re-issuing every certificate and restarting every process that trusts it.
+- **Certificates from a public ACME CA** cannot be post-quantum: public CAs do not issue ML-DSA certificates, so the only lever is a short lifetime and fast renewal.
+
+## Related
+
+- [Tokens and secrets](secrets-and-tokens.md) for where each token is read from.
+- [Enroll a node](../operate/enroll-a-node.md) for the step-up assertion.
+- [Reach origins over WireGuard](../pools/wireguard-tunnel.md) for the preshared key.
