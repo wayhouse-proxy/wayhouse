@@ -34,7 +34,9 @@ for k in $SOLO_KEYS ca.key; do
 done
 echo "ok: init wrote the private keys with mode 0600"
 CA="$WAYHOUSE_TLS_DIR/ca.pem"
-curl() { command curl --cacert "$CA" "$@"; }
+# shellcheck disable=SC1091
+. "$(dirname "$0")/docker-curl.sh"
+curl() { dcurl --cacert /tls/ca.pem "$@"; }
 CTRL=https://127.0.0.1:9901
 UI=${UI_URL:-http://127.0.0.1:9903}
 auth="Authorization: Bearer $WAYHOUSE_CONTROLLER_TOKEN"
@@ -42,7 +44,7 @@ auth="Authorization: Bearer $WAYHOUSE_CONTROLLER_TOKEN"
 # https from the first start: the controller answers over TLS (trusting only the init CA), a client
 # that does not trust it is refused, and plain http gets no answer.
 retry "controller serves https with the init certificate" curl -fsS "$CTRL/healthz"
-if command curl -fsS "$CTRL/healthz" >/dev/null 2>&1; then fail "the controller's certificate verified without the init CA"; fi
+if dcurl -fsS "$CTRL/healthz" >/dev/null 2>&1; then fail "the controller's certificate verified without the init CA"; fi
 if command curl -fsS http://127.0.0.1:9901/healthz >/dev/null 2>&1; then fail "the controller answers plain http"; fi
 echo "ok: the controller is https-only and its certificate chains to the init CA only"
 

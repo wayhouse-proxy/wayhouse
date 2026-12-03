@@ -41,15 +41,16 @@ Bearer tokens are only sent over `https://`. Plain `http://` to a host that is n
 | `compose`    | An env file for `docker compose` plus the certificates.                                        |
 | `k8s-secret` | Secret manifests on stdout, or in the file named by `--output` (mode 0600, never overwritten). |
 
-| Flag                | What it does                                                                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--dir`             | Base directory. Default `/etc/wayhouse` for `systemd` and the current directory for `compose`.                                                                 |
-| `--credentials-dir` | `systemd` only: the credentials directory, instead of `<dir>/credentials`.                                                                                     |
-| `--env-file`        | `compose` only: the env file to write, instead of `<dir>/.env`.                                                                                                |
-| `--tls-dir`         | The certificate directory, instead of `<dir>/tls`.                                                                                                             |
-| `--san`             | An extra DNS name or IP the certificates must be valid for. Repeat it. `localhost`, `127.0.0.1`, `::1` and the target's own service names are always included. |
-| `--namespace`       | `k8s-secret` only: the namespace of the Secrets and of the service names in the certificates. Default `wayhouse`.                                              |
-| `--control`         | Lay out for `wayhouse-control` (controller, aggregator and UI in one process): one `control.pem` valid for all three.                                          |
+| Flag                | What it does                                                                                                                                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dir`             | Base directory. Default `/etc/wayhouse` for `systemd` and the current directory for `compose`.                                                                                                                              |
+| `--credentials-dir` | `systemd` only: the credentials directory, instead of `<dir>/credentials`.                                                                                                                                                  |
+| `--env-file`        | `compose` only: the env file to write, instead of `<dir>/.env`.                                                                                                                                                             |
+| `--tls-dir`         | The certificate directory, instead of `<dir>/tls`.                                                                                                                                                                          |
+| `--san`             | An extra DNS name or IP the certificates must be valid for. Repeat it. `localhost`, `127.0.0.1`, `::1` and the target's own service names are always included.                                                              |
+| `--namespace`       | `k8s-secret` only: the namespace of the Secrets and of the service names in the certificates. Default `wayhouse`.                                                                                                           |
+| `--control`         | Lay out for `wayhouse-control` (controller, aggregator and UI in one process): one `control.pem` valid for all three.                                                                                                       |
+| `--key-algorithm`   | The signature algorithm of the CA and its certificates: `ml-dsa-65` (post-quantum; the default) or `p384` for clients whose TLS stack cannot verify ML-DSA yet. `k8s-secret` defaults to `p384` (see the deployment guide). |
 
 ## Cluster secrets in the console and API
 

@@ -28,7 +28,7 @@ use clap::{Parser, ValueEnum};
 use rand::RngCore;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose,
+    Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SigningKey,
 };
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -50,6 +50,27 @@ pub enum Target {
     /// Secret manifests on stdout (or `--output`).
     #[value(name = "k8s-secret")]
     K8sSecret,
+}
+
+/// The signature algorithm of the private CA and the leaves it signs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum KeyAlgorithm {
+    /// ML-DSA-65 (FIPS 204): quantum-resistant. The default.
+    #[default]
+    #[value(name = "ml-dsa-65", alias = "ml-dsa")]
+    MlDsa65,
+    /// ECDSA P-384: for clients whose TLS stack cannot verify ML-DSA certificates yet.
+    #[value(name = "p384")]
+    P384,
+}
+
+impl KeyAlgorithm {
+    fn rcgen(self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            Self::MlDsa65 => &rcgen::PKCS_ML_DSA_65,
+            Self::P384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -100,6 +121,23 @@ pub struct InitArgs {
     /// stdout.
     #[arg(long, value_name = "FILE")]
     pub output: Option<PathBuf>,
+
+    /// The signature algorithm of the CA and its certificates: `ml-dsa-65` (post-quantum;
+    /// the default) or `p384`, for clients that cannot verify ML-DSA certificates. The default
+    /// of `k8s-secret` is `p384`: the kubelet's HTTPS probes are a Go client, and Go's TLS stack
+    /// does not verify ML-DSA certificates yet.
+    #[arg(long, value_enum)]
+    pub key_algorithm: Option<KeyAlgorithm>,
+}
+
+impl InitArgs {
+    /// `--key-algorithm`, or the default of the target.
+    pub(crate) fn algorithm(&self) -> KeyAlgorithm {
+        self.key_algorithm.unwrap_or(match self.target {
+            Target::K8sSecret => KeyAlgorithm::P384,
+            _ => KeyAlgorithm::MlDsa65,
+        })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -195,11 +233,68 @@ fn name(cn: &str) -> DistinguishedName {
     dn
 }
 
+/// A CA key loaded from `ca.key`. rcgen 0.14 generates ML-DSA keys but cannot load them again
+/// (`KeyPair::from_pem` knows only ECDSA, Ed25519 and RSA), so ML-DSA-65 is loaded through
+/// aws-lc-rs and signs through rcgen's `SigningKey`.
+pub(crate) enum CaKey {
+    Rcgen(KeyPair),
+    MlDsa65(aws_lc_rs::signature::PqdsaKeyPair),
+}
+
+impl CaKey {
+    /// A PKCS#8 PEM key of either kind.
+    pub(crate) fn from_pem(pem: &str) -> Result<Self, rcgen::Error> {
+        if let Ok(k) = KeyPair::from_pem(pem) {
+            return Ok(Self::Rcgen(k));
+        }
+        let (_, der) = x509_parser::pem::parse_x509_pem(pem.as_bytes())
+            .map_err(|_| rcgen::Error::CouldNotParseKeyPair)?;
+        let pkcs8 = Zeroizing::new(der.contents);
+        aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(
+            &aws_lc_rs::signature::ML_DSA_65_SIGNING,
+            &pkcs8,
+        )
+        .map(Self::MlDsa65)
+        .map_err(|_| rcgen::Error::CouldNotParseKeyPair)
+    }
+}
+
+impl PublicKeyData for CaKey {
+    fn der_bytes(&self) -> &[u8] {
+        use aws_lc_rs::signature::KeyPair as _;
+        match self {
+            Self::Rcgen(k) => k.der_bytes(),
+            Self::MlDsa65(k) => k.public_key().as_ref(),
+        }
+    }
+
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            Self::Rcgen(k) => k.algorithm(),
+            Self::MlDsa65(_) => &rcgen::PKCS_ML_DSA_65,
+        }
+    }
+}
+
+impl SigningKey for CaKey {
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        match self {
+            Self::Rcgen(k) => k.sign(msg),
+            Self::MlDsa65(k) => {
+                let mut sig = vec![0; k.algorithm().signature_len()];
+                k.sign(msg, &mut sig)
+                    .map_err(|_| rcgen::Error::RingUnspecified)?;
+                Ok(sig)
+            }
+        }
+    }
+}
+
 /// `until` caps the expiry (a leaf that outlives its CA is useless); `None` is the full term.
 pub(crate) fn leaf(
     cn: &str,
     sans: &[String],
-    ca: &Issuer<'_, &KeyPair>,
+    ca: &Issuer<'_, impl SigningKey>,
     what: &'static str,
     until: Option<time::OffsetDateTime>,
 ) -> Result<Leaf, InitError> {
@@ -220,7 +315,8 @@ pub(crate) fn leaf(
     if let Some(until) = until {
         params.not_after = params.not_after.min(until);
     }
-    let key = KeyPair::generate()?;
+    // The leaf is signed with the algorithm of its CA.
+    let key = KeyPair::generate_for(ca.key().algorithm())?;
     let cert = params.signed_by(&key, ca)?;
     Ok(Leaf {
         cert_pem: cert.pem(),
@@ -258,8 +354,9 @@ impl Tls {
     pub fn generate(
         controller_names: &[String],
         aggregator_names: &[String],
+        algorithm: KeyAlgorithm,
     ) -> Result<Self, InitError> {
-        let ca_key = KeyPair::generate()?;
+        let ca_key = KeyPair::generate_for(algorithm.rcgen())?;
         let mut ca_params = CertificateParams::new(Vec::<String>::new())?;
         ca_params.distinguished_name = name("wayhouse CA");
         // Path length 0: this CA signs leaves, never another CA.
@@ -467,7 +564,11 @@ fn systemd(args: &InitArgs, summary: &mut dyn Write) -> Result<(), InitError> {
     // The split solo units dial the controller on loopback, so only its certificate is used and the
     // aggregator's loopback listener stays plain http (the guard exempts loopback). With
     // `--control` the one certificate serves the controller and the aggregator.
-    let tls = Tls::generate(&names(&[], &args.sans), &names(&[], &args.sans))?;
+    let tls = Tls::generate(
+        &names(&[], &args.sans),
+        &names(&[], &args.sans),
+        args.algorithm(),
+    )?;
     let mut files = vec![
         plan(
             creds.join("controller-token"),
@@ -538,6 +639,7 @@ fn compose(args: &InitArgs, summary: &mut dyn Write) -> Result<(), InitError> {
     let tls = Tls::generate(
         &names(&["controller".to_owned()], &args.sans),
         &names(&["aggregator".to_owned()], &args.sans),
+        args.algorithm(),
     )?;
     let env = Zeroizing::new(format!(
         "WAYHOUSE_CONTROLLER_TOKEN={}\nWAYHOUSE_PROXY_TOKEN={}\nWAYHOUSE_AGENT_TOKEN={}\n\
@@ -622,6 +724,7 @@ fn k8s_secret(
     let tls = Tls::generate(
         &names(&k8s_service_names("wayhouse-controller", ns), &args.sans),
         &names(&k8s_service_names("wayhouse-aggregator", ns), &args.sans),
+        args.algorithm(),
     )?;
     let mut keyring = Zeroizing::new([0u8; 32]);
     rand::rngs::OsRng.fill_bytes(&mut keyring[..]);
@@ -724,6 +827,7 @@ mod tests {
             namespace: "wayhouse".into(),
             output: None,
             control: false,
+            key_algorithm: None,
         }
     }
 
@@ -1059,6 +1163,61 @@ mod tests {
     /// run's CA is refused.
     #[test]
     fn the_certificates_verify_against_their_ca_for_their_names_only() {
+        for algorithm in [KeyAlgorithm::MlDsa65, KeyAlgorithm::P384] {
+            certificates_verify_for(algorithm);
+        }
+    }
+
+    /// The signature algorithm OID of a PEM certificate and of its public key.
+    fn cert_oids(pem: &str) -> (String, String) {
+        let (_, p) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).unwrap();
+        let c = p.parse_x509().unwrap();
+        (
+            c.signature_algorithm.algorithm.to_id_string(),
+            c.public_key().algorithm.algorithm.to_id_string(),
+        )
+    }
+
+    #[test]
+    fn the_default_ca_and_leaves_are_ml_dsa_65() {
+        const ML_DSA_65: &str = "2.16.840.1.101.3.4.3.18";
+        let tls =
+            Tls::generate(&names(&[], &[]), &names(&[], &[]), KeyAlgorithm::default()).unwrap();
+        for pem in [
+            &tls.ca_pem,
+            &tls.controller.cert_pem,
+            &tls.aggregator.cert_pem,
+        ] {
+            assert_eq!(cert_oids(pem), (ML_DSA_65.into(), ML_DSA_65.into()));
+        }
+    }
+
+    #[test]
+    fn k8s_secret_defaults_to_p384_and_the_flag_overrides_every_target() {
+        let d = Path::new("/nonexistent");
+        for (target, want) in [
+            (Target::Systemd, KeyAlgorithm::MlDsa65),
+            (Target::Compose, KeyAlgorithm::MlDsa65),
+            (Target::K8sSecret, KeyAlgorithm::P384),
+        ] {
+            assert_eq!(args(target, d).algorithm(), want);
+        }
+        let mut a = args(Target::K8sSecret, d);
+        a.key_algorithm = Some(KeyAlgorithm::MlDsa65);
+        assert_eq!(a.algorithm(), KeyAlgorithm::MlDsa65);
+    }
+
+    #[test]
+    fn p384_is_the_opt_in_fallback() {
+        let tls = Tls::generate(&names(&[], &[]), &names(&[], &[]), KeyAlgorithm::P384).unwrap();
+        for pem in [&tls.ca_pem, &tls.controller.cert_pem] {
+            let (sig, key) = cert_oids(pem);
+            assert_eq!(sig, "1.2.840.10045.4.3.3"); // ecdsa-with-SHA384
+            assert_eq!(key, "1.2.840.10045.2.1"); // id-ecPublicKey
+        }
+    }
+
+    fn certificates_verify_for(algorithm: KeyAlgorithm) {
         use rustls::client::WebPkiServerVerifier;
         use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
         use rustls::RootCertStore;
@@ -1067,6 +1226,7 @@ mod tests {
         let tls = Tls::generate(
             &names(&["controller".into()], &["ctl.example.org".into()]),
             &names(&["aggregator".into()], &[]),
+            algorithm,
         )
         .unwrap();
         let der = |pem: &str| -> CertificateDer<'static> {
@@ -1106,7 +1266,7 @@ mod tests {
             "the controller leaf must not be valid for the aggregator's name"
         );
         check(&tls.ca_pem, &tls.aggregator.cert_pem, "aggregator").unwrap();
-        let other = Tls::generate(&names(&[], &[]), &names(&[], &[])).unwrap();
+        let other = Tls::generate(&names(&[], &[]), &names(&[], &[]), algorithm).unwrap();
         assert!(check(&other.ca_pem, &tls.controller.cert_pem, "controller").is_err());
         // The CA signs leaves only.
         assert!(tls.controller.fingerprint.starts_with("sha256:"));

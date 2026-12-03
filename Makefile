@@ -164,6 +164,7 @@ deploy-smoke:
 	$(DEPLOY_COMPOSE) down -v; \
 	exit $$rc
 
+## The smokes run the default (ML-DSA-65) CA and call the stack with curl 8.23 in a container (deploy/docker-curl.sh).
 ## deploy-solo-smoke: the solo bundle (compose.solo.yml): demo smoke plus keyring, sealing, UI push, restart (needs Docker)
 ## It makes its own env file and certificates with init.sh (never the demo's change-me-* one), so the
 ## random tokens, the 0600 mode, the https certificates and the refusal to overwrite are what the

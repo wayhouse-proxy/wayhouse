@@ -195,6 +195,19 @@ What differs:
 - **`/metrics` lists every component.** The three share one recorder, so each listener's `/metrics`
   carries the series of all three.
 
+**Certificate algorithm.** `init` makes the CA and every certificate with **ML-DSA-65** (FIPS 204),
+so a quantum computer that breaks RSA and elliptic curves cannot forge the controller's identity.
+The wayhouse components, and `curl` built on OpenSSL 3.5 or later (the compose `seed` step uses
+`curlimages/curl` 8.23), verify them. A
+client whose TLS stack cannot yet (an OpenSSL older than 3.5, so most distribution `curl` builds, and older
+browsers) needs `init --key-algorithm p384`
+for a classical ECDSA P-384 CA instead. `init --target k8s-secret` defaults to P-384: the kubelet's
+HTTPS probes and Prometheus are Go clients, and Go's TLS stack does not verify ML-DSA certificates
+yet (planned for Go 1.27), so ML-DSA certificates would leave the pods not ready. Pass
+`--key-algorithm ml-dsa-65` once your cluster's probes can verify them; `cert` renewals keep the algorithm of the CA. Certificates
+from an older `init` (ECDSA P-256) keep working: renew the CA by running `init` again in a fresh
+directory and re-enrolling with the new `--pin`.
+
 **Renewing a certificate.** `wayhouse-controller cert <controller|aggregator|control>... [--tls-dir DIR] [--san NAME]...`
 issues a new leaf certificate under the CA that `init` left in the TLS directory (`ca.pem` and
 `ca.key`; default `/etc/wayhouse/tls`). A certificate that already exists keeps its names, and each
