@@ -32,6 +32,7 @@ The UI is at <http://127.0.0.1:9903>. Both UI units serve the built frontend fro
 images carry it as `/web`), or every page is a 404. The password is in
 `/etc/wayhouse/credentials/ui-password`. The first proxy config goes in through the UI (Settings) or
 `curl --cacert /etc/wayhouse/tls/ca.pem --data-binary @wayhouse.yaml -H "Authorization: Bearer $TOKEN" https://127.0.0.1:9901/config`.
+The CA is ML-DSA-65: with a `curl` built on OpenSSL older than 3.5, use a newer `curl` or run `init` with `--key-algorithm p384`.
 
 The controller serves **https** with the certificate `init` made (its key is a credential, `%d/tls-key`),
 and the UI and the proxy trust `/etc/wayhouse/tls/ca.pem`, so no `--allow-insecure-*` flag is needed.

@@ -48,6 +48,9 @@ curl --cacert tls/ca.pem --data-binary @wayhouse.yaml \
   -H "Authorization: Bearer $TOKEN" https://127.0.0.1:9901/config
 ```
 
+The CA is ML-DSA-65 (post-quantum). If `curl` fails the handshake because its OpenSSL is older than
+3.5, use a newer `curl`, or run `init` with `--key-algorithm p384`.
+
 Start from `deploy/config.example.yaml` and read [Your first listener and
 pool](first-listener-and-pool.md). The controller validates a config before it accepts it, and
 proxies pick the new version up on their own.
