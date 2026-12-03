@@ -517,6 +517,21 @@ mod tests {
     }
 
     #[test]
+    fn the_classical_kx_flag_reaches_the_controller_and_the_aggregator_only_when_given() {
+        let p = run(&[
+            "--controller-tls-allow-classical-kx",
+            "--aggregator-tls-allow-classical-kx",
+        ])
+        .unwrap();
+        for v in [strs(&p.controller), strs(&p.aggregator)] {
+            assert!(v.contains(&"--tls-allow-classical-kx".to_string()), "{v:?}");
+        }
+        assert!(!strs(&p.ui).contains(&"--tls-allow-classical-kx".to_string()));
+        let p = run(&[]).unwrap();
+        assert!(!strs(&p.controller).contains(&"--tls-allow-classical-kx".to_string()));
+    }
+
+    #[test]
     fn flags_that_would_be_duplicated_or_never_return_are_refused_with_a_pointer() {
         for (bad, hint) in [
             (&["--controller-tls-cert", "/c"][..], "--tls-cert"),

@@ -71,6 +71,7 @@ services:
       - --secret-key-file=/keys/secret.keys
       - --tls-cert=/tls/controller.pem
       - --tls-key=/tls/controller.key
+      - --tls-allow-classical-kx   # the seed step's curl has no X25519MLKEM768; drop with a newer curl image
       - --settings-dir=/settings
     volumes:
       - controller-data:/data
@@ -105,6 +106,7 @@ services:
       - --instance-url-allow=127.0.0.0/8
       - --tls-cert=/tls/aggregator.pem
       - --tls-key=/tls/aggregator.key
+      - --tls-allow-classical-kx   # as the controller's
       - --settings-dir=/settings
     volumes: ["solo-settings:/settings", "solo-tls-aggregator:/tls:ro"]
     depends_on:
