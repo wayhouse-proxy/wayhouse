@@ -2,7 +2,7 @@
 //! controller or the UI can show "a newer release is available". It never installs anything.
 //!
 //! `release.yml` builds it from the GitHub releases list ([`from_github_releases`]), signs it
-//! with the release key and attaches it, and its `.minisig`, to the release. Readers fetch
+//! with the release key and attaches it, and its `.sig`, to the release. Readers fetch
 //! `releases/latest/download/release-feed.json` and call [`verify_release_feed`].
 
 use semver::Version;
@@ -84,8 +84,8 @@ pub fn parse_release_feed(bytes: &[u8]) -> Result<ReleaseFeed, FeedError> {
     Ok(feed)
 }
 
-/// Check `sig` (minisign text) over `bytes` with `key_b64`, then parse. The signature's
-/// trusted comment must be [`FEED_CLAIM`].
+/// Check `sig` (ML-DSA signature text) over `bytes` with `key` (`wayhouse-pk1:ml-dsa-65:...`),
+/// then parse. The signed claim must be [`FEED_CLAIM`].
 ///
 /// # Errors
 /// A bad key or signature, a signature for something else, or anything [`parse_release_feed`]
@@ -93,10 +93,10 @@ pub fn parse_release_feed(bytes: &[u8]) -> Result<ReleaseFeed, FeedError> {
 pub fn verify_release_feed(
     bytes: &[u8],
     sig: &[u8],
-    key_b64: &str,
+    key_text: &str,
 ) -> Result<ReleaseFeed, FeedError> {
     let bad = |e: String| FeedError::Signature(e);
-    let key = minisign_verify::PublicKey::from_base64(key_b64).map_err(|e| bad(e.to_string()))?;
+    let key = crate::pqsig::PublicKey::decode(key_text).map_err(bad)?;
     crate::verify::verify_claimed(&key, sig, bytes, FEED_CLAIM).map_err(bad)?;
     parse_release_feed(bytes)
 }
@@ -204,7 +204,6 @@ fn valid_https(u: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
@@ -231,23 +230,21 @@ mod tests {
         to_json(&f).unwrap()
     }
 
-    /// A throwaway key pair, its public half in the base64 form the constant uses, and the
-    /// signature of `data` with `claim` as the trusted comment.
+    /// A throwaway key pair, its public half in the text form the constant uses, and the
+    /// signature of `data` with `claim` as the signed claim.
     fn sign(data: &[u8], claim: &str) -> (String, Vec<u8>) {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let sig =
-            minisign::sign(Some(&kp.pk), &kp.sk, Cursor::new(data), Some(claim), None).unwrap();
-        let boxed = kp.pk.to_box().unwrap().to_string();
-        let b64 = boxed.lines().nth(1).unwrap().to_string();
-        (b64, sig.to_string().into_bytes())
+        let sk = crate::pqsig::SecretKey::generate().unwrap();
+        (
+            sk.public_key().encode(),
+            sk.sign(data, claim).unwrap().into_bytes(),
+        )
     }
 
     #[test]
-    fn the_shipped_key_parses() {
-        assert!(
-            minisign_verify::PublicKey::from_base64(crate::release_key::RELEASE_FEED_PUBKEY)
-                .is_ok()
-        );
+    fn the_shipped_key_parses_when_one_is_pinned() {
+        if let Some(k) = crate::release_key::RELEASE_FEED_PUBKEY {
+            assert!(crate::pqsig::PublicKey::decode(k).is_ok());
+        }
     }
 
     #[test]

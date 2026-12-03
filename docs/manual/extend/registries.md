@@ -69,7 +69,24 @@ The console tells you when a newer stable release exists. Once a day, with up to
 wayhouse-registry-gen release-feed --releases releases.json --out release-feed.json
 
 # Check a feed against its signature. Without --key the compiled-in release key is used.
-wayhouse-registry-gen verify-release-feed release-feed.json release-feed.json.minisig --key "<base64 public key>"
+wayhouse-registry-gen verify-release-feed release-feed.json release-feed.json.sig --key "wayhouse-pk1:ml-dsa-65:..."
+```
+
+Signatures are ML-DSA-65 (the post-quantum scheme of FIPS 204); Ed25519 minisign signatures are no longer accepted. Three more commands make and check them:
+
+```sh
+# A new key pair. The secret goes to a new file (mode 0600, never overwritten) and is not printed;
+# the public key (`wayhouse-pk1:ml-dsa-65:...`) is printed and written to --public-out.
+wayhouse-registry-gen keygen --secret-out registry.key --public-out registry.pub
+
+# Sign a file under a claim. The key is read from --key-file, or from the WAYHOUSE_SIGNING_KEY
+# environment variable (how the release workflows pass it).
+wayhouse-registry-gen sign --key-file registry.key --claim "wayhouse-v1 release-feed" \
+  --in release-feed.json --out release-feed.json.sig
+
+# Check a signature against a public key and claim.
+wayhouse-registry-gen verify-sig --key "wayhouse-pk1:ml-dsa-65:..." --claim "wayhouse-v1 release-feed" \
+  --in release-feed.json --sig release-feed.json.sig
 ```
 
 `--key` is meant for tests and for mirrors you sign yourself. The index format, `generate`, `verify` and `verify-plugin` are described on the [sniffers page](../../sniffers.md).

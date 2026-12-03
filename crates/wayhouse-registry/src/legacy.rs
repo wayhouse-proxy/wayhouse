@@ -87,7 +87,7 @@ mod tests {
       {"name":"a2s","description":"d","license":"MIT","homepage":"https://example.com/a2s","versions":[
         {"version":"0.1.1","abi":"0.1","min_proxy":"0.1.0","url":"https://example.com/a.wasm",
          "sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":1,
-         "signature_url":"https://example.com/a.wasm.minisig",
+         "signature_url":"https://example.com/a.wasm.sig",
          "limits":{"max_memory_bytes":1,"call_timeout_ms":1}},
         {"version":"0.1.0","abi":"0.1","min_proxy":"0.1.0","url":"https://example.com/b.wasm",
          "sha256":"1111111111111111111111111111111111111111111111111111111111111111","size":1,

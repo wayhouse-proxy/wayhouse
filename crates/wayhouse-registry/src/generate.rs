@@ -258,7 +258,7 @@ call_timeout_ms = 50
     #[test]
     fn catalog_fields_follow_the_newest_version_and_the_date() {
         let mut signed = artifact("a2s", "0.2.0", "y");
-        signed.signature_url = Some("https://example.com/a2s.minisig".into());
+        signed.signature_url = Some("https://example.com/a2s.sig".into());
         let first = generate(&opts(), &[artifact("a2s", "0.1.0", "x")], None)
             .unwrap()
             .index;

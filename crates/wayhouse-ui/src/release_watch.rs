@@ -87,8 +87,8 @@ impl ReleaseWatch {
     ///
     /// # Errors
     /// The signature or the feed is invalid.
-    pub fn apply(&self, feed: &[u8], sig: &[u8], key_b64: &str, now: u64) -> Result<(), String> {
-        let parsed = verify_release_feed(feed, sig, key_b64).map_err(|e| e.to_string())?;
+    pub fn apply(&self, feed: &[u8], sig: &[u8], key: &str, now: u64) -> Result<(), String> {
+        let parsed = verify_release_feed(feed, sig, key).map_err(|e| e.to_string())?;
         let latest = newer_than(&parsed, &self.current).map(|r: &ReleaseEntry| Latest {
             version: r.version.to_string(),
             date: r.date.clone(),
@@ -102,15 +102,18 @@ impl ReleaseWatch {
         let Some(url) = &self.url else {
             return Ok(());
         };
+        let Some(key) = RELEASE_FEED_PUBKEY else {
+            return Err("no release key is pinned in this build, so no feed can be trusted".into());
+        };
         let feed = client
             .fetch_artifact(url, MAX_FEED_BYTES as u64)
             .await
             .map_err(|e| e.to_string())?;
         let sig = client
-            .fetch_signature(&format!("{url}.minisig"))
+            .fetch_signature(&format!("{url}.sig"))
             .await
             .map_err(|e| e.to_string())?;
-        self.apply(&feed, &sig, RELEASE_FEED_PUBKEY, unix_now())
+        self.apply(&feed, &sig, key, unix_now())
     }
 
     /// Starts the daily check. Nothing runs when the feed is off.
@@ -139,7 +142,6 @@ fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
     use wayhouse_registry::release_feed::{to_json, ReleaseFeed, FEED_CLAIM, FEED_SCHEMA};
 
     fn feed(versions: &[&str]) -> Vec<u8> {
@@ -158,19 +160,10 @@ mod tests {
     }
 
     fn sign(data: &[u8]) -> (String, Vec<u8>) {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let sig = minisign::sign(
-            Some(&kp.pk),
-            &kp.sk,
-            Cursor::new(data),
-            Some(FEED_CLAIM),
-            None,
-        )
-        .unwrap();
-        let key = kp.pk.to_box().unwrap().to_string();
+        let sk = wayhouse_registry::pqsig::SecretKey::generate().unwrap();
         (
-            key.lines().nth(1).unwrap().into(),
-            sig.to_string().into_bytes(),
+            sk.public_key().encode(),
+            sk.sign(data, FEED_CLAIM).unwrap().into_bytes(),
         )
     }
 
@@ -235,7 +228,7 @@ mod tests {
                 get(move || async move { body.clone() }),
             )
             .route(
-                "/release-feed.json.minisig",
+                "/release-feed.json.sig",
                 get(move || async move { sig.clone() }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

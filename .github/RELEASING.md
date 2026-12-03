@@ -40,10 +40,10 @@ or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the 
 4. Watch `release.yml`. If `publish` fails half-way, re-run it; the pushes are idempotent.
 5. The `release-feed` job (after `publish`) creates the GitHub release if there is none, builds
    `release-feed.json` from the releases list, signs it with the release key and attaches it and
-   its `.minisig`. Running controllers and UIs read
+   its `.sig`. Running controllers and UIs read
    `releases/latest/download/release-feed.json` to show "a newer release exists"; nothing is
-   installed by it. It needs the secrets `RELEASE_MINISIGN_SECRET_KEY` (the whole
-   `.key` file) and `RELEASE_MINISIGN_PASSWORD`, kept in the `release` environment (Settings >
+   installed by it. It needs the secret `RELEASE_SIGNING_KEY` (the one line
+   `wayhouse-registry-gen keygen` writes to its secret file), kept in the `release` environment (Settings >
    Environments: deployment branches and tags limited to `v*`, you as required reviewer, so
    the job waits for your approval when a tag is pushed); the matching public key is
    `RELEASE_FEED_PUBKEY` in `crates/wayhouse-registry/src/release_key.rs` (key id

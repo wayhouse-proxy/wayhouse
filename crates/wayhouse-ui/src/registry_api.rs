@@ -206,14 +206,21 @@ fn version_verifiable(reg: &RegistryRef, version: &VersionEntry) -> bool {
         && version.signature_url.is_some()
 }
 
-/// The official registry with a configured key must list a signature for what it serves: the
-/// index is unauthenticated, so an index host must not be able to drop `signature_url` and
-/// have the module install unverified.
+/// The official registry must list a signature for what it serves: the index is
+/// unauthenticated, so an index host must not be able to drop `signature_url` and have the
+/// module install unverified. A build with no official key pinned (the Ed25519 key is retired
+/// and the ML-DSA key not generated yet, #853) cannot verify anything from it, so it refuses.
 fn require_signature(
     reg: &RegistryRef,
     key_configured: bool,
     version: &VersionEntry,
 ) -> Result<(), String> {
+    if reg.official && !key_configured {
+        return Err(
+            "this build pins no key to check the official registry's signatures with, so its sniffers cannot be verified; refusing to install"
+                .into(),
+        );
+    }
     if reg.official && key_configured && version.signature_url.is_none() {
         return Err(format!(
             "version {} of this official sniffer lists no signature; refusing to install it unsigned",
@@ -1136,9 +1143,9 @@ mod tests {
         };
         // Official, key known, no signature listed: refused (an index host could drop it).
         assert!(require_signature(&reg(true), true, &version(None)).is_err());
-        assert!(require_signature(&reg(true), true, &version(Some("https://x/a.minisig"))).is_ok());
+        assert!(require_signature(&reg(true), true, &version(Some("https://x/a.sig"))).is_ok());
         // No key yet, or an external registry: unchanged.
-        assert!(require_signature(&reg(true), false, &version(None)).is_ok());
+        assert!(require_signature(&reg(true), false, &version(None)).is_err());
         assert!(require_signature(&reg(false), true, &version(None)).is_ok());
     }
 
@@ -1523,7 +1530,7 @@ mod tests {
                 "versions": [{
                     "version": "0.1.0", "abi": "0.1", "min_proxy": "0.1.0",
                     "url": "https://registry.test/demo.wasm",
-                    "signature_url": "https://registry.test/demo.wasm.minisig",
+                    "signature_url": "https://registry.test/demo.wasm.sig",
                     "sha256": format!("{:x}", Sha256::digest(&module)), "size": module.len(),
                     "limits": { "max_memory_bytes": 1048576, "call_timeout_ms": 50 }
                 }]

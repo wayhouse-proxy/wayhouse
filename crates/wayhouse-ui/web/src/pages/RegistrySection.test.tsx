@@ -26,7 +26,7 @@ function version(extra: object = {}) {
     url: "https://o.example/demo.wasm",
     sha256: "ab".repeat(32),
     size: 1234,
-    signature_url: "https://o.example/demo.wasm.minisig",
+    signature_url: "https://o.example/demo.wasm.sig",
     limits: { max_memory_bytes: 16777216, call_timeout_ms: 20 },
     config: "A regex matched against the first bytes.",
     ...extra,

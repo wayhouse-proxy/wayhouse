@@ -17,8 +17,10 @@ use wayhouse_registry::{
     PluginEntry, PluginIndex, PluginIndexError, SnifferEntry, MAX_DETAIL_BYTES, MAX_INDEX_BYTES,
 };
 
-/// Largest signature file fetched.
-pub const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
+/// Largest signature file fetched. An ML-DSA-65 signature file is about 4.6 KB (the 3309-byte
+/// signature in base64, plus a header and the claim), so 4 KiB, the size of a minisign file,
+/// refused every real one.
+pub const MAX_SIGNATURE_BYTES: u64 = 8 * 1024;
 const MAX_REDIRECTS: usize = 5;
 /// Detail files kept at once (each up to 1 MiB).
 const MAX_DETAIL_CACHE: usize = 64;
@@ -324,6 +326,52 @@ mod tests {
                 }
             }),
         )
+    }
+
+    /// A real signature file, as the release workflow writes it, comes through the cap and still
+    /// verifies; one past the cap is refused.
+    #[tokio::test]
+    async fn a_real_signature_file_fits_the_cap_and_verifies() {
+        let sk = wayhouse_registry::pqsig::SecretKey::generate().unwrap();
+        let claim = "wayhouse-v1 plugin demo 1.0.0 0.2 abc";
+        let sig = sk.sign(b"module", claim).unwrap();
+        assert!(
+            sig.len() > 4 * 1024,
+            "a real signature is over 4 KiB: {}",
+            sig.len()
+        );
+        let big = "x".repeat(MAX_SIGNATURE_BYTES as usize + 1);
+        let served = sig.clone();
+        let base = serve(
+            Router::new()
+                .route(
+                    "/m.wasm.sig",
+                    get(move || {
+                        let s = served.clone();
+                        async move { s }
+                    }),
+                )
+                .route(
+                    "/big.sig",
+                    get(move || {
+                        let s = big.clone();
+                        async move { s }
+                    }),
+                ),
+        )
+        .await;
+        let c = RegistryClient::for_tests();
+        let got = c
+            .fetch_signature(&format!("{base}/m.wasm.sig"))
+            .await
+            .unwrap();
+        sk.public_key()
+            .verify_claimed(b"module", &got, claim)
+            .unwrap();
+        assert!(matches!(
+            c.fetch_signature(&format!("{base}/big.sig")).await,
+            Err(FetchError::TooLarge)
+        ));
     }
 
     #[tokio::test]

@@ -24,11 +24,10 @@ clap.workspace = true
 anyhow.workspace = true
 sha2.workspace = true
 wasmparser = { workspace = true, features = ["validate"] }
-minisign-verify.workspace = true
+aws-lc-rs.workspace = true
+base64 = "0.22"
+zeroize = "1"
 
 [dev-dependencies]
 wat.workspace = true
 tempfile.workspace = true
-# Signs fixtures in tests only: a throwaway key pair is generated per test run, so
-# no secret key or fixture signature is checked in.
-minisign = "0.10"

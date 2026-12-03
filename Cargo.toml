@@ -79,9 +79,9 @@ wat = "1"
 wasmparser = { version = "0.254", default-features = false, features = ["std"] }
 sha2 = "0.10"
 semver = { version = "1", features = ["serde"] }
-# Verification only (no signing code in the product); the maintainer signs in CI with
-# the minisign CLI. Used by wayhouse-registry.
-minisign-verify = "0.3"
+# ML-DSA-65 for registry and release-feed signatures (wayhouse-registry, #854); the
+# same crate rustls already uses as its provider.
+aws-lc-rs = "1"
 toml = "0.8"
 redb = "4"
 tempfile = "3"
