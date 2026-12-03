@@ -34,7 +34,7 @@ Each compiled-in key has a backup slot, empty by default and trusting nothing wh
 
 1. **Prepare.** Generate a second pair with `wayhouse-registry-gen keygen` and keep the secret file offline (a password manager or similar), not in CI. Pin its public key in the backup slot and ship that in a release.
 2. **Switch.** When the active key must go, replace the CI secret (`SIGNING_KEY`, or `RELEASE_SIGNING_KEY` in the `release` environment) with the backup's secret line. Builds that carry the backup keep verifying; versions already signed with the old key still verify too. Re-publish nothing that does not need it.
-3. **Clean up.** In the next release, move the backup's public key to the active slot and pin a fresh backup, so the old key stops being trusted once clients upgrade.
+3. **Clean up.** In the next release, move the backup's public key to the active slot and pin a fresh backup, so the old key stops being trusted once clients upgrade. Before that build ships, re-publish anything that is still signed only with the old key under a new version, because a build without the old key cannot verify it.
 
 If the active key is compromised, the backup does not revoke it: builds that still carry the old key trust it until they are upgraded to the clean-up release.
 

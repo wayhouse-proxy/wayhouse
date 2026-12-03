@@ -29,7 +29,15 @@ fn parsed(active: Option<&str>, backup: Option<&str>) -> Vec<wayhouse_registry::
     active
         .into_iter()
         .chain(backup)
-        .filter_map(|k| wayhouse_registry::pqsig::PublicKey::decode(k).ok())
+        .filter_map(|k| match wayhouse_registry::pqsig::PublicKey::decode(k) {
+            Ok(key) => Some(key),
+            // Never silent: a key that does not parse trusts nothing, so say so. The test
+            // `every_pinned_official_key_parses` keeps a bad constant from being committed.
+            Err(why) => {
+                tracing::error!(%why, "a pinned official registry key does not parse and is ignored");
+                None
+            }
+        })
         .collect()
 }
 
