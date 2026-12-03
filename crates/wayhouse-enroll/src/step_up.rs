@@ -11,7 +11,7 @@
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::signature::{
-    KeyPair, PqdsaKeyPair, UnparsedPublicKey, ML_DSA_65, ML_DSA_65_SIGNING,
+    KeyPair, ParsedPublicKey, PqdsaKeyPair, UnparsedPublicKey, ML_DSA_65, ML_DSA_65_SIGNING,
 };
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -28,6 +28,8 @@ pub const MAX_ASSERTION_TTL_SECS: u64 = 60;
 pub const SIGN_TTL_SECS: u64 = 30;
 const SALT_LEN: usize = 16;
 const DOMAIN: &[u8] = b"wayhouse-step-up-v2\n";
+/// Prefix of the argon2 salt, so the derived seed is bound to this purpose and version.
+const KDF_LABEL: &[u8] = b"wayhouse-step-up-v2/kdf\0";
 /// An ML-DSA-65 public key, in bytes.
 pub const PUBLIC_LEN: usize = 1952;
 /// An ML-DSA-65 signature, in bytes.
@@ -84,9 +86,11 @@ impl StepUpKey {
         match it.next() {
             Some("v2") => {}
             Some("v1") => {
-                return Err("this step-up key file is the old Ed25519 format (v1), which is no \
+                return Err(
+                    "this step-up key file is the old Ed25519 format (v1), which is no \
                             longer trusted; make a new one with `wayhouse-controller step-up init`"
-                    .into())
+                        .into(),
+                )
             }
             _ => return Err(bad()),
         }
@@ -100,6 +104,11 @@ impl StepUpKey {
         if public.len() != PUBLIC_LEN {
             return Err(bad());
         }
+        // Checked at load time, not on the first mint. FIPS 204 has no validity check beyond
+        // the length (any 1952 bytes decode), so the length above is the real test; this makes
+        // the crypto library agree.
+        ParsedPublicKey::new(&ML_DSA_65, &public)
+            .map_err(|_| "the step-up public key is not a valid ML-DSA-65 key".to_string())?;
         Ok(Self { salt, public })
     }
 
@@ -130,8 +139,13 @@ pub fn derive(passphrase: &str, salt: &[u8]) -> Result<SigningKey, String> {
     }
     let params = Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| e.to_string())?;
     let mut seed = Zeroizing::new([0u8; 32]);
+    // The domain label goes in front of the salt, so this derivation can never give the key of
+    // another use of the same passphrase and salt (nor the v1 Ed25519 seed).
+    let mut labelled = Vec::with_capacity(KDF_LABEL.len() + salt.len());
+    labelled.extend_from_slice(KDF_LABEL);
+    labelled.extend_from_slice(salt);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(passphrase.as_bytes(), salt, &mut seed[..])
+        .hash_password_into(passphrase.as_bytes(), &labelled, &mut seed[..])
         .map_err(|e| e.to_string())?;
     PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed[..])
         .map(SigningKey)
@@ -190,7 +204,10 @@ pub fn canonical(req: &Request<'_>, nonce: &str, exp: u64) -> Vec<u8> {
 }
 
 /// Signs `req` with a fresh nonce, valid for [`SIGN_TTL_SECS`] from `now`.
-pub fn sign(key: &SigningKey, req: &Request<'_>, now: u64) -> Assertion {
+///
+/// # Errors
+/// The signer refused (it does not, for a key made by [`derive`]).
+pub fn sign(key: &SigningKey, req: &Request<'_>, now: u64) -> Result<Assertion, String> {
     let mut raw = [0u8; 16];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut raw);
     let nonce = B64.encode(raw);
@@ -199,13 +216,13 @@ pub fn sign(key: &SigningKey, req: &Request<'_>, now: u64) -> Assertion {
     let n = key
         .0
         .sign(&canonical(req, &nonce, exp), &mut sig)
-        .expect("ML-DSA signing does not fail");
+        .map_err(|_| "signing the step-up assertion failed".to_string())?;
     sig.truncate(n);
-    Assertion {
+    Ok(Assertion {
         sig: B64.encode(sig),
         nonce,
         exp,
-    }
+    })
 }
 
 /// Why an assertion was refused. The text is what the caller sees, so it names the problem and
@@ -278,7 +295,7 @@ mod tests {
     #[test]
     fn a_signed_request_verifies_and_the_key_file_round_trips() {
         let (key, k) = fixture();
-        let a = sign(&key, &req(), 1000);
+        let a = sign(&key, &req(), 1000).unwrap();
         verify(&k.public, &req(), &a, 1000).unwrap();
         assert_eq!(StepUpKey::parse(&k.render()).unwrap(), k);
     }
@@ -302,7 +319,7 @@ mod tests {
     #[test]
     fn an_assertion_binds_every_field_of_the_request() {
         let (key, k) = fixture();
-        let a = sign(&key, &req(), 1000);
+        let a = sign(&key, &req(), 1000).unwrap();
         let wrong = [
             Request {
                 role: "ui",
@@ -381,17 +398,17 @@ mod tests {
     fn a_signer_whose_clock_is_ahead_is_still_accepted() {
         let (key, k) = fixture();
         // The signer reads 1010 while the controller reads 1000.
-        let a = sign(&key, &req(), 1010);
+        let a = sign(&key, &req(), 1010).unwrap();
         verify(&k.public, &req(), &a, 1000).unwrap();
         // And one 20 s behind still has 10 s left.
-        let b = sign(&key, &req(), 980);
+        let b = sign(&key, &req(), 980).unwrap();
         verify(&k.public, &req(), &b, 1000).unwrap();
     }
 
     #[test]
     fn expiry_and_nonce_shape_are_checked() {
         let (key, k) = fixture();
-        let a = sign(&key, &req(), 1000);
+        let a = sign(&key, &req(), 1000).unwrap();
         assert_eq!(verify(&k.public, &req(), &a, 1060), Err(Refusal::Expired));
         assert_eq!(
             verify(&k.public, &req(), &a, 900),
@@ -419,7 +436,7 @@ mod tests {
     fn another_passphrase_cannot_sign_and_a_short_one_is_refused() {
         let (_, k) = fixture();
         let other = derive("a different passphrase!", &k.salt).unwrap();
-        let a = sign(&other, &req(), 1000);
+        let a = sign(&other, &req(), 1000).unwrap();
         assert_eq!(
             verify(&k.public, &req(), &a, 1000),
             Err(Refusal::BadSignature)
@@ -432,6 +449,29 @@ mod tests {
         for bad in ["", "v3 a b", "v2 a", "v2 AAAA AAAA", "v2 a b c"] {
             assert!(StepUpKey::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_key_of_the_wrong_length_is_refused_when_loaded() {
+        let (_, mut k) = fixture();
+        k.public.pop();
+        assert!(StepUpKey::parse(&k.render()).is_err());
+        k.public.extend([0, 0]);
+        assert!(StepUpKey::parse(&k.render()).is_err());
+    }
+
+    #[test]
+    fn the_derivation_is_bound_to_this_purpose() {
+        // Same passphrase and salt, but the label is part of what is hashed: a key derived
+        // without it (the bare salt) is a different key.
+        let (_, k) = fixture();
+        let mut seed = [0u8; 32];
+        let params = Params::new(64 * 1024, 3, 1, Some(32)).unwrap();
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+            .hash_password_into(PASS.as_bytes(), &k.salt, &mut seed)
+            .unwrap();
+        let bare = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
+        assert_ne!(bare.public_key().as_ref(), &k.public[..]);
     }
 
     #[test]

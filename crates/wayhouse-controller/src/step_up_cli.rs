@@ -164,7 +164,7 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<String, Str
                 name_prefix: a.name_prefix.as_deref(),
                 parent_url: a.parent_url.as_deref(),
             };
-            let assertion = step_up::sign(&signing, &req, now);
+            let assertion = step_up::sign(&signing, &req, now)?;
             serde_json::to_string(&assertion)
                 .map(|j| format!("{j}\n"))
                 .map_err(|e| e.to_string())

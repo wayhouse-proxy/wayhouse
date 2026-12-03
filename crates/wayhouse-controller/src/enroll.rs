@@ -1536,7 +1536,7 @@ mod tests {
             name_prefix: body["name_prefix"].as_str(),
             parent_url: body["parent_url"].as_str(),
         };
-        serde_json::to_value(sign(&step_up_key().0, &req, now())).unwrap()
+        serde_json::to_value(sign(&step_up_key().0, &req, now()).unwrap()).unwrap()
     }
 
     /// A body whose `step_up` is the marker gets a real assertion for exactly that body.

@@ -769,7 +769,9 @@ pub fn step_up_assertion(
         name_prefix: None,
         parent_url: None,
     };
-    Ok(serde_json::to_value(step_up::sign(&signing, &req, now))?)
+    Ok(serde_json::to_value(
+        step_up::sign(&signing, &req, now).map_err(anyhow::Error::msg)?,
+    )?)
 }
 
 #[cfg(test)]
