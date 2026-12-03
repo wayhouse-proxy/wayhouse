@@ -306,6 +306,23 @@ impl TunnelLab {
         psk_override: Option<&str>,
     ) -> Result<()> {
         self.enroll_origin(psk_override).await?;
+        self.spawn_origin(with_echo).await
+    }
+
+    /// [`TunnelLab::start_origin`] for an origin that never enrolled: an operator-made key sits
+    /// in the agent's data dir and is sealed on the controller under the origin's name, and the
+    /// agent presents the shared agent token. Deleting such an origin revokes nothing of its own
+    /// (it holds no token), so [`TunnelLab::move_address`] can free its address.
+    pub async fn start_origin_with_manual_key(&mut self, with_echo: bool) -> Result<()> {
+        let data = self.dir.path().join("agent");
+        std::fs::create_dir_all(&data)?;
+        let key = wayhouse_enroll::generate_psk();
+        wayhouse_enroll::files::replace_psk(&data.join(wayhouse_enroll::files::PSK_FILE), &key)?;
+        crate::seal_key(&self.registry_url(""), Some(LAB_TOKEN), ORIGIN_NAME, &key).await?;
+        self.spawn_origin(with_echo).await
+    }
+
+    async fn spawn_origin(&mut self, with_echo: bool) -> Result<()> {
         let ns = self.lab.add_ns()?;
         let mut args: Vec<String> = [
             "--data-dir",
@@ -387,21 +404,31 @@ impl TunnelLab {
     /// plain-http URL is only accepted for loopback). `psk_override` then replaces the
     /// agent's key, to prove that a mismatched pair does not connect.
     async fn enroll_origin(&self, psk_override: Option<&str>) -> Result<()> {
+        self.enroll_named(ORIGIN_NAME, &self.dir.path().join("agent"), psk_override)
+            .await
+    }
+
+    /// [`TunnelLab::enroll_origin`] for any origin name and data dir.
+    async fn enroll_named(
+        &self,
+        name: &str,
+        data: &std::path::Path,
+        psk_override: Option<&str>,
+    ) -> Result<()> {
         let base = self.registry_url("");
         let minted: serde_json::Value = wayhouse_http::client()
             .post(format!("{base}/enrollments"))
             .bearer_auth(LAB_TOKEN)
-            .json(&serde_json::json!({ "origin": ORIGIN_NAME }))
+            .json(&serde_json::json!({ "origin": name }))
             .send()
             .await?
             .error_for_status()?
             .json()
             .await?;
         let code = minted["code"].as_str().context("no code minted")?;
-        let data = self.dir.path().join("agent");
         let out = std::process::Command::new(crate::bin_path("wayhouse-agent"))
             .args(["enroll", "--controller-url", &base, "--data-dir"])
-            .arg(&data)
+            .arg(data)
             .env("WAYHOUSE_ENROLL_CODE", code)
             .output()?;
         anyhow::ensure!(
@@ -735,6 +762,21 @@ impl TunnelLab {
             if !del.status().is_success() && del.status() != reqwest::StatusCode::NOT_FOUND {
                 anyhow::bail!("releasing {name}: {}", del.status());
             }
+            let squatter = format!("squatter-{attempt}");
+            if kind == "peers" {
+                // Deleting an origin revokes its tunnel key too. Seal the agent's own key again
+                // (its re-registration names it) and one for the squatter.
+                let base = self.registry_url("");
+                let own = wayhouse_enroll::files::read_psk(
+                    &self
+                        .dir
+                        .path()
+                        .join("agent")
+                        .join(wayhouse_enroll::files::PSK_FILE),
+                )?;
+                crate::seal_key(&base, Some(LAB_TOKEN), name, &own).await?;
+                crate::seal_origin_key(&base, Some(LAB_TOKEN), &squatter).await?;
+            }
             // 32 zero bytes but for a distinct first one: a valid, unique key.
             let key = format!(
                 "{}AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -748,12 +790,12 @@ impl TunnelLab {
             };
             let body = if kind == "peers" {
                 serde_json::json!({
-                    "name": format!("squatter-{attempt}"), "pubkey": key,
-                    "backends": [backend], "tunnel_address": old,
+                    "name": squatter, "pubkey": key, "backends": [backend], "tunnel_address": old,
+                    "psk_secret": wayhouse_enroll::psk_secret_name(&squatter),
                 })
             } else {
                 serde_json::json!({
-                    "name": format!("squatter-{attempt}"), "pubkey": key,
+                    "name": squatter, "pubkey": key,
                     "endpoint": "203.0.113.1:51820", "tunnel_address": old,
                 })
             };
@@ -959,6 +1001,8 @@ impl TunnelLab {
     pub async fn agent_refused(&mut self, name: &str, address_cidr: &str) -> Result<String> {
         let ns = self.lab.add_ns()?;
         let data = self.dir.path().join(format!("agent-{name}"));
+        // Every origin needs a tunnel key, so even the one the controller will refuse enrolls.
+        self.enroll_named(name, &data, None).await?;
         let mut args: Vec<String> = [
             "--data-dir",
             data.to_str().unwrap(),
@@ -981,7 +1025,8 @@ impl TunnelLab {
         .map(std::string::ToString::to_string)
         .collect();
         args.extend(self.backend.agent_flag().map(str::to_string));
-        args.extend(LAB_CLIENT_ARGS.map(str::to_string));
+        // Enrolled, so it presents its own token; the shared agent token is refused for it.
+        args.push("--allow-insecure-controller".to_string());
         let mut agent = Proc::spawn_in(Some(&ns), "wayhouse-agent", &args)?;
         let exited = wait_until(
             || {

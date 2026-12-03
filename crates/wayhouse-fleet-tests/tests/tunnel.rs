@@ -536,7 +536,7 @@ async fn a_changed_tunnel_network_is_refused_until_readdress() -> Result<()> {
 async fn an_origin_changes_its_address_without_a_restart() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::new().await?;
-    t.start_origin(true).await?;
+    t.start_origin_with_manual_key(true).await?;
     let edge = t.start_edge("edge-1", None).await?;
     t.wait_roundtrip(edge).await?;
 

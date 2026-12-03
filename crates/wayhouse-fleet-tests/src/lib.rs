@@ -653,12 +653,17 @@ pub fn spawn_wayhouse(args: WayhouseArgs) -> Result<Proc> {
 /// A valid cluster keyring (32 bytes, base64) shared by every lab controller and edge.
 pub const LAB_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
-/// Seals a tunnel key for origin `name` on the controller at `base` (`token` is its admin token)
-/// and returns the `psk_secret` a registration of that origin must name. Retried while an HA
-/// cluster is still electing a leader.
+/// Seals a fresh tunnel key for origin `name` on the controller at `base` (`token` is its admin
+/// token) and returns the `psk_secret` a registration of that origin must name. Retried while an
+/// HA cluster is still electing a leader.
 pub async fn seal_origin_key(base: &str, token: Option<&str>, name: &str) -> Result<String> {
+    seal_key(base, token, name, &wayhouse_enroll::generate_psk()).await
+}
+
+/// [`seal_origin_key`] for a key value the caller already holds (an agent's key file).
+pub async fn seal_key(base: &str, token: Option<&str>, name: &str, key: &str) -> Result<String> {
     let entry = wayhouse_enroll::psk_secret_name(name);
-    let body = serde_json::json!({ "value": &*wayhouse_enroll::generate_psk() });
+    let body = serde_json::json!({ "value": key });
     let mut last = String::new();
     for _ in 0..60 {
         let mut req = wayhouse_http::client().put(format!("{base}/secrets/{entry}"));
