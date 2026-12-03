@@ -96,14 +96,21 @@ fn version_verifiable(reg: &RegistryRef, v: &PluginVersion) -> bool {
     reg.official && v.signature_url.is_some() && crate::registry_keys::official_key().is_some()
 }
 
-/// The official registry with a configured key must list a signature for what it serves: the
-/// index is unauthenticated, so an index host must not be able to drop `signature_url` and
-/// have the module accepted after one confirm click (#680). Same rule as the sniffer fetch.
+/// The official registry must list a signature for what it serves: the index is
+/// unauthenticated, so an index host must not be able to drop `signature_url` and have the
+/// module accepted after one confirm click (#680). Same rule as the sniffer fetch, including
+/// the refusal when this build pins no official key (#853).
 fn require_signature(
     reg: &RegistryRef,
     key_configured: bool,
     version: &PluginVersion,
 ) -> Result<(), String> {
+    if reg.official && !key_configured {
+        return Err(
+            "this build pins no key to check the official registry's signatures with, so its plugins cannot be verified; refusing to fetch"
+                .into(),
+        );
+    }
     if reg.official && key_configured && version.signature_url.is_none() {
         return Err(format!(
             "version {} of this official plugin lists no signature; refusing to fetch it unsigned",
@@ -370,9 +377,9 @@ mod tests {
             kind: RegistryKind::Plugin,
         };
         assert!(require_signature(&reg(true), true, &version(None)).is_err());
-        assert!(require_signature(&reg(true), true, &version(Some("https://x/a.minisig"))).is_ok());
+        assert!(require_signature(&reg(true), true, &version(Some("https://x/a.sig"))).is_ok());
         // No key yet, or an external registry: unchanged.
-        assert!(require_signature(&reg(true), false, &version(None)).is_ok());
+        assert!(require_signature(&reg(true), false, &version(None)).is_err());
         assert!(require_signature(&reg(false), true, &version(None)).is_ok());
     }
 

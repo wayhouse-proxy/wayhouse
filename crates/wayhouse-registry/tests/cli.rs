@@ -38,7 +38,7 @@ fn sniffer_dir(
     .unwrap();
     std::fs::write(dir.join(format!("{name}.wasm")), wasm).unwrap();
     if sig {
-        std::fs::write(dir.join(format!("{name}.wasm.minisig")), "sig").unwrap();
+        std::fs::write(dir.join(format!("{name}.wasm.sig")), "sig").unwrap();
     }
     dir
 }
@@ -83,7 +83,7 @@ fn generate_writes_a_parseable_index_and_prints_what_changed() {
     assert_eq!(v.url, "https://example.com/dl/a2s-v0.1.0/a2s.wasm");
     assert_eq!(
         v.signature_url.as_deref(),
-        Some("https://example.com/dl/a2s-v0.1.0/a2s.wasm.minisig")
+        Some("https://example.com/dl/a2s-v0.1.0/a2s.wasm.sig")
     );
 }
 
@@ -366,7 +366,6 @@ fn verify_plugin_refuses_a_signed_flag_that_the_newest_version_does_not_back() {
 
 #[test]
 fn a_release_feed_is_built_signed_and_verified_end_to_end() {
-    use std::io::Cursor;
     let dir = tempfile::tempdir().unwrap();
     let releases = dir.path().join("releases.json");
     std::fs::write(
@@ -388,20 +387,44 @@ fn a_release_feed_is_built_signed_and_verified_end_to_end() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let bytes = std::fs::read(&feed).unwrap();
-    let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-    let sig = minisign::sign(
-        Some(&kp.pk),
-        &kp.sk,
-        Cursor::new(&bytes),
-        Some(wayhouse_registry::FEED_CLAIM),
-        None,
-    )
-    .unwrap();
-    let sig_path = dir.path().join("release-feed.json.minisig");
-    std::fs::write(&sig_path, sig.to_string()).unwrap();
-    let key = kp.pk.to_box().unwrap().to_string();
-    let key = key.lines().nth(1).unwrap().to_string();
+    // Keys and signature come from the tool itself, the way the release workflow makes them.
+    let (secret, public) = (dir.path().join("sk"), dir.path().join("pk"));
+    let out = Command::new(BIN)
+        .arg("keygen")
+        .arg("--secret-out")
+        .arg(&secret)
+        .arg("--public-out")
+        .arg(&public)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let secret_text = std::fs::read_to_string(&secret).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains(secret_text.trim()),
+        "keygen printed the secret key"
+    );
+    let sig_path = dir.path().join("release-feed.json.sig");
+    let out = Command::new(BIN)
+        .arg("sign")
+        .arg("--key-file")
+        .arg(&secret)
+        .args(["--claim", wayhouse_registry::FEED_CLAIM])
+        .arg("--in")
+        .arg(&feed)
+        .arg("--out")
+        .arg(&sig_path)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let key = std::fs::read_to_string(&public).unwrap().trim().to_string();
 
     let run = |key: &str| {
         Command::new(BIN)
@@ -414,5 +437,87 @@ fn a_release_feed_is_built_signed_and_verified_end_to_end() {
     };
     assert!(run(&key).status.success());
     // The shipped key is not the one that signed it, so the real workflow check would fail here.
-    assert!(!run(wayhouse_registry::RELEASE_FEED_PUBKEY).status.success());
+    let other = wayhouse_registry::pqsig::SecretKey::generate()
+        .unwrap()
+        .public_key()
+        .encode();
+    assert!(!run(&other).status.success());
+    // With no key pinned in this build and none passed, nothing verifies.
+    if wayhouse_registry::RELEASE_FEED_PUBKEY.is_none() {
+        let out = Command::new(BIN)
+            .arg("verify-release-feed")
+            .arg(&feed)
+            .arg(&sig_path)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+    }
+}
+
+#[test]
+fn keygen_never_overwrites_and_keeps_the_secret_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sk, pk) = (dir.path().join("sk"), dir.path().join("pk"));
+    let run = || {
+        Command::new(BIN)
+            .arg("keygen")
+            .arg("--secret-out")
+            .arg(&sk)
+            .arg("--public-out")
+            .arg(&pk)
+            .output()
+            .unwrap()
+    };
+    assert!(run().status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&sk).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let first = std::fs::read(&sk).unwrap();
+    assert!(!run().status.success(), "a second keygen must refuse");
+    assert_eq!(std::fs::read(&sk).unwrap(), first);
+}
+
+#[test]
+fn sign_and_verify_sig_round_trip_and_bind_the_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let sk = wayhouse_registry::pqsig::SecretKey::generate().unwrap();
+    let file = dir.path().join("m.wasm");
+    std::fs::write(&file, b"\0asm").unwrap();
+    let sig = dir.path().join("m.wasm.sig");
+    let claim = "wayhouse-v1 plugin demo 1.0.0 1.0 abc";
+    let out = Command::new(BIN)
+        .arg("sign")
+        .args(["--claim", claim])
+        .arg("--in")
+        .arg(&file)
+        .arg("--out")
+        .arg(&sig)
+        .env("WAYHOUSE_SIGNING_KEY", sk.encode().as_str())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let verify = |claim: &str| {
+        Command::new(BIN)
+            .arg("verify-sig")
+            .args(["--key", &sk.public_key().encode(), "--claim", claim])
+            .arg("--in")
+            .arg(&file)
+            .arg("--sig")
+            .arg(&sig)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(verify(claim));
+    assert!(!verify("wayhouse-v1 plugin demo 1.0.1 1.0 abc"));
 }

@@ -72,10 +72,10 @@ After publish, a job creates the GitHub release if there is none, builds the fee
 The secrets are **split by step**, so code that runs in one step never sees the secret of another:
 
 - **building the tool** runs dependency build scripts and procedural macros, which execute arbitrary code, so that step has neither the signing key nor the token,
-- **signing** has only the two signing secrets and runs nothing but the signing program, with the key written to a temporary file that is removed on exit and a trusted comment that names the feed,
+- **signing** has only the one signing secret (an ML-DSA-65 key) and runs nothing but the signing program that the first step built, with the key passed in the environment and a claim that names the feed,
 - **the token** goes only to the release client and to the project's own checking tool.
 
-The signing secrets live in a protected **environment** limited to version tags, with the maintainer as a required reviewer, so the job waits for approval when a tag is pushed. Before attaching, the job **verifies the signature the way a client does**, using the public key compiled into the build it just made, so a feed that would not verify in the field is never uploaded. A pre-release never becomes the feed's latest.
+The signing secret lives in a protected **environment** limited to version tags, with the maintainer as a required reviewer, so the job waits for approval when a tag is pushed. Before attaching, the job **verifies the signature the way a client does**, using the public key compiled into the build it just made, so a feed that would not verify in the field is never uploaded. A pre-release never becomes the feed's latest.
 
 ## What was traded away
 

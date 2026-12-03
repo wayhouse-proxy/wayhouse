@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 /// What an artifact passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Verified {
-    /// A minisign signature was present and verified against the official key.
+    /// An ML-DSA signature was present and verified against the official key.
     pub signed: bool,
 }
 
@@ -37,23 +37,14 @@ pub fn signed_claim(kind: &str, name: &str, version: &str, abi: &str, sha256: &s
     format!("wayhouse-v1 {kind} {name} {version} {abi} {sha256}")
 }
 
-/// Verify `sig` over `bytes` and that its (authenticated) trusted comment is `claim`.
+/// Verify `sig` over `bytes` and that its signed claim is `claim`.
 pub(crate) fn verify_claimed(
-    key: &minisign_verify::PublicKey,
+    key: &crate::pqsig::PublicKey,
     sig: &[u8],
     bytes: &[u8],
     claim: &str,
 ) -> Result<(), String> {
-    let text = std::str::from_utf8(sig).map_err(|_| "signature is not UTF-8 text".to_string())?;
-    let sig = minisign_verify::Signature::decode(text).map_err(|e| e.to_string())?;
-    key.verify(bytes, &sig, false).map_err(|e| e.to_string())?;
-    if sig.trusted_comment() != claim {
-        return Err(format!(
-            "the signature is for {:?}, not for {claim:?}",
-            sig.trusted_comment()
-        ));
-    }
-    Ok(())
+    key.verify_claimed(bytes, sig, claim)
 }
 
 /// Check size, then sha256, then the signature, then the module itself, in that order.
@@ -66,7 +57,7 @@ pub fn verify_artifact(
     v: &VersionEntry,
     bytes: &[u8],
     signature: Option<&[u8]>,
-    official_key: Option<&minisign_verify::PublicKey>,
+    official_key: Option<&crate::pqsig::PublicKey>,
 ) -> Result<Verified, VerifyError> {
     if bytes.len() as u64 != v.size {
         return Err(VerifyError::Size {
@@ -151,7 +142,6 @@ pub fn check_module(bytes: &[u8]) -> Result<AbiDecl, VerifyError> {
 mod tests {
     use super::*;
     use crate::index::Limits;
-    use std::io::Cursor;
 
     fn module(abi_section: bool, import: bool) -> Vec<u8> {
         let imp = if import {
@@ -188,9 +178,8 @@ mod tests {
         d.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// A throwaway key pair, the public half decoded for `minisign-verify` and the
-    /// minisign-formatted signature of `data`.
-    fn sign(data: &[u8]) -> (minisign_verify::PublicKey, Vec<u8>) {
+    /// A throwaway key pair, its public half and the signature of `data`.
+    fn sign(data: &[u8]) -> (crate::pqsig::PublicKey, Vec<u8>) {
         let e = entry_for(data);
         sign_claim(
             data,
@@ -198,12 +187,9 @@ mod tests {
         )
     }
 
-    fn sign_claim(data: &[u8], claim: &str) -> (minisign_verify::PublicKey, Vec<u8>) {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let sig =
-            minisign::sign(Some(&kp.pk), &kp.sk, Cursor::new(data), Some(claim), None).unwrap();
-        let pk = minisign_verify::PublicKey::decode(&kp.pk.to_box().unwrap().to_string()).unwrap();
-        (pk, sig.to_string().into_bytes())
+    fn sign_claim(data: &[u8], claim: &str) -> (crate::pqsig::PublicKey, Vec<u8>) {
+        let sk = crate::pqsig::SecretKey::generate().unwrap();
+        (sk.public_key(), sk.sign(data, claim).unwrap().into_bytes())
     }
 
     #[test]

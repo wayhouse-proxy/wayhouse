@@ -11,7 +11,7 @@ api /index.json
 api /loop
 api /pools/local/backends
 api /release-feed.json
-api /release-feed.json.minisig
+api /release-feed.json.sig
 api /slow
 api /sniffers/demo.json
 api /x

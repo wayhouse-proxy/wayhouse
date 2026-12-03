@@ -1,17 +1,37 @@
 //! Generate or check a sniffer registry `index.json` (`verify-plugin` checks a plugin index). Used by the sniffers repo CI.
 //!
 //! `generate` reads one directory per sniffer version (`manifest.toml`, `<name>.wasm`,
-//! optionally `<name>.wasm.minisig`), merges them into the previous index and writes
+//! optionally `<name>.wasm.sig`), merges them into the previous index and writes
 //! the result atomically; a failed run leaves the existing file untouched.
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use wayhouse_registry::catalog::parse_categories;
+use wayhouse_registry::pqsig::{PublicKey, SecretKey};
 use wayhouse_registry::{
     generate, parse_detail, parse_index, parse_manifest, parse_plugin_detail, parse_plugin_index,
     to_json, upgrade_v1, Artifact, GenerateOptions, Index, IndexError, PluginIndex,
 };
+
+/// Writes a file that must not exist yet; `secret` makes it owner-only.
+fn create_new(path: &Path, bytes: &[u8], secret: bool) -> Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    if secret {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = secret;
+    let mut f = o
+        .open(path)
+        .with_context(|| format!("creating {} (it must not exist)", path.display()))?;
+    f.write_all(bytes)?;
+    Ok(())
+}
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -81,9 +101,46 @@ enum Command {
     VerifyReleaseFeed {
         feed: PathBuf,
         signature: PathBuf,
-        /// Base64 public key to check with, for tests.
+        /// Public key (`wayhouse-pk1:ml-dsa-65:...`) to check with, for tests.
         #[arg(long)]
         key: Option<String>,
+    },
+    /// Make an ML-DSA-65 signing key pair. The secret goes to a new file (mode 0600, never
+    /// overwritten) and is never printed; the public key is printed and written beside it.
+    Keygen {
+        /// New file for the secret key (`wayhouse-sk1:ml-dsa-65:...`).
+        #[arg(long)]
+        secret_out: PathBuf,
+        /// New file for the public key.
+        #[arg(long)]
+        public_out: PathBuf,
+    },
+    /// Sign a file: writes the detached signature text. The secret key comes from
+    /// `--key-file`, else from the `WAYHOUSE_SIGNING_KEY` environment variable (CI).
+    Sign {
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// What the signature states, one line (`wayhouse-v1 plugin <name> <version> <abi> <sha256>`,
+        /// or the release feed claim).
+        #[arg(long)]
+        claim: String,
+        /// File to sign.
+        #[arg(long = "in")]
+        input: PathBuf,
+        /// Where to write the signature.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Check a detached signature against a public key and claim.
+    VerifySig {
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        claim: String,
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        sig: PathBuf,
     },
 }
 
@@ -208,9 +265,70 @@ fn main() -> Result<()> {
                 .with_context(|| format!("reading {}", signature.display()))?;
             let key = key
                 .as_deref()
-                .unwrap_or(wayhouse_registry::RELEASE_FEED_PUBKEY);
+                .or(wayhouse_registry::RELEASE_FEED_PUBKEY)
+                .context("no release key is pinned yet; pass --key")?;
             let parsed = wayhouse_registry::verify_release_feed(&bytes, &sig, key)?;
             println!("ok: {} releases, signature verified", parsed.releases.len());
+        }
+        Command::Keygen {
+            secret_out,
+            public_out,
+        } => {
+            let sk = SecretKey::generate().map_err(anyhow::Error::msg)?;
+            let public = sk.public_key();
+            create_new(&secret_out, sk.encode().as_bytes(), true)?;
+            create_new(
+                &public_out,
+                format!("{}\n", public.encode()).as_bytes(),
+                false,
+            )?;
+            println!("public key {}", public.encode());
+            println!("key id     {}", public.key_id());
+            println!(
+                "secret key written to {} (keep it out of git)",
+                secret_out.display()
+            );
+        }
+        Command::Sign {
+            key_file,
+            claim,
+            input,
+            out,
+        } => {
+            let text = match key_file {
+                Some(p) => zeroize::Zeroizing::new(
+                    std::fs::read_to_string(&p)
+                        .with_context(|| format!("reading {}", p.display()))?,
+                ),
+                None => zeroize::Zeroizing::new(
+                    std::env::var("WAYHOUSE_SIGNING_KEY")
+                        .context("pass --key-file or set WAYHOUSE_SIGNING_KEY")?,
+                ),
+            };
+            let sk = SecretKey::decode(&text).map_err(anyhow::Error::msg)?;
+            let bytes =
+                std::fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
+            let sig = sk.sign(&bytes, &claim).map_err(anyhow::Error::msg)?;
+            write_atomically(&out, sig.as_bytes())?;
+            println!(
+                "signed {} with key {}",
+                input.display(),
+                sk.public_key().key_id()
+            );
+        }
+        Command::VerifySig {
+            key,
+            claim,
+            input,
+            sig,
+        } => {
+            let key = PublicKey::decode(&key).map_err(anyhow::Error::msg)?;
+            let bytes =
+                std::fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
+            let sig = std::fs::read(&sig).with_context(|| format!("reading {}", sig.display()))?;
+            key.verify_claimed(&bytes, &sig, &claim)
+                .map_err(anyhow::Error::msg)?;
+            println!("ok: signature verified (key {})", key.key_id());
         }
     }
     Ok(())
@@ -282,9 +400,9 @@ fn load_artifact(dir: &Path, base_url: &str) -> Result<Artifact> {
         manifest.version
     );
     let signature_url = dir
-        .join(format!("{file}.minisig"))
+        .join(format!("{file}.sig"))
         .exists()
-        .then(|| format!("{url}.minisig"));
+        .then(|| format!("{url}.sig"));
     Ok(Artifact {
         manifest,
         bytes,

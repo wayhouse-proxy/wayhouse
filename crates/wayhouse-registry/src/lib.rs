@@ -7,6 +7,7 @@ pub mod index;
 pub mod legacy;
 pub mod manifest;
 pub mod plugin_index;
+pub mod pqsig;
 pub mod release_feed;
 pub mod release_key;
 pub mod verify;

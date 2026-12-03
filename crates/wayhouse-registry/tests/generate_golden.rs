@@ -30,7 +30,7 @@ call_timeout_ms = 50
         bytes,
         url: format!("https://example.com/dl/{name}-v{version}/{name}.wasm"),
         signature_url: Some(format!(
-            "https://example.com/dl/{name}-v{version}/{name}.wasm.minisig"
+            "https://example.com/dl/{name}-v{version}/{name}.wasm.sig"
         )),
     }
 }

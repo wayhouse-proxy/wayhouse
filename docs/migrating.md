@@ -132,7 +132,7 @@ Plaintext values still work and are warned about. An unquoted all-digit or `true
 ### Plugin registry and the plugins file
 
 The Plugins page can install from a plugin registry ("From a registry" in the install wizard). A
-fetch checks size, SHA-256 and the ABI, and checks the minisign signature when the registry is the
+fetch checks size, SHA-256 and the ABI, and checks the ML-DSA signature when the registry is the
 official one (the official key is built in); an unsigned module needs an explicit confirm. A fetch
 only uploads the module: capabilities are still approved by you. `registry_install` is a feature
 flag, so it can be switched off.

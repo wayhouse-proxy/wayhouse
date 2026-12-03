@@ -7,32 +7,28 @@
 //! signature still installs, shown as unsigned (sniffers: as before; plugins: after an
 //! explicit confirm).
 
-/// Base64 minisign public key (the second line of a `.pub` file). Key id `C44491B8C8BF6083`.
-pub const OFFICIAL_PUBKEY: Option<&str> =
-    Some("RWSDYL/IuJFExBUcctEzBH93zm7TzFTfvFlWHjmvxb4wCYiZ3+BN+YIt");
+/// `wayhouse-pk1:ml-dsa-65:...` public key, or `None` until the maintainer generates the
+/// ML-DSA key (`wayhouse-registry-gen keygen`) and pins it here. The Ed25519 minisign key
+/// (id `C44491B8C8BF6083`) that was pinned before is retired (#853): until the new key is
+/// pinned nothing in the official registries counts as signed, so a plugin install asks the
+/// operator to confirm, as for an unsigned one.
+pub const OFFICIAL_PUBKEY: Option<&str> = None;
 
 /// The parsed official key, if one is configured and valid.
-pub fn official_key() -> Option<minisign_verify::PublicKey> {
-    OFFICIAL_PUBKEY.and_then(|k| minisign_verify::PublicKey::from_base64(k).ok())
+pub fn official_key() -> Option<wayhouse_registry::pqsig::PublicKey> {
+    OFFICIAL_PUBKEY.and_then(|k| wayhouse_registry::pqsig::PublicKey::decode(k).ok())
 }
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine;
-
+    /// A pinned key must parse; an unparsable one would silently make everything unsigned.
     #[test]
-    fn the_official_key_is_set_parses_and_has_the_published_key_id() {
-        let k = super::OFFICIAL_PUBKEY.expect("the official key is configured");
-        assert!(minisign_verify::PublicKey::from_base64(k).is_ok());
-        assert!(super::official_key().is_some());
-        // 2 bytes "Ed", the 8-byte key id (little endian), then the 32-byte key.
-        let raw = base64::engine::general_purpose::STANDARD.decode(k).unwrap();
-        assert_eq!(&raw[..2], b"Ed");
-        let id: String = raw[2..10]
-            .iter()
-            .rev()
-            .map(|b| format!("{b:02X}"))
-            .collect();
-        assert_eq!(id, "C44491B8C8BF6083");
+    fn a_pinned_official_key_parses() {
+        if let Some(k) = super::OFFICIAL_PUBKEY {
+            assert!(wayhouse_registry::pqsig::PublicKey::decode(k).is_ok());
+            assert!(super::official_key().is_some());
+        } else {
+            assert!(super::official_key().is_none());
+        }
     }
 }

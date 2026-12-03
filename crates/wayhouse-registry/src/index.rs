@@ -552,7 +552,7 @@ mod tests {
             );
         }
         let mut v = example();
-        first_version(&mut v)["signature_url"] = "https://u@example.com/a.minisig".into();
+        first_version(&mut v)["signature_url"] = "https://u@example.com/a.sig".into();
         assert!(matches!(
             parse(&v),
             Err(IndexError::BadUrlHost {
@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn rejects_http_signature_url() {
         let mut v = example();
-        first_version(&mut v)["signature_url"] = "http://example.com/a.minisig".into();
+        first_version(&mut v)["signature_url"] = "http://example.com/a.sig".into();
         assert!(matches!(
             parse(&v),
             Err(IndexError::NotHttps {

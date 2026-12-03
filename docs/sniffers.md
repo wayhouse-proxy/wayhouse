@@ -69,7 +69,7 @@ The same file format for the official registry and for external ones, served ove
                     "url": "https://.../minecraft.wasm",
                     "sha256": "<64 lowercase hex>",
                     "size": 24576,
-                    "signature_url": "https://.../minecraft.wasm.minisig",
+                    "signature_url": "https://.../minecraft.wasm.sig",
                     "limits": { "max_memory_bytes": 1048576, "call_timeout_ms": 50 }
                 }
             ]
@@ -126,14 +126,13 @@ skipped.
 In this order: size equals the index, sha256 equals the index, the signature (when one is
 published and the official key is known) verifies, and the module itself passes the
 requirements above and declares the ABI the index says. A signature that is present but
-invalid is an error, never a quiet downgrade to "unsigned". Signatures (minisign) are
+invalid is an error, never a quiet downgrade to "unsigned". Signatures (ML-DSA-65) are
 optional in the format: a registry may omit them, and an unsigned sniffer is shown as unsigned.
-The latest release of every official sniffer is signed. The official key (minisign key id
-`C44491B8C8BF6083`, shared with the official plugins) is built in; a release signed with it shows as signed. The signature must also say what it signs: its minisign _trusted comment_ has to be exactly
+The latest release of every official sniffer is signed. The official key (shared with the official plugins) is built in; a release signed with it shows as signed. Until the maintainer has generated it and pinned it in `registry_keys.rs`, a build pins none and refuses to install from the official registry (the earlier Ed25519 minisign key is retired, #853). The signature must also say what it signs: its signed _claim_ has to be exactly
 `wayhouse-v1 <kind> <name> <version> <abi> <sha256>` (`kind` is `sniffer` or `plugin`, `abi` is `major.minor`). A
 signature made for other bytes, another name or another version is refused, so an index host
 cannot replay an old signed module under a new version or someone else's name. Sign with
-`minisign -S -s <key> -t "wayhouse-v1 sniffer <name> <version> <abi> <sha256>" -m <name>.wasm`. Signatures
+`wayhouse-registry-gen sign --key-file <key> --claim "wayhouse-v1 sniffer <name> <version> <abi> <sha256>" --in <name>.wasm --out <name>.wasm.sig` (`wayhouse-registry-gen keygen` makes the key pair). Signatures
 made before this format (no claim) no longer verify; publish a new version instead. The sha256 comes from the
 same index as the URL, so for an unsigned sniffer it only protects against corruption.
 
@@ -149,7 +148,7 @@ wayhouse-registry-gen verify index.json
 with the same validator the UI uses, for the plugins repository's CI and release.
 
 Each directory holds `manifest.toml` and `<name>.wasm` (and optionally
-`<name>.wasm.minisig`). Artifacts are expected at
+`<name>.wasm.sig`). Artifacts are expected at
 `<base-url>/<name>-v<version>/<name>.wasm`. Output is deterministic (sorted, fixed field
 order), older versions are kept, and re-running with identical bytes changes nothing. A
 published version is immutable: the same version with a different sha256 is refused, so
@@ -193,7 +192,7 @@ unsigned. Re-adding the official URL after removing it restores the official ent
   aggregator and enforces `min_proxy` against them. When the aggregator is unreachable, knows no
   proxy, or one proxy reports no readable version, the listing says `min_proxy_checked: false`
   with a note (the versions that are known are still checked).
-- **Signatures.** The official minisign key is built in, so a version of the official registry that
+- **Signatures.** The official ML-DSA key is built in, so a version of the official registry that
   lists a signature is verified before it installs and shows as signed; a bad signature is an error.
 - **Partial installs.** The reply lists every proxy. A proxy that rejects the module because it pins
   its sniffers (`settings.sniffers.modules`) answers `409` with a reply starting `pinned:`; it is

@@ -3,7 +3,7 @@
 //! A plugin registry is a separate document from a sniffer registry (`plugins` instead of
 //! `sniffers`), so [`crate::index::parse_index`] keeps refusing it with a pointer here. The
 //! install path never trusts an entry: it checks size, sha256 and, for the official registry,
-//! the minisign signature, and the controller still inspects and validates the module itself
+//! the ML-DSA signature, and the controller still inspects and validates the module itself
 //! on upload. Nothing installed from here is approved: the operator approves its capabilities.
 
 use serde::{Deserialize, Serialize};
@@ -345,7 +345,7 @@ impl PluginVersion {
 /// What a downloaded plugin module passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginVerified {
-    /// A minisign signature was present and verified against the official key.
+    /// An ML-DSA signature was present and verified against the official key.
     pub signed: bool,
 }
 
@@ -372,7 +372,7 @@ pub fn verify_plugin_artifact(
     v: &PluginVersion,
     bytes: &[u8],
     signature: Option<&[u8]>,
-    official_key: Option<&minisign_verify::PublicKey>,
+    official_key: Option<&crate::pqsig::PublicKey>,
 ) -> Result<PluginVerified, PluginVerifyError> {
     if bytes.len() as u64 != v.size {
         return Err(PluginVerifyError::Size {
@@ -630,12 +630,8 @@ mod tests {
     fn a_signature_that_does_not_verify_is_an_error_not_unsigned() {
         let m = module(r"\00\00\02\00");
         let v = version_for(&m);
-        // A key from the sniffer tests' fixtures is not available here; a garbage signature
-        // against any key must fail loudly, not downgrade to unsigned.
-        let key = minisign_verify::PublicKey::from_base64(
-            "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
-        )
-        .unwrap();
+        // A garbage signature against any key must fail loudly, not downgrade to unsigned.
+        let key = crate::pqsig::SecretKey::generate().unwrap().public_key();
         assert!(matches!(
             verify_plugin_artifact("demo", &v, &m, Some(b"not a signature"), Some(&key)),
             Err(PluginVerifyError::Signature(_))
@@ -651,7 +647,7 @@ mod tests {
     fn a_valid_signature_gives_signed_and_tampered_bytes_under_it_fail() {
         let m = module(r"\00\00\02\00");
         let v = version_for(&m);
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let sk = crate::pqsig::SecretKey::generate().unwrap();
         let claim = crate::verify::signed_claim(
             "plugin",
             "demo",
@@ -659,17 +655,8 @@ mod tests {
             &v.abi,
             &v.sha256,
         );
-        let sig = minisign::sign(
-            Some(&kp.pk),
-            &kp.sk,
-            std::io::Cursor::new(&m),
-            Some(&claim),
-            None,
-        )
-        .unwrap()
-        .to_string()
-        .into_bytes();
-        let key = minisign_verify::PublicKey::decode(&kp.pk.to_box().unwrap().to_string()).unwrap();
+        let sig = sk.sign(&m, &claim).unwrap().into_bytes();
+        let key = sk.public_key();
         assert_eq!(
             verify_plugin_artifact("demo", &v, &m, Some(&sig), Some(&key)),
             Ok(PluginVerified { signed: true })

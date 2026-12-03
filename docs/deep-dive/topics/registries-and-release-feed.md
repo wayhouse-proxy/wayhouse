@@ -36,13 +36,13 @@ The index also has a `stats_url` for download counts, used for a "popular" sort 
 
 ## What a signature says
 
-Minisign signatures are optional on a version, and the **official** registry signs everything it builds. The check is deliberately narrow, and the narrowness is the point.
+ML-DSA-65 signatures (a three-line text file, `.sig`; Ed25519 minisign is retired) are optional on a version, and the **official** registry signs everything it builds. The check is deliberately narrow, and the narrowness is the point.
 
-A minisign signature has a **trusted comment**, which is covered by the signature. The release workflow writes a fixed claim into it:
+A signature carries a **claim** line, and the claim is covered by the signature (it is part of the signed message, after a domain tag and its length). The release workflow writes a fixed claim into it:
 
 `wayhouse-v1 <kind> <name> <version> <abi> <sha256>`
 
-and verification demands that the comment equal the claim built from the **index entry being installed**. The index itself is unauthenticated, so without this a host could replay an old signed blob under another name or a higher version, and the signature would still be valid. With it, a signature vouches for exactly one artifact. The release feed uses the same idea with the fixed claim `wayhouse-v1 release-feed`, so a signature made for a module cannot be offered as a feed, nor the other way round.
+and verification demands that the claim equal the claim built from the **index entry being installed**. The index itself is unauthenticated, so without this a host could replay an old signed blob under another name or a higher version, and the signature would still be valid. With it, a signature vouches for exactly one artifact. The release feed uses the same idea with the fixed claim `wayhouse-v1 release-feed`, so a signature made for a module cannot be offered as a feed, nor the other way round.
 
 **A signature that is present is always checked when a key is given, and a failure is an error, never a quiet downgrade to unsigned.** With no signature, or no key to check it with, the result is simply "unsigned", and the console makes the operator confirm that. The official key is compiled in, and external registries are installed from at the operator's own risk.
 

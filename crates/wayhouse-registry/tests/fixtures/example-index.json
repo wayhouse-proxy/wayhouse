@@ -22,7 +22,7 @@
           "url": "https://github.com/wayhouse-proxy/sniffers/releases/download/minecraft-v0.2.0/minecraft.wasm",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "size": 24576,
-          "signature_url": "https://github.com/wayhouse-proxy/sniffers/releases/download/minecraft-v0.2.0/minecraft.wasm.minisig",
+          "signature_url": "https://github.com/wayhouse-proxy/sniffers/releases/download/minecraft-v0.2.0/minecraft.wasm.sig",
           "limits": { "max_memory_bytes": 1048576, "call_timeout_ms": 50 },
           "config": "optional documentation of the per-module config string"
         },
