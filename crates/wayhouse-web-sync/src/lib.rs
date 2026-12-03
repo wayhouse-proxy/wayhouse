@@ -1,6 +1,6 @@
 //! `wayhouse-web-sync`: renders the `web:` section of a local `wayhouse` into one Caddy
-//! JSON document and loads it through Caddy's admin API (design: the Caddy front-door
-//! model, #297; spike findings #355).
+//! JSON document and loads it through Caddy's admin API (see `docs/web-proxy.md`, #297;
+//! spike findings #355).
 //!
 //! It is a separate process on purpose: a bug or hang here cannot touch game traffic.
 //! The renderer ([`render`]) is a pure function; everything that does I/O sits behind

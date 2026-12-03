@@ -1,4 +1,4 @@
-//! Delivers events to plugins that declared `on_event` (design: the automation hooks addendum).
+//! Delivers events to plugins that declared `on_event` (see `docs/deep-dive/topics/plugin-runtime-in-controller.md`).
 //!
 //! Three kinds exist (`backend_health`, below, arrives from the proxies' reports): `config_revision` (`{"revision": N}`, a new config revision was accepted)
 //! and `plugin_changed` (`{"id": "...", "change": "installed|enabled|disabled|deleted"}`). They

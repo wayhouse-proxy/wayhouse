@@ -450,7 +450,7 @@ async fn tcp_and_udp_round_trip_on_an_ipv4_tunnel_network() -> Result<()> {
 
 /// Scenario 10 — origin, proxy and controller talk over an IPv6-only
 /// underlay (endpoints, controller URL, public listener), with the IPv6
-/// tunnel network inside. Also checks the spec's lab-only points: the tunnel
+/// tunnel network inside. Also checks the lab-only points: the tunnel
 /// interface's MTU and that its IPv6 address is not stuck "tentative" (DAD).
 #[tokio::test]
 #[ignore = "needs a user+net namespace: run via `make tunnel-e2e`"]

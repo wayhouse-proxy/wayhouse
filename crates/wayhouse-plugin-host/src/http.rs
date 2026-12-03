@@ -1,5 +1,5 @@
-//! The `http` capability: policy for a plugin's outbound HTTPS calls (design: the plugin
-//! system spec's "Network access" and the secret storage design's "Binding and expansion").
+//! The `http` capability: policy for a plugin's outbound HTTPS calls (see
+//! `docs/deep-dive/topics/plugin-host.md` and `docs/deep-dive/topics/secrets.md`).
 //!
 //! The [`HttpEngine`] decides everything that does not need a socket, so it is testable
 //! without one: only approved `host:port` pairs over HTTPS, `${secret:NAME}` expanded by the

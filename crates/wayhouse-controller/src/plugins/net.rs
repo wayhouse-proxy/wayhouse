@@ -1,6 +1,6 @@
 //! A plugin's network: the transport its `http` capability sends through, and the source its
-//! `${secret:NAME}` tokens are read from (design: the plugin system spec's "Network
-//! access"; policy lives in `wayhouse_plugin_host::http`).
+//! `${secret:NAME}` tokens are read from (see `docs/deep-dive/topics/plugin-host.md`;
+//! policy lives in `wayhouse_plugin_host::http`).
 //!
 //! The transport enforces the rules that need a socket: HTTPS only, no proxy (a proxy would
 //! resolve the name itself and skip the address checks), no redirects (the engine follows

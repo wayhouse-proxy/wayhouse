@@ -10,7 +10,7 @@
 //! transaction across both trees, so a crash can never leave `by_owner` and
 //! `by_address` disagreeing. A lock-based allocator is only correct with a
 //! single writer, which is why `--tunnel-network` is refused together with
-//! `--ha-peers` (see the spec's Future work).
+//! `--ha-peers` (see `docs/11-backend-transport.md`).
 //!
 //! Time is passed in (`now`, unix seconds) rather than read here, so
 //! staleness is testable without sleeping.

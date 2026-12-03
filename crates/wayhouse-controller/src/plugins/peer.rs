@@ -1,5 +1,5 @@
-//! Module blobs between HA replicas (plugin slice 7; design: the automation hooks
-//! addendum, "Module bytes in HA").
+//! Module blobs between HA replicas (plugin slice 7; see
+//! `docs/deep-dive/topics/plugin-runtime-in-controller.md`).
 //!
 //! The Raft log carries install records only. The module bytes (up to 8 MiB) are a
 //! content-addressed blob each replica keeps in its own store, moved over the peer
