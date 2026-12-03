@@ -829,6 +829,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_registration_to_apply_with_no_key_fetched_is_left_unconfigured_and_retried() {
+        let wg = fake_wg();
+        let ev = Event::Registered(origin(
+            "home",
+            Some(wayhouse_enroll::psk_secret_name("home")),
+        ));
+        let mut applied = HashMap::new();
+        assert!(apply_event(
+            &wg,
+            &mut applied,
+            &mut HashSet::new(),
+            &ev,
+            None
+        ));
+        assert!(applied.is_empty());
+        assert!(wg.log.lock().unwrap().is_empty(), "no peer without a key");
+    }
+
     fn fake_wg() -> crate::live_interface::testing::Fake {
         crate::live_interface::testing::Fake {
             log: std::sync::Arc::default(),

@@ -140,8 +140,8 @@ export function TunnelAddressesPage() {
 
           {table.entries.some((e) => e.keyless) && (
             <AlertBar>
-              An origin marked <span className="font-mono">no tunnel key</span> registered before tunnel keys were
-              mandatory. Proxies skip it, so it is not reachable: re-enroll it to give it a key.
+              An origin marked <span className="font-mono">no tunnel key</span> registered without one, or its key was
+              deleted. Proxies skip it, so it is not reachable: re-enroll it to give it a key.
             </AlertBar>
           )}
 

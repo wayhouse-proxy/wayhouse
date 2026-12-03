@@ -311,8 +311,9 @@ mis-chooses) one. Design and decisions:
   and emit a tombstone that subscribers turn into a WireGuard peer removal.
   `GET /tunnel/addresses` lists the table with a `stale` flag
   (`--tunnel-stale-after`, default 14 days) and a daily log warning.
-  An origin registered before tunnel keys were mandatory carries `keyless: true`: proxies
-  skip it, so it is unreachable until it is re-enrolled (the console shows "no tunnel key").
+  An origin whose tunnel key is missing carries `keyless: true`: it registered before keys
+  were mandatory, or the secret it names was deleted. Proxies skip it, so it is unreachable
+  until it is re-enrolled (the console shows "no tunnel key").
 - **Lease expiry.** With `--tunnel-lease-ttl` (at least `2h`; default `0` = off) an
   owner not re-registered for that long is released exactly like a `DELETE`:
   tombstone, address freed, and a pool's `tunnel` source clears the origin's backends
