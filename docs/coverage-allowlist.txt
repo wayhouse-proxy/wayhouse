@@ -3,12 +3,14 @@
 # Format: <kind> <name>
 api /a
 api /admin/sniffers/demo
+api /big.sig
 api /demo.wasm
 api /fleet/sniffers/demo/rollback
 api /h
 api /i
 api /index.json
 api /loop
+api /m.wasm.sig
 api /pools/local/backends
 api /release-feed.json
 api /release-feed.json.sig
