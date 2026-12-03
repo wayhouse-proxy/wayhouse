@@ -110,7 +110,7 @@ fn header<'a>(body: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn client(resolve: Option<(&str, SocketAddr)>) -> Result<reqwest::Client> {
-    let mut b = wayhouse_http::builder()
+    let mut b = wayhouse_http::external_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .local_address(CLIENT_IP.parse::<IpAddr>()?)
