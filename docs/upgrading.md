@@ -53,6 +53,8 @@ its row. Use `unreleased` for the product column until the release is tagged.
 
 ## Upgrading from 0.4.0 to the next release
 
+The checklist for this release, with every breaking change (TLS 1.3 only and the hybrid key exchange, `--allow-insecure-ha`, the step-up key, signatures, tunnel keys), is [From 0.4.0 to 0.5.0](migrating.md#from-040-to-050). Two of the changes are detailed here.
+
 **`init` makes an ML-DSA-65 private CA.** The CA and the certificates `wayhouse-controller init`
 writes are now signed with ML-DSA-65 (FIPS 204) instead of ECDSA P-256, so a quantum computer
 cannot forge them. An existing `tls/` directory keeps working, `cert` renews its certificates
