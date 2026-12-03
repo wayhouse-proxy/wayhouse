@@ -30,7 +30,7 @@ Two kinds of key matter most:
 
 ## What has no fast path yet
 
-- **Compiled-in public keys.** The registry and release feed keys are in the source. There is only one slot for each, so replacing one means a new build, and a client on an older build keeps trusting the old key until it is upgraded. A spare key slot that lets a release add the next key ahead of time is planned (#859).
+- **Compiled-in public keys.** The registry and release feed keys are in the source. There is only one slot for each, so replacing one means a new build, and a client on an older build keeps trusting the old key until it is upgraded. A spare key slot that lets a release add the next key ahead of time is planned but not yet scheduled.
 - **The private CA** has no renewal command: replacing it means re-issuing every certificate and restarting every process that trusts it.
 - **Certificates from a public ACME CA** cannot be post-quantum: public CAs do not issue ML-DSA certificates, so the only lever is a short lifetime and fast renewal.
 
