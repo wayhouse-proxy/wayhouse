@@ -663,10 +663,14 @@ pub async fn seal_origin_key(base: &str, token: Option<&str>, name: &str) -> Res
 /// [`seal_origin_key`] for a key value the caller already holds (an agent's key file).
 pub async fn seal_key(base: &str, token: Option<&str>, name: &str, key: &str) -> Result<String> {
     let entry = wayhouse_enroll::psk_secret_name(name);
+    let mut url = reqwest::Url::parse(base)?;
+    url.path_segments_mut()
+        .map_err(|()| anyhow::anyhow!("{base} cannot take a path"))?
+        .extend(["secrets", entry.as_str()]);
     let body = serde_json::json!({ "value": key });
     let mut last = String::new();
     for _ in 0..60 {
-        let mut req = wayhouse_http::client().put(format!("{base}/secrets/{entry}"));
+        let mut req = wayhouse_http::client().put(url.clone());
         if let Some(t) = token {
             req = req.bearer_auth(t);
         }
