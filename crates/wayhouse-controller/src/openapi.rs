@@ -4,6 +4,8 @@
 //! small `…Doc` type that lists them; [`openapi`] merges those into one document.
 //! `docs/reference/openapi/controller.json` is the checked-in rendering the docs site is built
 //! from, and the test `the_checked_in_spec_is_current` fails when it is stale.
+//! `the_spec_matches_the_routes_in_the_sources` fails when a route is served without a
+//! description or the other way round.
 
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -132,5 +134,137 @@ mod tests {
             "{} is out of date; run `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-controller openapi` and commit it",
             path.display()
         );
+    }
+
+    /// The exact paths the source scan below cannot pair up, each with the reason. A path is
+    /// listed whole, never by prefix, so a literal route added next to one of them is still checked.
+    const OUTSIDE_THE_SCAN: &[&str] = &[
+        // The Raft replicas' own calls: in the sources, not part of the public API.
+        "/raft/append",
+        "/raft/plugin-blob/{sha256}",
+        "/raft/plugin-hook/{id}",
+        "/raft/plugin-secret",
+        "/raft/pre-ha",
+        "/raft/snapshot",
+        "/raft/vote",
+        "/raft/whoami",
+        // Registered from a base path or a loop at run time (`format!("{base}/{{name}}")`), so no
+        // `.route("...")` literal exists to find. `peers/api.rs`, `registry.rs`, `ui_data/api.rs`.
+        "/peers",
+        "/peers/subscribe",
+        "/peers/{name}",
+        "/proxy-peers",
+        "/proxy-peers/subscribe",
+        "/proxy-peers/{name}",
+        "/ui/dashboards",
+        "/ui/dashboards/{name}",
+        "/ui/defaults",
+        "/ui/filters",
+        "/ui/filters/{name}",
+        "/ui/layout",
+        "/ui/node-tags",
+        "/ui/node-tags/{name}",
+        "/ui/themes",
+        "/ui/themes/{name}",
+        // Served by `wayhouse_http::metrics::router`.
+        "/metrics",
+    ];
+
+    fn outside_the_scan(path: &str) -> bool {
+        OUTSIDE_THE_SCAN.contains(&path)
+    }
+
+    /// The text of the balanced `(...)` group that opens at `open`.
+    fn group(src: &str, open: usize) -> &str {
+        let mut depth = 0usize;
+        for (i, c) in src[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[open..open + i + 1];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unbalanced parentheses after a `.route(`");
+    }
+
+    /// Every `(METHOD, path)` the sources register with a literal `.route("path", get(..).post(..))`.
+    fn routes_in_the_sources() -> std::collections::BTreeSet<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut found = std::collections::BTreeSet::new();
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            // Leave out the test module, whose throwaway routers are not the API.
+            let code = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+            for (at, _) in code.match_indices(".route(") {
+                let call = group(code, at + ".route".len());
+                let Some(rest) = call.strip_prefix('(').map(str::trim_start) else {
+                    continue;
+                };
+                // A path that is not a literal is listed in `OUTSIDE_THE_SCAN`.
+                let Some(rest) = rest.strip_prefix('"') else {
+                    continue;
+                };
+                // `{*suffix}` and `{suffix}` are the same parameter to the spec.
+                let path = rest[..rest.find('"').unwrap()].replace("{*", "{");
+                for method in ["get", "post", "put", "patch", "delete"] {
+                    let has = call.match_indices(&format!("{method}(")).any(|(i, _)| {
+                        !call[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    });
+                    if has {
+                        found.insert((method.to_uppercase(), path.clone()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The router and the description agree: every route the sources register is described, and
+    /// every described route is registered. A route that cannot be found by reading the sources is
+    /// listed in `OUTSIDE_THE_SCAN`.
+    ///
+    /// The scan reads `.route("literal", get(..).post(..))` calls outside `#[cfg(test)] mod`s; a
+    /// route registered any other way must be listed there or it fails this test.
+    #[test]
+    fn the_spec_matches_the_routes_in_the_sources() {
+        let served = routes_in_the_sources();
+        let doc = super::openapi_json();
+        let mut described = std::collections::BTreeSet::new();
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            for method in item.as_object().unwrap().keys() {
+                described.insert((method.to_uppercase(), path.clone()));
+            }
+        }
+        for (method, path) in &served {
+            assert!(
+                outside_the_scan(path) || described.contains(&(method.clone(), path.clone())),
+                "{method} {path} is served but the spec does not describe it"
+            );
+        }
+        for (method, path) in &described {
+            assert!(
+                outside_the_scan(path) || served.contains(&(method.clone(), path.clone())),
+                "{method} {path} is described but no `.route(\"{path}\", ..)` serves it"
+            );
+        }
     }
 }

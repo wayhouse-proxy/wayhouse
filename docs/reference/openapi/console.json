@@ -498,7 +498,7 @@
   "paths": {
     "/api/acme/account": {
       "get": {
-        "description": "Forwards to the controller's `GET /acme/account` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /acme/account` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_acme_account",
         "responses": {
           "200": {
@@ -564,7 +564,7 @@
     },
     "/api/acme/gateways": {
       "get": {
-        "description": "Forwards to the controller's `GET /acme/gateways` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /acme/gateways` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_acme_gateways",
         "responses": {
           "200": {
@@ -628,7 +628,7 @@
         "x-wayhouse-role": "viewer"
       },
       "post": {
-        "description": "Forwards to the controller's `POST /acme/gateways` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The answer carries the gateway's token, once, and is passed through without being logged. At most 1 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /acme/gateways` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The answer carries the gateway's token, once, and is passed through without being logged. At most 1 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_acme_gateways",
         "requestBody": {
           "content": {
@@ -703,7 +703,7 @@
     },
     "/api/acme/gateways/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /acme/gateways/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Its token answers `401` at once. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /acme/gateways/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Its token answers `401` at once. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_acme_gateways_by_name",
         "parameters": [
           {
@@ -781,7 +781,7 @@
     },
     "/api/acme/rewrap": {
       "post": {
-        "description": "Forwards to the controller's `POST /acme/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. A controller without ACME answers `404`. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /acme/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. A controller without ACME answers `404`. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_acme_rewrap",
         "responses": {
           "200": {
@@ -847,7 +847,7 @@
     },
     "/api/acme/sites": {
       "get": {
-        "description": "Forwards to the controller's `GET /acme/sites` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /acme/sites` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_acme_sites",
         "responses": {
           "200": {
@@ -913,7 +913,7 @@
     },
     "/api/acme/sites/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /acme/sites/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Removes the site, its certificates and its retry state. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /acme/sites/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Removes the site, its certificates and its retry state. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_acme_sites_by_name",
         "parameters": [
           {
@@ -989,7 +989,7 @@
         "x-wayhouse-role": "admin"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /acme/sites/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 64 KiB. The console logs one line per ACME write, naming the user and the site. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /acme/sites/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 64 KiB. The console logs one line per ACME write, naming the user and the site. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_acme_sites_by_name",
         "parameters": [
           {
@@ -1076,7 +1076,7 @@
     },
     "/api/config": {
       "get": {
-        "description": "Forwards to the controller's `GET /config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The config is read from the controller with the inline secrets scrubbed (`settings.admin.auth_token`, `settings.gossip.psk`) for a viewer or operator; an admin gets them. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+        "description": "Forwards to the controller's `GET /config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The config is read from the controller with the inline secrets scrubbed (`settings.admin.auth_token`, `settings.gossip.psk`) for a viewer or operator; an admin gets them. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
         "operationId": "get_api_config",
         "responses": {
           "200": {
@@ -1140,7 +1140,7 @@
         "x-wayhouse-role": "viewer"
       },
       "post": {
-        "description": "Forwards to the controller's `POST /config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The body is the config as raw YAML text and is forwarded byte for byte. Of the query only `base`, `stage`, `group` and `confirm_within` are forwarded; the controller's `409` for a stale `base` passes through untouched. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The body is the config as raw YAML text and is forwarded byte for byte. Of the query only `base`, `stage`, `group` and `confirm_within` are forwarded; the controller's `409` for a stale `base` passes through untouched. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_config",
         "parameters": [
           {
@@ -1261,7 +1261,7 @@
     },
     "/api/config/confirm/{revision}": {
       "post": {
-        "description": "Forwards to the controller's `POST /config/confirm/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /config/confirm/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_config_confirm_by_revision",
         "parameters": [
           {
@@ -1339,7 +1339,7 @@
     },
     "/api/config/pending": {
       "get": {
-        "description": "Forwards to the controller's `GET /config/pending` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The revision awaiting confirmation, with its remaining time.",
+        "description": "Forwards to the controller's `GET /config/pending` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The revision awaiting confirmation, with its remaining time.",
         "operationId": "get_api_config_pending",
         "responses": {
           "200": {
@@ -1405,7 +1405,7 @@
     },
     "/api/config/promote/{revision}": {
       "post": {
-        "description": "Forwards to the controller's `POST /config/promote/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /config/promote/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_config_promote_by_revision",
         "parameters": [
           {
@@ -1483,7 +1483,7 @@
     },
     "/api/config/revert": {
       "post": {
-        "description": "Forwards to the controller's `POST /config/revert` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Only the `revision` query value is forwarded. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /config/revert` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Only the `revision` query value is forwarded. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_config_revert",
         "parameters": [
           {
@@ -1563,7 +1563,7 @@
     },
     "/api/config/revisions": {
       "get": {
-        "description": "Forwards to the controller's `GET /config/revisions` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /config/revisions` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_config_revisions",
         "responses": {
           "200": {
@@ -1629,7 +1629,7 @@
     },
     "/api/config/revisions/{revision}": {
       "get": {
-        "description": "Forwards to the controller's `GET /config/revisions/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator, as for the current config.",
+        "description": "Forwards to the controller's `GET /config/revisions/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator, as for the current config.",
         "operationId": "get_api_config_revisions_by_revision",
         "parameters": [
           {
@@ -1707,7 +1707,7 @@
     },
     "/api/config/revisions/{revision}/diff": {
       "get": {
-        "description": "Forwards to the controller's `GET /config/revisions/{revision}/diff` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator. Only `against` is forwarded from the query.",
+        "description": "Forwards to the controller's `GET /config/revisions/{revision}/diff` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The inline secrets are scrubbed for a viewer or operator. Only `against` is forwarded from the query.",
         "operationId": "get_api_config_revisions_by_revision_diff",
         "parameters": [
           {
@@ -1797,7 +1797,7 @@
     },
     "/api/config/rollback/{revision}": {
       "post": {
-        "description": "Forwards to the controller's `POST /config/rollback/{revision}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /config/rollback/{revision}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_config_rollback_by_revision",
         "parameters": [
           {
@@ -1875,7 +1875,7 @@
     },
     "/api/config/schema": {
       "get": {
-        "description": "Forwards to the controller's `GET /config/schema` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The schema the config editor validates against. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+        "description": "Forwards to the controller's `GET /config/schema` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The schema the config editor validates against. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
         "operationId": "get_api_config_schema",
         "responses": {
           "200": {
@@ -1941,7 +1941,7 @@
     },
     "/api/config/validate": {
       "post": {
-        "description": "Forwards to the controller's `POST /config/validate` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Nothing is stored. It is a read on the controller but admin-only here, because it is the editor's save-time check. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
+        "description": "Forwards to the controller's `POST /config/validate` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Nothing is stored. It is a read on the controller but admin-only here, because it is the editor's save-time check. With no controller but a proxy configured (`--proxy-url`) the console talks to that proxy's config file instead (`GET /config/file`, `PUT /config/file`).",
         "operationId": "post_api_config_validate",
         "requestBody": {
           "content": {
@@ -2018,7 +2018,7 @@
     },
     "/api/enrollments": {
       "get": {
-        "description": "Forwards to the controller's `GET /enrollments` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Codes with their state, never the code itself.",
+        "description": "Forwards to the controller's `GET /enrollments` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Codes with their state, never the code itself.",
         "operationId": "get_api_enrollments",
         "responses": {
           "200": {
@@ -2177,7 +2177,7 @@
     },
     "/api/enrollments/{id}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /enrollments/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Revokes a code, spent or not. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /enrollments/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Revokes a code, spent or not. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_enrollments_by_id",
         "parameters": [
           {
@@ -2255,7 +2255,7 @@
     },
     "/api/features": {
       "get": {
-        "description": "Forwards to the controller's `GET /features` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /features` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_features",
         "responses": {
           "200": {
@@ -2321,7 +2321,7 @@
     },
     "/api/features/overrides": {
       "get": {
-        "description": "Forwards to the controller's `GET /features/overrides` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /features/overrides` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_features_overrides",
         "responses": {
           "200": {
@@ -2387,7 +2387,7 @@
     },
     "/api/features/overrides/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /features/overrides/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /features/overrides/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_features_overrides_by_name",
         "parameters": [
           {
@@ -2463,7 +2463,7 @@
         "x-wayhouse-role": "admin"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /features/overrides/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 8 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /features/overrides/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 8 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_features_overrides_by_name",
         "parameters": [
           {
@@ -2550,7 +2550,7 @@
     },
     "/api/fleet/features": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/features` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/features` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_features",
         "responses": {
           "200": {
@@ -2616,7 +2616,7 @@
     },
     "/api/fleet/healthz": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/healthz` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/healthz` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_healthz",
         "responses": {
           "200": {
@@ -2682,7 +2682,7 @@
     },
     "/api/fleet/instances/{instance}/drain": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/instances/{instance}/drain` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/instances/{instance}/drain` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_instances_by_instance_drain",
         "parameters": [
           {
@@ -2760,7 +2760,7 @@
     },
     "/api/fleet/instances/{instance}/sniffers": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/instances/{instance}/sniffers` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/instances/{instance}/sniffers` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_instances_by_instance_sniffers",
         "parameters": [
           {
@@ -2838,7 +2838,7 @@
     },
     "/api/fleet/instances/{instance}/undrain": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/instances/{instance}/undrain` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/instances/{instance}/undrain` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_instances_by_instance_undrain",
         "parameters": [
           {
@@ -3289,7 +3289,7 @@
     },
     "/api/fleet/nodes/{instance}/pools": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/nodes/{instance}/pools` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/nodes/{instance}/pools` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_nodes_by_instance_pools",
         "parameters": [
           {
@@ -3530,7 +3530,7 @@
     },
     "/api/fleet/pools": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/pools` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/pools` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_pools",
         "responses": {
           "200": {
@@ -3596,7 +3596,7 @@
     },
     "/api/fleet/pools/{pool}/backends": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/pools/{pool}/backends` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/pools/{pool}/backends` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_pools_by_pool_backends",
         "parameters": [
           {
@@ -3683,7 +3683,7 @@
     },
     "/api/fleet/pools/{pool}/backends/{addr}": {
       "delete": {
-        "description": "Forwards to the aggregator's `DELETE /fleet/pools/{pool}/backends/{addr}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `DELETE /fleet/pools/{pool}/backends/{addr}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "delete_api_fleet_pools_by_pool_backends_by_addr",
         "parameters": [
           {
@@ -3769,7 +3769,7 @@
         "x-wayhouse-role": "operator"
       },
       "patch": {
-        "description": "Forwards to the aggregator's `PATCH /fleet/pools/{pool}/backends/{addr}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `PATCH /fleet/pools/{pool}/backends/{addr}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "patch_api_fleet_pools_by_pool_backends_by_addr",
         "parameters": [
           {
@@ -3866,7 +3866,7 @@
     },
     "/api/fleet/route-hint": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/route-hint` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/route-hint` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_route_hint",
         "requestBody": {
           "content": {
@@ -3941,7 +3941,7 @@
     },
     "/api/fleet/sessions": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/sessions` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
+        "description": "Forwards to the aggregator's `GET /fleet/sessions` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/).",
         "operationId": "get_api_fleet_sessions",
         "responses": {
           "200": {
@@ -4007,7 +4007,7 @@
     },
     "/api/fleet/sniffers": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/sniffers` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The body is the raw `.wasm` module (up to 8 MiB); the answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/sniffers` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The body is the raw `.wasm` module (up to 8 MiB); the answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_sniffers",
         "parameters": [
           {
@@ -4101,7 +4101,7 @@
     },
     "/api/fleet/sniffers/{name}": {
       "delete": {
-        "description": "Forwards to the aggregator's `DELETE /fleet/sniffers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `DELETE /fleet/sniffers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "delete_api_fleet_sniffers_by_name",
         "parameters": [
           {
@@ -4179,7 +4179,7 @@
     },
     "/api/fleet/sniffers/{name}/rollback": {
       "post": {
-        "description": "Forwards to the aggregator's `POST /fleet/sniffers/{name}/rollback` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
+        "description": "Forwards to the aggregator's `POST /fleet/sniffers/{name}/rollback` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The answer lists the result of every instance. The signed-in user's name goes along as `X-Actor`.",
         "operationId": "post_api_fleet_sniffers_by_name_rollback",
         "parameters": [
           {
@@ -4257,7 +4257,7 @@
     },
     "/api/fleet/stats": {
       "get": {
-        "description": "Forwards to the aggregator's `GET /fleet/stats` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The `range` query goes along unchanged and the aggregator validates it.",
+        "description": "Forwards to the aggregator's `GET /fleet/stats` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Aggregator API](/reference/aggregator-api/). The `range` query goes along unchanged and the aggregator validates it.",
         "operationId": "get_api_fleet_stats",
         "parameters": [
           {
@@ -4743,7 +4743,7 @@
     },
     "/api/plugin-routes": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugin-routes` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugin-routes` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugin_routes",
         "responses": {
           "200": {
@@ -4809,7 +4809,7 @@
     },
     "/api/plugins": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugins` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugins` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugins",
         "responses": {
           "200": {
@@ -4873,7 +4873,7 @@
         "x-wayhouse-role": "viewer"
       },
       "post": {
-        "description": "Forwards to the controller's `POST /plugins` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins",
         "requestBody": {
           "content": {
@@ -4948,7 +4948,7 @@
     },
     "/api/plugins/file/plan": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugins/file/plan` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugins/file/plan` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugins_file_plan",
         "responses": {
           "200": {
@@ -5014,7 +5014,7 @@
     },
     "/api/plugins/modules": {
       "post": {
-        "description": "Forwards to the controller's `POST /plugins/modules` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The module bytes (up to 8 MiB) go through untouched; the controller inspects and stores them. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins/modules` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The module bytes (up to 8 MiB) go through untouched; the controller inspects and stores them. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins_modules",
         "requestBody": {
           "content": {
@@ -5096,7 +5096,7 @@
     },
     "/api/plugins/secrets/keys": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugins/secrets/keys` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Key ids only, never key material.",
+        "description": "Forwards to the controller's `GET /plugins/secrets/keys` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Key ids only, never key material.",
         "operationId": "get_api_plugins_secrets_keys",
         "responses": {
           "200": {
@@ -5162,7 +5162,7 @@
     },
     "/api/plugins/secrets/rewrap": {
       "post": {
-        "description": "Forwards to the controller's `POST /plugins/secrets/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins/secrets/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins_secrets_rewrap",
         "responses": {
           "200": {
@@ -5228,7 +5228,7 @@
     },
     "/api/plugins/{id}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /plugins/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /plugins/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_plugins_by_id",
         "parameters": [
           {
@@ -5304,7 +5304,7 @@
         "x-wayhouse-role": "admin"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /plugins/{id}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugins/{id}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugins_by_id",
         "parameters": [
           {
@@ -5382,7 +5382,7 @@
     },
     "/api/plugins/{id}/config": {
       "put": {
-        "description": "Forwards to the controller's `PUT /plugins/{id}/config` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 80 KiB (the controller caps the config at 64 KiB). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /plugins/{id}/config` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). At most 80 KiB (the controller caps the config at 64 KiB). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_plugins_by_id_config",
         "parameters": [
           {
@@ -5469,7 +5469,7 @@
     },
     "/api/plugins/{id}/disable": {
       "post": {
-        "description": "Forwards to the controller's `POST /plugins/{id}/disable` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins/{id}/disable` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins_by_id_disable",
         "parameters": [
           {
@@ -5547,7 +5547,7 @@
     },
     "/api/plugins/{id}/enable": {
       "post": {
-        "description": "Forwards to the controller's `POST /plugins/{id}/enable` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins/{id}/enable` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins_by_id_enable",
         "parameters": [
           {
@@ -5625,7 +5625,7 @@
     },
     "/api/plugins/{id}/secrets": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugins/{id}/secrets` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugins/{id}/secrets` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugins_by_id_secrets",
         "parameters": [
           {
@@ -5703,7 +5703,7 @@
     },
     "/api/plugins/{id}/secrets/{slot}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /plugins/{id}/secrets/{slot}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /plugins/{id}/secrets/{slot}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_plugins_by_id_secrets_by_slot",
         "parameters": [
           {
@@ -5789,7 +5789,7 @@
         "x-wayhouse-role": "admin"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /plugins/{id}/secrets/{slot}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value is forwarded and never logged or echoed. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /plugins/{id}/secrets/{slot}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value is forwarded and never logged or echoed. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_plugins_by_id_secrets_by_slot",
         "parameters": [
           {
@@ -5886,7 +5886,7 @@
     },
     "/api/plugins/{id}/status": {
       "get": {
-        "description": "Forwards to the controller's `GET /plugins/{id}/status` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /plugins/{id}/status` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_plugins_by_id_status",
         "parameters": [
           {
@@ -5964,7 +5964,7 @@
     },
     "/api/plugins/{id}/webhook": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /plugins/{id}/webhook` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /plugins/{id}/webhook` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_plugins_by_id_webhook",
         "parameters": [
           {
@@ -6040,7 +6040,7 @@
         "x-wayhouse-role": "admin"
       },
       "post": {
-        "description": "Forwards to the controller's `POST /plugins/{id}/webhook` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /plugins/{id}/webhook` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_plugins_by_id_webhook",
         "parameters": [
           {
@@ -7008,7 +7008,7 @@
     },
     "/api/secrets": {
       "get": {
-        "description": "Forwards to the controller's `GET /secrets` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Names only, never values.",
+        "description": "Forwards to the controller's `GET /secrets` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Names only, never values.",
         "operationId": "get_api_secrets",
         "responses": {
           "200": {
@@ -7074,7 +7074,7 @@
     },
     "/api/secrets/rewrap": {
       "post": {
-        "description": "Forwards to the controller's `POST /secrets/rewrap` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /secrets/rewrap` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). Step two of a key rotation. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_secrets_rewrap",
         "responses": {
           "200": {
@@ -7140,7 +7140,7 @@
     },
     "/api/secrets/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /secrets/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /secrets/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_secrets_by_name",
         "parameters": [
           {
@@ -7216,7 +7216,7 @@
         "x-wayhouse-role": "admin"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /secrets/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value rides in the body to the controller, which seals it; the console never logs or keeps it. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /secrets/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The value rides in the body to the controller, which seals it; the console never logs or keeps it. At most 16 KiB. The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_secrets_by_name",
         "parameters": [
           {
@@ -7303,7 +7303,7 @@
     },
     "/api/tunnel/addresses": {
       "get": {
-        "description": "Forwards to the controller's `GET /tunnel/addresses` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /tunnel/addresses` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_tunnel_addresses",
         "responses": {
           "200": {
@@ -7369,7 +7369,7 @@
     },
     "/api/tunnel/origins/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /peers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /peers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_tunnel_origins_by_name",
         "parameters": [
           {
@@ -7447,7 +7447,7 @@
     },
     "/api/tunnel/origins/{name}/psk/rotate": {
       "post": {
-        "description": "Forwards to the controller's `POST /peers/{name}/psk/rotate` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /peers/{name}/psk/rotate` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_tunnel_origins_by_name_psk_rotate",
         "parameters": [
           {
@@ -7525,7 +7525,7 @@
     },
     "/api/tunnel/proxies/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /proxy-peers/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /proxy-peers/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_tunnel_proxies_by_name",
         "parameters": [
           {
@@ -7603,7 +7603,7 @@
     },
     "/api/ui/dashboards": {
       "get": {
-        "description": "Forwards to the controller's `GET /ui/dashboards` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/dashboards` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_dashboards",
         "responses": {
           "200": {
@@ -7669,7 +7669,7 @@
     },
     "/api/ui/dashboards/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_ui_dashboards_by_name",
         "parameters": [
           {
@@ -7745,7 +7745,7 @@
         "x-wayhouse-role": "operator"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_dashboards_by_name",
         "parameters": [
           {
@@ -7821,7 +7821,7 @@
         "x-wayhouse-role": "viewer"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /ui/dashboards/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /ui/dashboards/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_ui_dashboards_by_name",
         "parameters": [
           {
@@ -7908,7 +7908,7 @@
     },
     "/api/ui/dashboards/{name}/rename": {
       "post": {
-        "description": "Forwards to the controller's `POST /ui/dashboards/{name}/rename` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `POST /ui/dashboards/{name}/rename` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "post_api_ui_dashboards_by_name_rename",
         "parameters": [
           {
@@ -7995,7 +7995,7 @@
     },
     "/api/ui/defaults": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_ui_defaults",
         "responses": {
           "200": {
@@ -8059,7 +8059,7 @@
         "x-wayhouse-role": "admin"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_defaults",
         "responses": {
           "200": {
@@ -8123,7 +8123,7 @@
         "x-wayhouse-role": "viewer"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /ui/defaults` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /ui/defaults` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_ui_defaults",
         "requestBody": {
           "content": {
@@ -8198,7 +8198,7 @@
     },
     "/api/ui/filters": {
       "get": {
-        "description": "Forwards to the controller's `GET /ui/filters` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/filters` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_filters",
         "responses": {
           "200": {
@@ -8264,7 +8264,7 @@
     },
     "/api/ui/filters/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_ui_filters_by_name",
         "parameters": [
           {
@@ -8340,7 +8340,7 @@
         "x-wayhouse-role": "operator"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_filters_by_name",
         "parameters": [
           {
@@ -8416,7 +8416,7 @@
         "x-wayhouse-role": "viewer"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /ui/filters/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /ui/filters/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_ui_filters_by_name",
         "parameters": [
           {
@@ -8503,7 +8503,7 @@
     },
     "/api/ui/layout": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_ui_layout",
         "responses": {
           "200": {
@@ -8567,7 +8567,7 @@
         "x-wayhouse-role": "admin"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_layout",
         "responses": {
           "200": {
@@ -8631,7 +8631,7 @@
         "x-wayhouse-role": "viewer"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /ui/layout` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /ui/layout` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_ui_layout",
         "requestBody": {
           "content": {
@@ -8706,7 +8706,7 @@
     },
     "/api/ui/themes": {
       "get": {
-        "description": "Forwards to the controller's `GET /ui/themes` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/themes` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_themes",
         "responses": {
           "200": {
@@ -8772,7 +8772,7 @@
     },
     "/api/ui/themes/{name}": {
       "delete": {
-        "description": "Forwards to the controller's `DELETE /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `DELETE /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "delete_api_ui_themes_by_name",
         "parameters": [
           {
@@ -8848,7 +8848,7 @@
         "x-wayhouse-role": "admin"
       },
       "get": {
-        "description": "Forwards to the controller's `GET /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
+        "description": "Forwards to the controller's `GET /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/).",
         "operationId": "get_api_ui_themes_by_name",
         "parameters": [
           {
@@ -8924,7 +8924,7 @@
         "x-wayhouse-role": "viewer"
       },
       "put": {
-        "description": "Forwards to the controller's `PUT /ui/themes/{name}` and returns its answer, with the status and headers unchanged. The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
+        "description": "Forwards to the controller's `PUT /ui/themes/{name}` and returns its answer, with its status and headers as they came (bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`). The request and the answer are described under that route in the [Controller API](/reference/controller-api/). The signed-in user's name goes along as `X-Actor`, so the controller records who acted.",
         "operationId": "put_api_ui_themes_by_name",
         "parameters": [
           {

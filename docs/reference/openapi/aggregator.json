@@ -1471,7 +1471,7 @@
     },
     "/fleet/instances/{instance}/drain": {
       "post": {
-        "description": "Calls `POST /admin/drain` on one instance: its `/readyz` starts answering unready, so a load balancer in front of it stops sending new connections. Sessions already open keep running. `POST /fleet/instances/{instance}/undrain` reverses it.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+        "description": "Calls `POST /admin/drain` on one instance: its `/readyz` starts answering unready, so a load balancer in front of it stops sending new connections. Sessions already open keep running. `POST /fleet/instances/{instance}/undrain` reverses it.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
         "operationId": "drain_instance",
         "parameters": [
           {
@@ -1536,7 +1536,7 @@
     },
     "/fleet/instances/{instance}/sniffers": {
       "get": {
-        "description": "Calls `GET /admin/sniffers` on one instance. Listing has no fleet-wide meaning, because instances can load different modules, so the caller picks the instance.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+        "description": "Calls `GET /admin/sniffers` on one instance. Listing has no fleet-wide meaning, because instances can load different modules, so the caller picks the instance.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
         "operationId": "list_instance_sniffers",
         "parameters": [
           {
@@ -1601,7 +1601,7 @@
     },
     "/fleet/instances/{instance}/undrain": {
       "post": {
-        "description": "Calls `POST /admin/undrain` on one instance.\n\nThe call goes to that one instance and its answer (status, headers and body) is passed back unchanged. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
+        "description": "Calls `POST /admin/undrain` on one instance.\n\nThe call goes to that one instance and its answer is passed back as it came: status and body, and the headers bar the hop-by-hop `Connection`, `Transfer-Encoding` and `Content-Length`. `404` here means the aggregator does not know the instance; `502` that it could not reach it or could not read its answer (an answer over 8 MiB is refused).",
         "operationId": "undrain_instance",
         "parameters": [
           {
