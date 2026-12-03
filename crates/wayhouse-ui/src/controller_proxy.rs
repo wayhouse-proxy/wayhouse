@@ -1737,7 +1737,7 @@ mod tests {
             std::sync::OnceLock::new();
         K.get_or_init(|| wayhouse_enroll::step_up::StepUpKey {
             salt: rand::random(),
-            public: rand::random(),
+            public: vec![7; wayhouse_enroll::step_up::PUBLIC_LEN],
         })
     }
 

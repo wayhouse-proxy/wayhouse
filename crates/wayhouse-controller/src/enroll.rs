@@ -27,7 +27,7 @@
 //!
 //! The keyring and the admin token are the crown jewels, so minting a code for `proxy`, `ui` or
 //! `controller` needs the admin token **and** a signed step-up assertion
-//! ([`wayhouse_enroll::step_up`]): the operator's passphrase derives an Ed25519 key, the
+//! ([`wayhouse_enroll::step_up`]): the operator's passphrase derives an ML-DSA-65 key, the
 //! controller holds only its public half (`--enroll-step-up-pubkey-file`) and the UI (or
 //! `wayhouse-controller step-up sign`) signs the exact request with a 60 s expiry and a nonce.
 //! A mint made with the UI token needs one for every role, since the UI token is meant to be the
@@ -239,7 +239,7 @@ struct MintBody {
     #[schema(example = "edge-")]
     name_prefix: Option<String>,
     /// The signed step-up assertion `{sig, nonce, exp}`, required for `proxy`, `ui` and `controller` and for any mint made with the UI token. Never logged or stored.
-    #[schema(value_type = Option<Object>, example = json!({"sig": "base64 Ed25519 signature", "nonce": "0123456789abcdef", "exp": 1764144060_u64}))]
+    #[schema(value_type = Option<Object>, example = json!({"sig": "base64 ML-DSA-65 signature", "nonce": "0123456789abcdef", "exp": 1764144060_u64}))]
     step_up: Option<wayhouse_enroll::step_up::Assertion>,
 }
 

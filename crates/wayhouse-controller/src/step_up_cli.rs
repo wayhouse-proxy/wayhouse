@@ -201,7 +201,7 @@ mod tests {
         let said = run(os(&["init", "--passphrase-file", pf, "--out", o])).unwrap();
         assert!(!said.contains("passphrase-"), "{said}");
         let file = std::fs::read_to_string(&out).unwrap();
-        assert!(file.starts_with("v1 "), "{file}");
+        assert!(file.starts_with("v2 "), "{file}");
         assert!(
             !file.contains("long enough"),
             "the passphrase is in the key file"
