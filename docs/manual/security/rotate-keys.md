@@ -30,7 +30,7 @@ Two kinds of key matter most:
 
 ## Switch to the backup key
 
-Each compiled-in key has a backup slot, empty by default and trusting nothing while empty. A signature names the key that made it and verifies against either pinned key, so a release can carry the next key before it is needed.
+Each compiled-in key has a backup slot, and both backup keys are pinned (an empty slot would trust nothing). A signature names the key that made it and verifies against either pinned key, so a release can carry the next key before it is needed.
 
 1. **Prepare.** Generate a second pair with `wayhouse-registry-gen keygen` and keep the secret file offline (a password manager or similar), not in CI. Pin its public key in the backup slot and ship that in a release.
 2. **Switch.** When the active key must go, replace the CI secret (`SIGNING_KEY`, or `RELEASE_SIGNING_KEY` in the `release` environment) with the backup's secret line. Builds that carry the backup keep verifying; versions already signed with the old key still verify too. Re-publish nothing that does not need it.
