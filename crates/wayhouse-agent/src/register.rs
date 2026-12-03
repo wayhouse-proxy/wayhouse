@@ -28,8 +28,7 @@ struct PeerRegistration<'a> {
     backends: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_address: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    psk_secret: Option<String>,
+    psk_secret: String,
 }
 
 /// What the controller answers to a successful `POST /peers`.
@@ -51,11 +50,11 @@ pub struct Registration {
     pub backends: Vec<String>,
     /// A pinned tunnel address (bare IP); `None` asks the controller to allocate.
     pub address: Option<String>,
-    /// The generation of the tunnel PSK this origin holds, when it has one. Registering names
+    /// The generation of the tunnel PSK this origin holds. Registering names
     /// that generation's sealed secret (the name only, never the key), which is how a rotation
     /// is acknowledged: proxies read the key the registration names. Shared with the rotation
     /// task, which advances it.
-    pub psk_gen: Option<Arc<AtomicU64>>,
+    pub psk_gen: Arc<AtomicU64>,
 }
 
 fn body(reg: &Registration) -> PeerRegistration<'_> {
@@ -65,10 +64,10 @@ fn body(reg: &Registration) -> PeerRegistration<'_> {
         endpoint: reg.endpoint.as_deref(),
         backends: &reg.backends,
         tunnel_address: reg.address.as_deref(),
-        psk_secret: reg
-            .psk_gen
-            .as_ref()
-            .map(|g| wayhouse_enroll::psk_secret_name_gen(&reg.name, g.load(Ordering::SeqCst))),
+        psk_secret: wayhouse_enroll::psk_secret_name_gen(
+            &reg.name,
+            reg.psk_gen.load(Ordering::SeqCst),
+        ),
     }
 }
 
@@ -294,18 +293,15 @@ mod tests {
             endpoint: None,
             backends: vec![":25565".into()],
             address: None,
-            psk_gen: None,
+            psk_gen: Arc::default(),
         }
     }
 
     #[test]
-    fn the_psk_secret_name_is_sent_when_the_agent_holds_a_key_and_never_the_key() {
+    fn the_psk_secret_name_is_always_sent_and_never_the_key() {
         let mut r = reg();
-        assert!(!serde_json::to_string(&body(&r))
-            .unwrap()
-            .contains("psk_secret"));
         let gen = Arc::new(AtomicU64::new(0));
-        r.psk_gen = Some(gen.clone());
+        r.psk_gen = gen.clone();
         let json = serde_json::to_string(&body(&r)).unwrap();
         let first = wayhouse_enroll::psk_secret_name("home");
         assert!(

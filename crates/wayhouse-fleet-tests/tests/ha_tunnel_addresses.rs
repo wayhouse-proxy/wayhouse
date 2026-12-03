@@ -125,12 +125,19 @@ impl Cluster {
     /// `POST /peers` on `base`, retried while the cluster is still
     /// initializing; returns the response body.
     async fn register(&self, base: &str, name: &str) -> Result<Value> {
+        let psk_secret = wayhouse_fleet_tests::seal_origin_key(base, None, name).await?;
+        self.register_with_key(base, name, &psk_secret).await
+    }
+
+    /// [`Cluster::register`] for an origin whose tunnel key is already sealed (a cluster with a
+    /// member down cannot seal one: secret writes wait for every member).
+    async fn register_with_key(&self, base: &str, name: &str, psk_secret: &str) -> Result<Value> {
         let mut last = String::new();
         for _ in 0..60 {
             let r = self
                 .http
                 .post(format!("{base}/peers"))
-                .json(&json!({"name": name, "pubkey": wayhouse_fleet_tests::test_key(name), "backends": [":25565"]}))
+                .json(&json!({"name": name, "pubkey": wayhouse_fleet_tests::test_key(name), "backends": [":25565"], "psk_secret": psk_secret}))
                 .send()
                 .await?;
             if r.status().is_success() {
@@ -178,6 +185,7 @@ async fn an_origin_registered_on_one_node_is_seen_on_another() -> Result<()> {
 async fn losing_the_leader_keeps_registrations_working() -> Result<()> {
     let mut c = cluster().await?;
     let first = c.register(&c.bases[0], "o1").await?;
+    let key = wayhouse_fleet_tests::seal_origin_key(&c.bases[0], None, "o2").await?;
     let leader = c.leader().await?;
     let slot = (leader - 1) as usize;
     c.procs[slot].take().unwrap().kill().await?;
@@ -190,7 +198,7 @@ async fn losing_the_leader_keeps_registrations_working() -> Result<()> {
         .map(|(_, b)| b.clone())
         .unwrap();
     // The survivors elect a new leader; registering retries until they have.
-    let second = c.register(&survivor, "o2").await?;
+    let second = c.register_with_key(&survivor, "o2", &key).await?;
     ensure!(
         first["tunnel_address"] != second["tunnel_address"],
         "two origins share {}",
@@ -292,9 +300,10 @@ async fn pre_ha_controller() -> Result<(tempfile::TempDir, Vec<(String, Value)>)
     let http = wayhouse_http::client();
     let mut given = Vec::new();
     for name in ["o1", "o2", "o3"] {
+        let psk_secret = wayhouse_fleet_tests::seal_origin_key(&base, None, name).await?;
         let r: Value = http
             .post(format!("{base}/peers"))
-            .json(&json!({"name": name, "pubkey": wayhouse_fleet_tests::test_key(name), "backends": [":25565"]}))
+            .json(&json!({"name": name, "pubkey": wayhouse_fleet_tests::test_key(name), "backends": [":25565"], "psk_secret": psk_secret}))
             .send()
             .await?
             .json()

@@ -37,7 +37,7 @@ A freshly added peer on the origin has no reason to talk until its keepalive fir
 
 ## Registering, before the interface exists
 
-The controller allocates the tunnel address, so the order at startup is the same as on the proxy: **register first**, because the answer is the interface's address. The registration holds the name, the public key, the backend addresses the origin fronts, an optional public endpoint (informational only, since WireGuard's roaming makes it unnecessary after the first handshake), an optional pinned address and the generation of the preshared key it holds. The backends are written as `host:port`, or `:port` for "my tunnel address plus this port"; every host must be the origin's own tunnel address.
+The controller allocates the tunnel address, so the order at startup is the same as on the proxy: **register first**, because the answer is the interface's address. The registration holds the name, the public key, the backend addresses the origin fronts, an optional public endpoint (informational only, since WireGuard's roaming makes it unnecessary after the first handshake), an optional pinned address and the generation of the preshared key it holds, which every origin must have: the agent refuses to start without a key file and the controller refuses a registration that names none. The backends are written as `host:port`, or `:port` for "my tunnel address plus this port"; every host must be the origin's own tunnel address.
 
 - The HTTP client has a connect timeout of 5 seconds and a request timeout of 10, which is what makes the retry budget real. Without them, a controller that accepts the TCP connection and never answers would block startup and the refresh loop forever.
 - An answer is classified: a 4xx other than 408 and 429 is a **refusal** that no retry can fix, and a transport error or 5xx is worth retrying.
@@ -60,7 +60,7 @@ One detail is specific to this side. The controller emits no event for an unchan
 
 **A rotated tunnel key.** Every interval the agent asks the controller for its preshared key (`GET /peers/{name}/psk`, with its own token). When the answer names a newer generation than the one it holds, it writes the key to its file, switches every peer on the live interface to it, records the generation, and registers again naming the new generation's secret. **That registration is the acknowledgement**: only then do the proxies fetch the new sealed secret and re peer the origin. The two ends differ for the few seconds between the agent's switch and that registration reaching the proxies, and a handshake in the window simply retries. The order is deliberate: the key file, then the device, then the generation file. A crash in between leaves a generation older than the key, and the next poll offers the same one again, which is safe to repeat.
 
-An agent without a key of its own (one set by hand, or one that never enrolled) gets 401 or 404 and stops asking. An agent whose key file is read only, such as a mounted Secret, does not rotate and logs why.
+An agent without a token of its own (one set by hand) gets 401 or 404 and stops asking. An agent whose key file is read only, such as a mounted Secret, does not rotate and logs why.
 
 ## What was traded away
 

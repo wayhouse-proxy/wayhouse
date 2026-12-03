@@ -616,7 +616,6 @@ async fn an_edge_changes_its_address_without_a_restart() -> Result<()> {
 async fn an_enrolled_origin_tunnels_with_a_preshared_key() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;
@@ -638,7 +637,6 @@ async fn an_enrolled_origin_tunnels_with_a_preshared_key() -> Result<()> {
 async fn a_rotated_preshared_key_reaches_both_ends_and_the_tunnel_keeps_working() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;
@@ -669,7 +667,6 @@ async fn a_rotated_preshared_key_reaches_both_ends_and_the_tunnel_keeps_working(
 async fn a_mismatched_preshared_key_never_connects() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;

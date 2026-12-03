@@ -72,6 +72,7 @@ mod tests {
         let mut v = serde_json::json!({
             "name": name,
             "pubkey": crate::registry::test_pubkey(name),
+            "psk_secret": wayhouse_enroll::psk_secret_name(name),
             "endpoint": "203.0.113.7:51820",
             "backends": backends,
         });
@@ -85,6 +86,7 @@ mod tests {
         serde_json::json!({
             "name": name,
             "pubkey": crate::registry::test_pubkey(name),
+            "psk_secret": wayhouse_enroll::psk_secret_name(name),
             "endpoint": "203.0.113.7:51820",
             "backends": backends,
         })
@@ -118,7 +120,7 @@ mod tests {
                     Request::post("/peers")
                         .header(wayhouse_http::protocol::HEADER, "1.0")
                         .body(Body::from(
-                            serde_json::json!({ "name": name, "pubkey": KEY }).to_string(),
+                            serde_json::json!({ "name": name, "pubkey": KEY, "psk_secret": wayhouse_enroll::psk_secret_name(name) }).to_string(),
                         ))
                         .unwrap(),
                 )
@@ -325,7 +327,7 @@ mod tests {
                     endpoint: None,
                     backends: vec![],
                     tunnel_address: None,
-                    psk_secret: None,
+                    psk_secret: Some(wayhouse_enroll::psk_secret_name("home")),
                 })
                 .unwrap(),
             )
@@ -346,7 +348,7 @@ mod tests {
                     endpoint: None,
                     backends: vec!["10.60.0.2:1".into()],
                     tunnel_address: None,
-                    psk_secret: None,
+                    psk_secret: Some(wayhouse_enroll::psk_secret_name("home")),
                 })
                 .unwrap(),
             )

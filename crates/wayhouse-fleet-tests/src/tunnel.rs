@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 
 use crate::echo::{tcp_roundtrip, EchoServer};
 use crate::netns::{Lab, Ns};
-use crate::{port_is_down, spawn_controller_with, wait_http_up, wait_until, Proc};
+use crate::{port_is_down, spawn_controller_with, wait_http_up, wait_until, Proc, LAB_SECRET_KEY};
 
 pub const ECHO_PORT: u16 = 7000;
 pub const PUBLIC_PORT: u16 = 8000;
@@ -35,13 +35,7 @@ pub struct LabOptions {
     /// The controller's `--tunnel-network`.
     pub tunnel_network: &'static str,
     pub underlay: Underlay,
-    /// Enrol the origin with a one-time code (so it holds a tunnel PSK) and give the controller
-    /// and the edges the cluster secret key that seals and opens it.
-    pub psk: bool,
 }
-
-/// A valid cluster keyring (32 bytes, base64) for the lab.
-const LAB_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
 impl Default for LabOptions {
     /// IPv6 tunnel network (the documented default) over an IPv4 underlay.
@@ -49,7 +43,6 @@ impl Default for LabOptions {
         LabOptions {
             tunnel_network: "fd49:89c1:4b5e:60::/64",
             underlay: Underlay::V4,
-            psk: false,
         }
     }
 }
@@ -228,11 +221,9 @@ impl TunnelLab {
             &secret_key,
             std::os::unix::fs::PermissionsExt::from_mode(0o600),
         )?;
-        let extra: Vec<&str> = if opts.psk {
-            vec!["--secret-key-file", &key_arg, "--allow-insecure-secrets"]
-        } else {
-            Vec::new()
-        };
+        // The controller and the edges hold the cluster secret key that seals and opens every
+        // origin's tunnel key.
+        let extra = ["--secret-key-file", &key_arg, "--allow-insecure-secrets"];
         let controller_args = controller_args(opts.tunnel_network, &extra);
         let controller = spawn_controller_with(
             &dir.path().join("controller"),
@@ -304,9 +295,17 @@ impl TunnelLab {
     /// Start `wayhouse-agent` in a new namespace, wait until it has registered, and
     /// remember its pubkey. With `with_echo` the echo server starts too.
     pub async fn start_origin(&mut self, with_echo: bool) -> Result<()> {
-        if self.opts.psk {
-            self.enroll_origin(None).await?;
-        }
+        self.start_origin_keyed(with_echo, None).await
+    }
+
+    /// [`TunnelLab::start_origin`] after enrolling the origin (it needs a tunnel key to start),
+    /// with `psk_override` replacing the agent's key when set.
+    async fn start_origin_keyed(
+        &mut self,
+        with_echo: bool,
+        psk_override: Option<&str>,
+    ) -> Result<()> {
+        self.enroll_origin(psk_override).await?;
         let ns = self.lab.add_ns()?;
         let mut args: Vec<String> = [
             "--data-dir",
@@ -418,13 +417,8 @@ impl TunnelLab {
 
     /// Replaces the enrolled agent's tunnel key with a different valid one before it starts.
     pub async fn start_origin_with_wrong_psk(&mut self, with_echo: bool) -> Result<()> {
-        anyhow::ensure!(self.opts.psk, "needs LabOptions.psk");
-        self.enroll_origin(Some(&wayhouse_enroll::generate_psk()))
-            .await?;
-        self.opts.psk = false; // already enrolled
-        let r = self.start_origin(with_echo).await;
-        self.opts.psk = true;
-        r
+        self.start_origin_keyed(with_echo, Some(&wayhouse_enroll::generate_psk()))
+            .await
     }
 
     /// Kill the origin's agent and start it again with the same arguments in
@@ -571,17 +565,15 @@ impl TunnelLab {
             LAB_PROXY_TOKEN.to_string(),
             "--allow-insecure-controller".to_string(),
         ]);
-        if self.opts.psk {
-            args.extend([
-                "--secret-key-file".to_string(),
-                self.dir
-                    .path()
-                    .join("secret.key")
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-            ]);
-        }
+        args.extend([
+            "--secret-key-file".to_string(),
+            self.dir
+                .path()
+                .join("secret.key")
+                .to_str()
+                .unwrap()
+                .to_string(),
+        ]);
         let wayhouse = Proc::spawn_in(Some(&ns), "wayhouse", &args)?;
         self.edges.push(Edge {
             wayhouse: Some(wayhouse),

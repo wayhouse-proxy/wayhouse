@@ -95,7 +95,10 @@ async fn writes_through_a_follower_carry_the_callers_bearer_token() -> Result<()
     // Registrations forward too, and carry a JSON body through. Retried
     // while the cluster is still initializing its registries.
     for (i, base) in bases.iter().enumerate() {
-        let body = json!({"name": format!("o{i}"), "pubkey": wayhouse_fleet_tests::test_key(&format!("o{i}")), "backends": [":25565"]});
+        let name = format!("o{i}");
+        let psk_secret =
+            wayhouse_fleet_tests::seal_origin_key(base, Some(AUTH_TOKEN), &name).await?;
+        let body = json!({"name": name, "pubkey": wayhouse_fleet_tests::test_key(&name), "backends": [":25565"], "psk_secret": psk_secret});
         let mut last = String::new();
         let mut ok = false;
         for _ in 0..60 {

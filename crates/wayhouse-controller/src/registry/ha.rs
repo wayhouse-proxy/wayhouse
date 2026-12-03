@@ -558,7 +558,7 @@ mod tests {
     }
 
     fn peer(name: &str, backends: &[&str]) -> Value {
-        json!({ "name": name, "pubkey": crate::registry::test_pubkey(name), "backends": backends })
+        json!({ "name": name, "pubkey": crate::registry::test_pubkey(name), "backends": backends, "psk_secret": wayhouse_enroll::psk_secret_name(name) })
     }
 
     fn proxy(name: &str, boot_id: &str) -> Value {

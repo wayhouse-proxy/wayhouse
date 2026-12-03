@@ -195,16 +195,21 @@ routing, neither a reimplementation of cryptography or tunnel framing.
   "discovered set, not a static file list" property every other dynamic
   source already has.
 
-## Preshared key (0.4.0)
+## Preshared key
 
-An origin enrolled with a one-time code (`docs/12-deployment.md`, "Enrolling an origin agent")
-holds a controller-made WireGuard preshared key. Both ends set it on the peer: the agent on every
+Every origin holds a controller-made WireGuard preshared key; there is no keyless tunnel. An
+origin gets its key by enrolling with a one-time code (`docs/12-deployment.md`, "Enrolling an
+origin agent"). Both ends set it on the peer: the agent on every
 proxy peer, each proxy on that origin's peer, so the Noise handshake is mixed with a symmetric key
 and stays safe against a recorded handshake that a quantum computer breaks later. The agent
 registers `psk_secret` (a name, never the key); a proxy accepts only the name the controller
 derives from the origin's own name, fetches the sealed value through `GET /secrets/{name}/sealed`,
 opens it with its own key file and refuses to configure the peer without it rather than fall back
-to an unkeyed peer. An origin that never enrolled has no key and works as before.
+to an unkeyed peer. Three places enforce this: the agent refuses to start without a key file
+(`--tunnel-psk-file`, default `<data-dir>/tunnel-psk`), the controller answers `422` to a
+registration that names no `psk_secret`, and a proxy leaves a registration without one
+unconfigured. Why: Curve25519 alone must not protect user traffic. If it were broken, the preshared
+key is what keeps a recorded handshake safe and stops anyone impersonating the origin.
 
 ### Rotating the key
 

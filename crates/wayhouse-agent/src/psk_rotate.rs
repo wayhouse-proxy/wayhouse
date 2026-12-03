@@ -85,9 +85,7 @@ impl Rotation {
 
     /// Applies `offer` if it is newer than what the agent holds. `Ok(true)` when it switched.
     async fn apply(&self, offer: Offer) -> anyhow::Result<bool> {
-        let Some(gen) = self.reg.psk_gen.clone() else {
-            return Ok(false);
-        };
+        let gen = self.reg.psk_gen.clone();
         if offer.gen <= gen.load(Ordering::SeqCst) {
             return Ok(false);
         }
@@ -116,11 +114,7 @@ impl Rotation {
             Err(FetchError::Other(e)) => return Err(e),
         };
         if self.apply(offer).await? {
-            let g = self
-                .reg
-                .psk_gen
-                .as_ref()
-                .map_or(0, |g| g.load(Ordering::SeqCst));
+            let g = self.reg.psk_gen.load(Ordering::SeqCst);
             tracing::info!(
                 generation = g,
                 "switched to the rotated tunnel key; acknowledging"
@@ -234,8 +228,7 @@ mod tests {
         let gen = Arc::new(AtomicU64::new(gen));
         let old = wayhouse_enroll::generate_psk();
         wayhouse_enroll::files::replace_psk(&dir.join("tunnel-psk"), &old).unwrap();
-        let live = live_with_peers(&[], &[], &[], &log)
-            .with_psk(Some(Key::try_from(old.as_str()).unwrap()));
+        let live = live_with_peers(&[], &[], &[], &log);
         let rot = Rotation {
             client: register::http_client(),
             controller_url: url,
@@ -246,7 +239,7 @@ mod tests {
                 endpoint: None,
                 backends: vec![],
                 address: None,
-                psk_gen: Some(gen.clone()),
+                psk_gen: gen.clone(),
             },
             psk_file: dir.join("tunnel-psk"),
             live: Arc::new(live),
@@ -266,10 +259,7 @@ mod tests {
         let file = dir.path().join("tunnel-psk");
         assert_eq!(*wayhouse_enroll::files::read_psk(&file).unwrap(), *new);
         assert_eq!(wayhouse_enroll::files::read_psk_gen(&file), 1);
-        assert_eq!(
-            rot.live.current_psk(),
-            Some(Key::try_from(new.as_str()).unwrap())
-        );
+        assert_eq!(rot.live.current_psk(), Key::try_from(new.as_str()).unwrap());
         let regs = regs.lock().unwrap();
         assert_eq!(
             regs.last().unwrap()["psk_secret"],
