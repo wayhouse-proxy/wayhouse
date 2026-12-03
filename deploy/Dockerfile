@@ -64,7 +64,7 @@ FROM ${BIN_SOURCE} AS bins
 
 # --- runtime targets ------------------------------------------------------
 # distroless/cc-debian13 (glibc 2.41 == the builder's) has CA certs, no shell.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse
 COPY --from=bins /out/wayhouse /usr/local/bin/wayhouse
 # The Caddy sync (docs/web-proxy.md): a second service from this same image, started with
 # `entrypoint: /usr/local/bin/wayhouse-web-sync`. Unused unless the config has a `web:` section.
@@ -80,13 +80,13 @@ CMD ["--config", "/etc/wayhouse/wayhouse.yaml"]
 # The minimal edge build of wayhouse (`--no-default-features`: no WASM sniffers, gRPC
 # resolver, dns_srv source, gossip fabric or tunnel client; a config that needs
 # one is refused at startup). Installed as `wayhouse`, so it takes the same arguments as the `wayhouse` target.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-minimal
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-minimal
 COPY --from=bins /out/wayhouse-minimal /usr/local/bin/wayhouse
 COPY --from=bins --chown=65532:65532 /out/data /data
 ENTRYPOINT ["/usr/local/bin/wayhouse"]
 CMD ["--config", "/etc/wayhouse/wayhouse.yaml"]
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-controller
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-controller
 COPY --from=bins /out/wayhouse-controller /usr/local/bin/wayhouse-controller
 # /data must be owned by the nonroot uid *in the image* so a fresh named
 # volume / PVC inherits a writable directory.
@@ -94,12 +94,12 @@ COPY --from=bins --chown=65532:65532 /out/data /data
 ENTRYPOINT ["/usr/local/bin/wayhouse-controller"]
 CMD ["--listen", "0.0.0.0:9901", "--data-dir", "/data"]
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-aggregator
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-aggregator
 COPY --from=bins /out/wayhouse-aggregator /usr/local/bin/wayhouse-aggregator
 ENTRYPOINT ["/usr/local/bin/wayhouse-aggregator"]
 CMD ["--listen", "0.0.0.0:9902"]
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-ui
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-ui
 COPY --from=bins /out/wayhouse-ui /usr/local/bin/wayhouse-ui
 COPY --from=web /web/dist /web
 ENTRYPOINT ["/usr/local/bin/wayhouse-ui", "--static-dir", "/web"]
@@ -108,14 +108,14 @@ CMD ["--listen", "0.0.0.0:9903"]
 # Controller + aggregator + UI in one process (docs/12-deployment.md, "One box"): the solo
 # bundle's `compose.solo-control.yml` and the systemd unit run this. The three standalone images
 # above stay the fleet layout.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-control
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-control
 COPY --from=bins /out/wayhouse-control /usr/local/bin/wayhouse-control
 COPY --from=web /web/dist /web
 COPY --from=bins --chown=65532:65532 /out/data /data
 ENTRYPOINT ["/usr/local/bin/wayhouse-control", "--ui-static-dir", "/web"]
 CMD ["--controller-data-dir", "/data"]
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cc66d222f0a7ec996b78a99fe76a969bc80b539a5016ad866c14d1949bc6d0ab AS wayhouse-agent
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS wayhouse-agent
 COPY --from=bins /out/wayhouse-agent /usr/local/bin/wayhouse-agent
 COPY --from=bins --chown=65532:65532 /out/data /data
 ENTRYPOINT ["/usr/local/bin/wayhouse-agent"]
