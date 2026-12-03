@@ -809,6 +809,13 @@ pub struct TlsArgs {
     /// With TLS: how many connections a source may open in a burst (default 64).
     #[arg(long, value_name = "N", value_parser = nonzero::<u32>)]
     pub tls_new_per_source_burst: Option<u32>,
+
+    /// With TLS: also accept clients without the post-quantum hybrid key exchange
+    /// (X25519MLKEM768), e.g. an older curl. By default only the hybrid is accepted, so a
+    /// recorded session cannot be decrypted if the classical curves fall. TLS 1.3 only
+    /// either way.
+    #[arg(long)]
+    pub tls_allow_classical_kx: bool,
 }
 
 fn nonzero<T: std::str::FromStr + Default + PartialEq>(s: &str) -> Result<T, String>
@@ -835,6 +842,11 @@ impl TlsArgs {
     pub fn limits(&self) -> HandshakeLimits {
         let d = HandshakeLimits::default();
         HandshakeLimits {
+            kx: if self.tls_allow_classical_kx {
+                KeyExchange::PreferHybrid
+            } else {
+                d.kx
+            },
             max_pending: self.tls_max_pending.unwrap_or(d.max_pending),
             max_pending_per_source: self
                 .tls_max_pending_per_source
@@ -1015,6 +1027,13 @@ mod tests {
                 ..HandshakeLimits::default()
             }
         );
+    }
+
+    #[test]
+    fn the_hybrid_is_the_only_key_exchange_unless_classical_is_allowed() {
+        assert_eq!(parse(&[]).unwrap().tls.limits().kx, KeyExchange::HybridOnly);
+        let allowed = parse(&["--tls-allow-classical-kx"]).unwrap().tls.limits();
+        assert_eq!(allowed.kx, KeyExchange::PreferHybrid);
     }
 
     #[test]
