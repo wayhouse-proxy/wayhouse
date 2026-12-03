@@ -85,7 +85,7 @@ impl StepUpKey {
             Some("v2") => {}
             Some("v1") => {
                 return Err("this step-up key file is the old Ed25519 format (v1), which is no \
-                            longer trusted; make a new one with `wayhouse-controller step-up keygen`"
+                            longer trusted; make a new one with `wayhouse-controller step-up init`"
                     .into())
             }
             _ => return Err(bad()),
