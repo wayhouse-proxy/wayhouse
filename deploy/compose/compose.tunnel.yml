@@ -8,9 +8,31 @@
 # host networking). Usage (from deploy/compose):
 #   docker compose -f docker-compose.yml -f compose.tunnel.yml up -d
 # Both containers drop every other capability and run read-only (only /data and /tmp are writable).
+# Every origin holds a tunnel preshared key, which the controller seals and each proxy opens, so
+# both get the same --secret-key-file here (made once by the tunnel-keys step, kept in a volume:
+# back it up, a lost key makes every sealed tunnel key unreadable). An origin gets its key by
+# enrolling; the opt-in origin-demo agent enrolls with the one-time code in WAYHOUSE_ENROLL_CODE
+# (mint one with `POST /enrollments {"name": "demo-origin"}` on the controller, docs/12).
 # Not smoke-tested in CI (no privileged runner); `make tunnel-e2e` covers the logic.
 services:
+  tunnel-keys:
+    image: busybox:1.37.0
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        [ -s /keys/secret.keys ] || { head -c 32 /dev/urandom | base64 > /keys/secret.keys.tmp && mv /keys/secret.keys.tmp /keys/secret.keys; }
+        chown 65532:65532 /keys /keys/secret.keys
+        chmod 0700 /keys
+        chmod 0600 /keys/secret.keys
+    volumes: ["tunnel-keys:/keys"]
+    restart: "no"
   controller:
+    depends_on:
+      tunnel-keys: { condition: service_completed_successfully }
+    volumes: ["controller-data:/data", "tunnel-keys:/keys:ro"]
     command:
       - --listen=0.0.0.0:9901
       - --data-dir=/data
@@ -19,7 +41,11 @@ services:
       - --agent-token-file=/run/secrets/agent-token
       - --ui-token-file=/run/secrets/ui-token
       - --tunnel-network=fd49:89c1:4b5e:60::/64
+      - --secret-key-file=/keys/secret.keys
+      - --allow-insecure-secrets   # plain http inside the compose network; see compose.solo.yml for https
   wayhouse:
+    depends_on:
+      tunnel-keys: { condition: service_completed_successfully }
     user: "0"          # NET_ADMIN is only in the bounding set for non-root: run as root
     secrets:
       - { source: proxy-token, target: tunnel-controller-token }
@@ -31,8 +57,9 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
     devices: ["/dev/net/tun:/dev/net/tun"]
-    volumes: ["wayhouse-tunnel-data:/data"]
+    volumes: ["wayhouse-tunnel-data:/data", "tunnel-keys:/keys:ro"]
     command:
+      - --secret-key-file=/keys/secret.keys
       - --controller=http://127.0.0.1:9901
       - --controller-token-file=/run/secrets/controller-token
       - --aggregator=http://127.0.0.1:9902
@@ -47,7 +74,7 @@ services:
   # An origin's agent normally runs next to the game server, on another host;
   # it is here only to show the flags, so it is opt-in:
   #   docker compose -f docker-compose.yml -f compose.tunnel.yml --profile origin-demo up -d
-  agent:
+  agent-enroll:
     profiles: [origin-demo]
     user: "0"
     build:
@@ -59,7 +86,32 @@ services:
     image: wayhouse-deploy/wayhouse-agent:local
     network_mode: host
     secrets:
-      - { source: agent-token, target: controller-token }
+      - enroll-code
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes: ["agent-data:/data"]
+    command:
+      - enroll
+      - --controller-url=http://127.0.0.1:9901
+      - --code-file=/run/secrets/enroll-code
+      - --data-dir=/data
+      - --skip-if-enrolled
+    restart: "no"
+  agent:
+    profiles: [origin-demo]
+    depends_on:
+      agent-enroll: { condition: service_completed_successfully }
+    user: "0"
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+      args:
+        BIN_SOURCE: ${BIN_SOURCE:-builder}
+      target: wayhouse-agent
+    image: wayhouse-deploy/wayhouse-agent:local
+    network_mode: host
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
@@ -68,12 +120,12 @@ services:
     devices: ["/dev/net/tun:/dev/net/tun"]
     volumes: ["agent-data:/data"]
     command:
-      - --data-dir=/data
-      - --controller-url=http://127.0.0.1:9901
-      - --controller-token-file=/run/secrets/controller-token
-      - --name=demo-origin
+      - --data-dir=/data   # controller URL, name, token and tunnel key come from the enrollment
       - --listen-port=51821   # wayhouse already owns UDP 51820 on this shared host network
       - --backends=:25565
+secrets:
+  enroll-code: { environment: WAYHOUSE_ENROLL_CODE }
 volumes:
   wayhouse-tunnel-data:
   agent-data:
+  tunnel-keys:

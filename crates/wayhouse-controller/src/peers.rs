@@ -67,7 +67,8 @@ pub struct PeerRegistration {
     #[schema(example = "fd49:89c1:4b5e:60::2")]
     pub tunnel_address: Option<String>,
     /// The name of the sealed cluster secret holding this origin's tunnel preshared key, for the
-    /// generation in use. Proxies fetch and open it; the key itself is never in a registration.
+    /// generation in use. Required: a registration without one is refused. Proxies fetch and open
+    /// it; the key itself is never in a registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub psk_secret: Option<String>,
 }
@@ -115,12 +116,18 @@ impl PeerRegistration {
                 return Err(format!("tunnel_address {a:?} is not an IP address"));
             }
         }
-        if self
-            .psk_secret
-            .as_ref()
-            .is_some_and(|s| wayhouse_enroll::psk_secret_gen(&self.name, s).is_none())
-        {
-            return Err("psk_secret must be a tunnel key secret made for this origin".into());
+        // Every origin needs a tunnel key: Curve25519 alone must never protect a tunnel.
+        match &self.psk_secret {
+            None => {
+                return Err(
+                    "an origin needs a tunnel preshared key (psk_secret); enroll it to get one"
+                        .into(),
+                )
+            }
+            Some(s) if wayhouse_enroll::psk_secret_gen(&self.name, s).is_none() => {
+                return Err("psk_secret must be a tunnel key secret made for this origin".into());
+            }
+            Some(_) => {}
         }
         Ok(())
     }
@@ -173,8 +180,15 @@ mod tests {
             endpoint: Some("203.0.113.7:51820".into()),
             backends: vec!["10.60.0.2:25565".into()],
             tunnel_address: None,
-            psk_secret: None,
+            psk_secret: Some(wayhouse_enroll::psk_secret_name("home-origin")),
         }
+    }
+
+    #[test]
+    fn a_registration_without_a_tunnel_key_is_refused() {
+        let mut reg = valid();
+        reg.psk_secret = None;
+        assert!(reg.validate().unwrap_err().contains("preshared key"));
     }
 
     #[test]
@@ -193,7 +207,7 @@ mod tests {
         );
         reg.psk_secret = Some("gossip-psk".into());
         assert!(reg.validate().is_err(), "nor any other cluster secret");
-        assert!(!serde_json::to_string(&valid())
+        assert!(serde_json::to_string(&valid())
             .unwrap()
             .contains("psk_secret"));
     }
@@ -291,7 +305,10 @@ mod tests {
     #[test]
     fn endpoint_and_backends_are_optional() {
         let reg: PeerRegistration = serde_json::from_str(
-            r#"{"name":"n","pubkey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,
+            &format!(
+                r#"{{"name":"n","pubkey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","psk_secret":"{}"}}"#,
+                wayhouse_enroll::psk_secret_name("n")
+            ),
         )
         .unwrap();
         assert_eq!(reg.endpoint, None);

@@ -536,7 +536,7 @@ async fn a_changed_tunnel_network_is_refused_until_readdress() -> Result<()> {
 async fn an_origin_changes_its_address_without_a_restart() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::new().await?;
-    t.start_origin(true).await?;
+    t.start_origin_with_manual_key(true).await?;
     let edge = t.start_edge("edge-1", None).await?;
     t.wait_roundtrip(edge).await?;
 
@@ -616,7 +616,6 @@ async fn an_edge_changes_its_address_without_a_restart() -> Result<()> {
 async fn an_enrolled_origin_tunnels_with_a_preshared_key() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;
@@ -638,7 +637,6 @@ async fn an_enrolled_origin_tunnels_with_a_preshared_key() -> Result<()> {
 async fn a_rotated_preshared_key_reaches_both_ends_and_the_tunnel_keeps_working() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;
@@ -669,7 +667,6 @@ async fn a_rotated_preshared_key_reaches_both_ends_and_the_tunnel_keeps_working(
 async fn a_mismatched_preshared_key_never_connects() -> Result<()> {
     ensure_built();
     let mut t = TunnelLab::with(LabOptions {
-        psk: true,
         ..LabOptions::default()
     })
     .await?;

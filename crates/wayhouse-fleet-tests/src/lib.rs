@@ -650,6 +650,40 @@ pub fn spawn_wayhouse(args: WayhouseArgs) -> Result<Proc> {
     Proc::spawn("wayhouse", &argv)
 }
 
+/// A valid cluster keyring (32 bytes, base64) shared by every lab controller and edge.
+pub const LAB_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+/// Seals a fresh tunnel key for origin `name` on the controller at `base` (`token` is its admin
+/// token) and returns the `psk_secret` a registration of that origin must name. Retried while an
+/// HA cluster is still electing a leader.
+pub async fn seal_origin_key(base: &str, token: Option<&str>, name: &str) -> Result<String> {
+    seal_key(base, token, name, &wayhouse_enroll::generate_psk()).await
+}
+
+/// [`seal_origin_key`] for a key value the caller already holds (an agent's key file).
+pub async fn seal_key(base: &str, token: Option<&str>, name: &str, key: &str) -> Result<String> {
+    let entry = wayhouse_enroll::psk_secret_name(name);
+    let mut url = reqwest::Url::parse(base)?;
+    url.path_segments_mut()
+        .map_err(|()| anyhow::anyhow!("{base} cannot take a path"))?
+        .extend(["secrets", entry.as_str()]);
+    let body = serde_json::json!({ "value": key });
+    let mut last = String::new();
+    for _ in 0..60 {
+        let mut req = wayhouse_http::client().put(url.clone());
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        let r = req.json(&body).send().await?;
+        if r.status().is_success() {
+            return Ok(entry);
+        }
+        last = format!("{} {}", r.status(), r.text().await?);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    bail!("sealing the tunnel key for {name} on {base} never succeeded: {last}")
+}
+
 pub fn spawn_controller(data_dir: &Path, listen_port: u16) -> Result<Proc> {
     Proc::spawn(
         "wayhouse-controller",
@@ -687,6 +721,21 @@ pub fn spawn_controller_env(
         listen.to_string(),
     ];
     args.extend(extra.iter().cloned());
+    // Every origin registers with a sealed tunnel key, so every test controller can seal one.
+    if !args
+        .iter()
+        .any(|a| a == "--secret-key-file" || a == "--plugin-secret-key-file")
+    {
+        let key = data_dir.join("secret.key");
+        std::fs::write(&key, format!("{LAB_SECRET_KEY}\n"))?;
+        // The key loaders refuse a group- or world-readable file.
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        args.extend([
+            "--secret-key-file".to_string(),
+            key.display().to_string(),
+            "--allow-insecure-secrets".to_string(),
+        ]);
+    }
     // HA refuses to start without a peer token: give those tests a shared one.
     let ha = args.iter().any(|a| a == "--ha-peers" || a == "--ha-join");
     if ha && !args.iter().any(|a| a == "--ha-token") {

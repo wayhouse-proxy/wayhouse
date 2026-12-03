@@ -44,12 +44,14 @@ The controller token can also come from `$CREDENTIALS_DIRECTORY/tunnel-controlle
 
 ## On each origin
 
+Every origin needs a preshared key, so it enrolls first. Mint a one-time code on the controller (`POST /enrollments {"name": "origin-1"}`, see [Enrolling an origin agent](../../12-deployment.md)), then:
+
 ```sh
-wayhouse-agent \
-  --controller-url https://controller.example:9900 \
-  --name origin-1 \
-  --backends :25565
+wayhouse-agent enroll --controller-url https://controller.example:9900 --code-file ./code
+wayhouse-agent --backends :25565
 ```
+
+`enroll` saves the controller URL, the origin's name, its token and its key in `--data-dir`, so the second command needs none of them. The controller and every proxy need `--secret-key-file` (the controller seals the key, the proxies open it).
 
 | Flag                          | Default                 | What it does                                                                                                                                                                  |
 | ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,7 +60,7 @@ wayhouse-agent \
 | `--name`                      |                         | This origin's identity. A `tunnel` backend source finds the origin by it.                                                                                                     |
 | `--backends`                  |                         | The backends this origin fronts, as `host:port` or `:port` ("my tunnel address plus this port"). Every host must be the origin's own tunnel address.                          |
 | `--data-dir`                  | `wayhouse-agent-data`   | Holds the agent's persisted WireGuard key, its identity, which is never regenerated once it exists.                                                                           |
-| `--tunnel-psk-file`           | `<data-dir>/tunnel-psk` | The preshared key (base64, 32 bytes). Used when that file exists; enrollment writes it. The controller side holds the same key.                                               |
+| `--tunnel-psk-file`           | `<data-dir>/tunnel-psk` | The preshared key (base64, 32 bytes). Required: the agent refuses to start without it. Enrollment writes it. The controller side holds the same key.                          |
 | `--iface`                     | `wayhouse-agent0`       | Name of the local WireGuard interface.                                                                                                                                        |
 | `--listen-port`               | `51820`                 | UDP port the interface listens on.                                                                                                                                            |
 | `--address`                   | allocated               | Pin the interface's tunnel address as `ip/prefix`. Without it the controller allocates one from its `--tunnel-network` and the agent saves it to `<data-dir>/tunnel-address`. |

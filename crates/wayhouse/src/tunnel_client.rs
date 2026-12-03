@@ -194,7 +194,7 @@ struct PeerRegistration {
     backends: Vec<String>,
     #[serde(default)]
     tunnel_address: Option<String>,
-    /// The sealed secret holding this origin's tunnel preshared key, when it has one.
+    /// The sealed secret holding this origin's tunnel preshared key. Without it the peer is not configured.
     #[serde(default, rename = "psk_secret")]
     key_ref: Option<String>,
 }
@@ -349,13 +349,11 @@ async fn subscribe_once(
                 // Only a registration that will be applied needs its key: an unchanged one is
                 // skipped, so a catch-up of N origins is not N sequential fetches.
                 let psk = match &ev {
-                    Event::Registered(reg)
-                        if reg.key_ref.is_some()
-                            && !matches!(plan(last_applied, &ev), Action::Skip) =>
-                    {
+                    Event::Registered(reg) if !matches!(plan(last_applied, &ev), Action::Skip) => {
                         psk_for(base_url, token, keyring, reg, &mut fetch_failed).await
                     }
-                    _ => Ok(None),
+                    // Not applied, so never read.
+                    _ => Err(String::new()),
                 };
                 if apply_event(wg, last_applied, warned, &ev, psk) {
                     retry_at.get_or_insert(tokio::time::Instant::now() + CONFIGURE_RETRY);
@@ -365,17 +363,17 @@ async fn subscribe_once(
     }
 }
 
-/// The preshared key this registration's origin holds: `None` when it names no secret, an error
-/// when it names one this proxy cannot open (the peer must not come up without its key).
+/// The preshared key this registration's origin holds: an error when it names no secret or one
+/// this proxy cannot open (the peer must not come up without its key).
 async fn psk_for(
     base_url: &str,
     token: Option<&str>,
     keyring: Option<&wayhouse_secrets::KeyringHandle>,
     reg: &PeerRegistration,
     fetch_failed: &mut Option<String>,
-) -> Result<Option<Key>, String> {
+) -> Result<Key, String> {
     let Some(name) = &reg.key_ref else {
-        return Ok(None);
+        return Err(NO_KEY.into());
     };
     if let Some(why) = fetch_failed {
         return Err(why.clone());
@@ -400,13 +398,16 @@ async fn psk_for(
     )
 }
 
+const NO_KEY: &str =
+    "it registered without a tunnel key (a tunnel peer needs a preshared key; enroll it again)";
+
 fn open_psk(
     reg: &PeerRegistration,
     keyring: Option<&wayhouse_secrets::Keyring>,
     fetched: crate::secrets::Fetched,
-) -> Result<Option<Key>, String> {
+) -> Result<Key, String> {
     let Some(name) = &reg.key_ref else {
-        return Ok(None);
+        return Err(NO_KEY.into());
     };
     // Only the key enrollment made for this very origin; never another origin's or a cluster secret.
     if wayhouse_enroll::psk_secret_gen(&reg.name, name).is_none() {
@@ -428,9 +429,7 @@ fn open_psk(
         })?;
     let text = std::str::from_utf8(value.expose())
         .map_err(|_| "its tunnel key is malformed".to_string())?;
-    Key::try_from(text)
-        .map(Some)
-        .map_err(|_| "its tunnel key is malformed".into())
+    Key::try_from(text).map_err(|_| "its tunnel key is malformed".into())
 }
 
 /// Applies one event to the WireGuard device and records what it applied. `true`
@@ -440,7 +439,7 @@ fn apply_event(
     last_applied: &mut HashMap<String, PeerRegistration>,
     warned: &mut HashSet<(String, String)>,
     ev: &Event,
-    psk: Result<Option<Key>, String>,
+    psk: Result<Key, String>,
 ) -> bool {
     let mut retry = false;
     match plan(last_applied, ev) {
@@ -632,11 +631,11 @@ enum Reconciled {
 fn reconcile_peer(
     wg: &(dyn WireguardInterfaceApi + Send + Sync),
     reg: &PeerRegistration,
-    psk: Option<Key>,
+    psk: Key,
 ) -> Reconciled {
     match to_wg_peer(reg) {
         Ok(mut peer) => {
-            peer.preshared_key = psk;
+            peer.preshared_key = Some(psk);
             if let Err(e) = wg.remove_peer(&peer.public_key) {
                 tracing::debug!(
                     origin = %reg.name, error = %e,
@@ -702,7 +701,13 @@ mod tests {
         let mut applied = HashMap::new();
 
         assert!(
-            apply_event(&wg, &mut applied, &mut HashSet::new(), &ev, Ok(None)),
+            apply_event(
+                &wg,
+                &mut applied,
+                &mut HashSet::new(),
+                &ev,
+                Ok(Key::new([3; 32]))
+            ),
             "a failed configure asks for a retry"
         );
         assert!(applied.is_empty(), "a failed configure is not applied");
@@ -713,7 +718,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &ev,
-            Ok(None)
+            Ok(Key::new([3; 32]))
         ));
         assert_eq!(applied.get("home"), Some(&reg));
     }
@@ -748,16 +753,15 @@ mod tests {
         let psk = &*wayhouse_enroll::generate_psk();
         let reg = origin("home", Some(wayhouse_enroll::psk_secret_name("home")));
         let ring = wayhouse_secrets::Keyring::parse(RING).unwrap();
-        let key = open_psk(&reg, Some(&ring), sealed_psk("home", psk))
-            .unwrap()
-            .unwrap();
+        let key = open_psk(&reg, Some(&ring), sealed_psk("home", psk)).unwrap();
         assert_eq!(
             key.to_string(),
             Key::try_from(psk.as_str()).unwrap().to_string()
         );
-        assert_eq!(
-            open_psk(&origin("home", None), None, crate::secrets::Fetched::Absent),
-            Ok(None)
+        let err = open_psk(&origin("home", None), None, crate::secrets::Fetched::Absent);
+        assert!(
+            err.unwrap_err().contains("without a tunnel key"),
+            "a registration naming no key never gets an unkeyed peer"
         );
     }
 
@@ -845,7 +849,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         let installed = wg.log.lock().unwrap().len();
         let mut changed = reg.clone();
@@ -865,7 +869,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Removed("home".into()),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         assert!(applied.is_empty());
         assert!(
@@ -884,7 +888,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         let installed = wg.log.lock().unwrap().len();
         let mut rotated = reg.clone();
@@ -928,7 +932,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(reg.clone()),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         let mut broken = reg.clone();
         broken.tunnel_address = Some("not-an-address".into());
@@ -938,7 +942,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Registered(broken),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         assert_eq!(applied.get("home"), Some(&reg));
         apply_event(
@@ -946,7 +950,7 @@ mod tests {
             &mut applied,
             &mut HashSet::new(),
             &Event::Removed("home".into()),
-            Ok(None),
+            Ok(Key::new([3; 32])),
         );
         assert!(applied.is_empty());
     }

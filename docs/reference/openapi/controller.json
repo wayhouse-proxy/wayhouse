@@ -1203,7 +1203,7 @@
             "type": "string"
           },
           "psk_secret": {
-            "description": "The name of the sealed cluster secret holding this origin's tunnel preshared key, for the\ngeneration in use. Proxies fetch and open it; the key itself is never in a registration.",
+            "description": "The name of the sealed cluster secret holding this origin's tunnel preshared key, for the\ngeneration in use. Required: a registration without one is refused. Proxies fetch and open\nit; the key itself is never in a registration.",
             "type": [
               "string",
               "null"

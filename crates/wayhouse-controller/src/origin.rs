@@ -867,7 +867,8 @@ mod tests {
         let (st, v) = register_as(&t, Some(Caller::SharedAgent), body("home", Some(0))).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
         // Origins without a token of their own keep working with the shared one.
-        let (st, v) = register_as(&t, Some(Caller::SharedAgent), body("legacy", None)).await;
+        t.enrolled("legacy").await;
+        let (st, v) = register_as(&t, Some(Caller::SharedAgent), body("legacy", Some(0))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         // And the admin token still registers anything.
         let (st, _) = register_as(&t, None, body("home", Some(0))).await;
@@ -895,6 +896,14 @@ mod tests {
             register_as(&t, origin("home"), b).await.0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
+    }
+
+    #[tokio::test]
+    async fn a_registration_without_a_tunnel_key_is_a_422_even_for_the_admin() {
+        let t = setup();
+        let (st, v) = register_as(&t, None, body("home", None)).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+        assert!(t.peers.current_for("home").unwrap().is_none());
     }
 
     #[tokio::test]

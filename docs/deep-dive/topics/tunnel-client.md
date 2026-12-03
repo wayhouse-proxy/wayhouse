@@ -66,7 +66,7 @@ When the connection drops, the task retries with capped exponential backoff from
 
 ### The preshared key
 
-An origin enrolled with a one time code holds a controller made preshared key, mixed into the Noise handshake as a symmetric key, so a recorded handshake stays safe even against a later quantum computer. The registration names a secret and never contains the key. The proxy fetches the **sealed** value, opens it with its own key file (`--secret-key-file`) through the rollback floor described in [secrets](secrets.md), and refuses to configure the peer without it instead of falling back to an unkeyed peer. It accepts only the name the controller derives from that origin's own name, never another origin's secret and never a cluster secret. One origin's bad secret does not hold back the others. Only an outage of the fetch stops the remaining fetches on that stream.
+Every origin holds a controller made preshared key (a registration that names none is refused, so there is no unkeyed peer), mixed into the Noise handshake as a symmetric key, so a recorded handshake stays safe even against a later quantum computer. The registration names a secret and never contains the key. The proxy fetches the **sealed** value, opens it with its own key file (`--secret-key-file`) through the rollback floor described in [secrets](secrets.md), and refuses to configure the peer without it (or when the registration names no key) instead of falling back to an unkeyed peer. It accepts only the name the controller derives from that origin's own name, never another origin's secret and never a cluster secret. One origin's bad secret does not hold back the others. Only an outage of the fetch stops the remaining fetches on that stream.
 
 ## The `tunnel` backend source
 

@@ -53,7 +53,7 @@ pub struct LiveInterface {
     /// This origin's tunnel preshared key, applied to every proxy peer. A peer re-created from
     /// what the device reports must get it back: the kernel does not reveal a peer's key.
     /// Replaced in place by [`LiveInterface::rekey`] when the controller rotates it.
-    psk: Mutex<Option<Key>>,
+    psk: Mutex<Key>,
 }
 
 impl LiveInterface {
@@ -62,6 +62,7 @@ impl LiveInterface {
         address: IpAddrMask,
         delete: DeleteAddress,
         delete_link: DeleteLink,
+        psk: Key,
     ) -> Self {
         Self {
             wg,
@@ -73,23 +74,18 @@ impl LiveInterface {
             delete_link,
             lost: Mutex::new(Vec::new()),
             peer_edit: Mutex::new(()),
-            psk: Mutex::new(None),
+            psk: Mutex::new(psk),
         }
     }
 
-    pub fn with_psk(self, psk: Option<Key>) -> Self {
-        *self.psk() = psk;
-        self
-    }
-
-    fn psk(&self) -> std::sync::MutexGuard<'_, Option<Key>> {
+    fn psk(&self) -> std::sync::MutexGuard<'_, Key> {
         self.psk
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The key every proxy peer gets now.
-    pub fn current_psk(&self) -> Option<Key> {
+    pub fn current_psk(&self) -> Key {
         self.psk().clone()
     }
 
@@ -99,7 +95,7 @@ impl LiveInterface {
     /// recorded regardless, so later peers get it, and the caller retries the update.
     pub fn rekey(&self, key: &Key) -> anyhow::Result<()> {
         self.edit_peers(|| {
-            *self.psk() = Some(key.clone());
+            *self.psk() = key.clone();
             for p in self.lost().iter_mut() {
                 p.preshared_key = Some(key.clone());
             }
@@ -200,7 +196,7 @@ impl LiveInterface {
         for peer in host.peers.values() {
             let mut peer = peer.clone();
             if peer.preshared_key.is_none() {
-                peer.preshared_key = self.current_psk();
+                peer.preshared_key = Some(self.current_psk());
             }
             let peer = &peer;
             if let Err(e) = self.wg.remove_peer(&peer.public_key) {
@@ -409,6 +405,11 @@ pub(crate) mod testing {
     /// A `LiveInterface` on `10.60.0.2/24`. Assigning an address in
     /// `fail_assign` fails, deleting one in `fail_delete` fails; both are
     /// logged otherwise.
+    /// The key every test interface starts with.
+    pub fn test_psk() -> Key {
+        Key::new([9; 32])
+    }
+
     pub fn live(fail_assign: &[&str], fail_delete: &[&str], log: &Log) -> LiveInterface {
         live_with_peers(fail_assign, fail_delete, &[], log)
     }
@@ -487,6 +488,7 @@ pub(crate) mod testing {
                 log3.lock().unwrap().push("delete link".into());
                 Ok(())
             }),
+            test_psk(),
         )
     }
 }
@@ -590,10 +592,9 @@ mod tests {
     #[test]
     fn renewed_peers_get_the_psk_back_even_when_the_device_does_not_report_it() {
         use defguard_wireguard_rs::key::Key;
-        let psk = Key::new([9; 32]);
+        let psk = test_psk();
         let log = Log::default();
-        let live =
-            live_with_peers(&[], &[], &[peer(7, "fd00::2/128")], &log).with_psk(Some(psk.clone()));
+        let live = live_with_peers(&[], &[], &[peer(7, "fd00::2/128")], &log);
         live.renew_peers().unwrap();
         let host = live.api().read_interface_data().unwrap();
         assert_eq!(host.peers[&Key::new([7; 32])].preshared_key, Some(psk));
@@ -608,8 +609,7 @@ mod tests {
             &[],
             &[peer(7, "fd00::2/128"), peer(8, "fd00::3/128")],
             &log,
-        )
-        .with_psk(Some(Key::new([1; 32])));
+        );
         live.rekey(&Key::new([2; 32])).unwrap();
         let host = live.api().read_interface_data().unwrap();
         for n in [7, 8] {
@@ -618,7 +618,7 @@ mod tests {
                 Some(Key::new([2; 32]))
             );
         }
-        assert_eq!(live.current_psk(), Some(Key::new([2; 32])));
+        assert_eq!(live.current_psk(), Key::new([2; 32]));
         let log = log.lock().unwrap();
         assert!(
             log.iter().any(|l| l.starts_with("remove peer")),
@@ -635,27 +635,16 @@ mod tests {
             &[peer(7, "fd00::2/128"), peer(8, "fd00::3/128")],
             &[(&stubborn, 2)],
             &log,
-        )
-        .with_psk(Some(Key::new([1; 32])));
+        );
         assert!(live.rekey(&Key::new([2; 32])).is_err());
         assert_eq!(
             live.current_psk(),
-            Some(Key::new([2; 32])),
+            Key::new([2; 32]),
             "later peers get the new key"
         );
         live.rekey(&Key::new([2; 32])).unwrap();
         let host = live.api().read_interface_data().unwrap();
         assert_eq!(host.peers[&stubborn].preshared_key, Some(Key::new([2; 32])));
-    }
-
-    #[test]
-    fn without_a_psk_renewal_leaves_peers_unkeyed() {
-        use defguard_wireguard_rs::key::Key;
-        let log = Log::default();
-        let live = live_with_peers(&[], &[], &[peer(7, "fd00::2/128")], &log);
-        live.renew_peers().unwrap();
-        let host = live.api().read_interface_data().unwrap();
-        assert_eq!(host.peers[&Key::new([7; 32])].preshared_key, None);
     }
 
     #[test]

@@ -337,7 +337,7 @@ fn apply_locked(
             // Recorded only once the peer is configured: an identical
             // registration is skipped by `plan`, so one recorded after a failed
             // configure would never be retried.
-            match reconcile_peer(wg, reg, live.current_psk().as_ref()) {
+            match reconcile_peer(wg, reg, &live.current_psk()) {
                 Reconciled::Configured => {
                     applied.insert(reg.name.clone(), reg.clone());
                 }
@@ -391,11 +391,11 @@ enum Reconciled {
 fn reconcile_peer(
     wg: &(dyn WireguardInterfaceApi + Send + Sync),
     reg: &ProxyRegistration,
-    psk: Option<&Key>,
+    psk: &Key,
 ) -> Reconciled {
     match to_wg_peer(reg) {
         Ok(mut peer) => {
-            peer.preshared_key = psk.cloned();
+            peer.preshared_key = Some(psk.clone());
             if let Err(e) = wg.remove_peer(&peer.public_key) {
                 tracing::debug!(
                     proxy = %reg.name, error = %e,
@@ -529,10 +529,10 @@ mod tests {
 
     #[test]
     fn every_proxy_peer_gets_the_origins_psk() {
-        use crate::live_interface::testing::{live, Log};
+        use crate::live_interface::testing::{live, test_psk, Log};
         let log = Log::default();
-        let psk = Key::new([5; 32]);
-        let live = live(&[], &[], &log).with_psk(Some(psk.clone()));
+        let psk = test_psk();
+        let live = live(&[], &[], &log);
         let r = reg(Some("10.60.0.3"));
         let mut applied = HashMap::new();
         apply(
@@ -544,26 +544,6 @@ mod tests {
         let key = Key::try_from(r.pubkey.as_str()).unwrap();
         let host = live.api().read_interface_data().unwrap();
         assert_eq!(host.peers[&key].preshared_key, Some(psk));
-    }
-
-    #[test]
-    fn without_a_psk_a_proxy_peer_is_unkeyed_as_before() {
-        use crate::live_interface::testing::{live, Log};
-        let log = Log::default();
-        let live = live(&[], &[], &log);
-        let r = reg(Some("10.60.0.3"));
-        let mut applied = HashMap::new();
-        apply(
-            live.api().as_ref(),
-            &live,
-            &mut applied,
-            &Event::Registered(r.clone()),
-        );
-        let key = Key::try_from(r.pubkey.as_str()).unwrap();
-        assert_eq!(
-            live.api().read_interface_data().unwrap().peers[&key].preshared_key,
-            None
-        );
     }
 
     #[test]

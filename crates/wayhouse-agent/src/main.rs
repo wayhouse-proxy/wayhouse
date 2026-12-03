@@ -79,7 +79,7 @@ struct Args {
     #[arg(long)]
     name: Option<String>,
 
-    /// File holding this origin's tunnel preshared key (base64, 32 bytes). Defaults to
+    /// File holding this origin's tunnel preshared key (base64, 32 bytes). Required: defaults to
     /// `<data-dir>/tunnel-psk` when that exists (written by `enroll`). Set on the controller
     /// side by enrollment; both ends must hold the same key.
     #[arg(long, value_name = "PATH")]
@@ -165,14 +165,6 @@ async fn main() -> anyhow::Result<()> {
             "--controller-url and --name are required (or run `wayhouse-agent enroll` first)"
         );
     };
-    let psk = args
-        .tunnel_psk_file
-        .as_deref()
-        .map(wayhouse_enroll::files::read_psk)
-        .transpose()?
-        .map(|k| Key::try_from(k.as_str()))
-        .transpose()
-        .map_err(|e| anyhow::anyhow!("the tunnel key is not a WireGuard key: {e}"))?;
     args.controller_token = wayhouse_http::secret_arg::resolve(
         "controller-token",
         args.controller_token_file.as_deref(),
@@ -211,6 +203,9 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(ok, "--backends entry {b:?} is not host:port or :port");
     }
 
+    // After the flag checks above, so a bad flag is named first.
+    let (psk, psk_file) = load_psk(args.tunnel_psk_file.as_deref())?;
+
     std::fs::create_dir_all(&args.data_dir)
         .with_context(|| format!("creating data dir {:?}", args.data_dir))?;
     let key_path = args.data_dir.join("private.key");
@@ -228,13 +223,9 @@ async fn main() -> anyhow::Result<()> {
     let reg = register::Registration {
         name: name.clone(),
         // The generation this key file holds (0 until a rotation moves it).
-        psk_gen: psk.is_some().then(|| {
-            Arc::new(std::sync::atomic::AtomicU64::new(
-                args.tunnel_psk_file
-                    .as_deref()
-                    .map_or(0, wayhouse_enroll::files::read_psk_gen),
-            ))
-        }),
+        psk_gen: Arc::new(std::sync::atomic::AtomicU64::new(
+            wayhouse_enroll::files::read_psk_gen(&psk_file),
+        )),
         pubkey: pubkey.clone(),
         endpoint: args.endpoint.clone(),
         backends: args.backends.clone(),
@@ -295,7 +286,7 @@ async fn main() -> anyhow::Result<()> {
         // proxy's route.
         peer.allowed_ips = vec![IpAddrMask::host(peer_ip)];
         peer.persistent_keepalive_interval = Some(25);
-        peer.preshared_key.clone_from(&psk);
+        peer.preshared_key = Some(psk.clone());
         tracing::info!(pubkey = %peer_pubkey, endpoint = %endpoint, "peering with the edge proxy");
         peers.push(peer);
     }
@@ -311,15 +302,13 @@ async fn main() -> anyhow::Result<()> {
         )
         .context("bringing up the local WireGuard interface")?,
     );
-    let live = Arc::new(
-        live_interface::LiveInterface::new(
-            wg,
-            address,
-            netlink_addr::deleter(args.iface.clone()),
-            netlink_addr::link_deleter(args.iface.clone()),
-        )
-        .with_psk(psk),
-    );
+    let live = Arc::new(live_interface::LiveInterface::new(
+        wg,
+        address,
+        netlink_addr::deleter(args.iface.clone()),
+        netlink_addr::link_deleter(args.iface.clone()),
+        psk,
+    ));
     tracing::info!(iface = %args.iface, port = args.listen_port, "wireguard interface up");
     if let Some(ip) = args.peer_address.as_deref().and_then(|a| a.parse().ok()) {
         interface::kick_handshake(ip);
@@ -338,25 +327,18 @@ async fn main() -> anyhow::Result<()> {
             path: addr_path,
         },
     ));
-    // A rotated tunnel key: only an agent that holds one polls for the next.
-    let rotate_task = args
-        .tunnel_psk_file
-        .clone()
-        .filter(|_| reg_for_rotation.psk_gen.is_some())
-        .map(|psk_file| {
-            tokio::spawn(
-                psk_rotate::Rotation {
-                    client: register::http_client(),
-                    controller_url: controller_url.clone(),
-                    token: args.controller_token.clone(),
-                    reg: reg_for_rotation,
-                    psk_file,
-                    live: live.clone(),
-                    interval: Duration::from_secs(args.register_interval_sec),
-                }
-                .run(),
-            )
-        });
+    let rotate_task = tokio::spawn(
+        psk_rotate::Rotation {
+            client: register::http_client(),
+            controller_url: controller_url.clone(),
+            token: args.controller_token.clone(),
+            reg: reg_for_rotation,
+            psk_file,
+            live: live.clone(),
+            interval: Duration::from_secs(args.register_interval_sec),
+        }
+        .run(),
+    );
     // Phase 14 slice 7: learn about every edge proxy, not just a manually
     // pinned one — see `proxy_subscribe`'s module doc.
     let subscribe_task = tokio::spawn(proxy_subscribe::run(
@@ -370,13 +352,47 @@ async fn main() -> anyhow::Result<()> {
         .context("waiting for a shutdown signal")?;
     tracing::info!("shutting down, removing the wireguard interface");
     subscribe_task.abort();
-    if let Some(t) = rotate_task {
-        t.abort();
-    }
+    rotate_task.abort();
     if let Err(e) = live.remove() {
         tracing::warn!(error = %e, "failed to remove the wireguard interface cleanly");
     }
     Ok(())
+}
+
+/// The origin's tunnel preshared key. There is no keyless tunnel: Curve25519 alone must not
+/// protect user traffic, so an agent without a key file refuses to start.
+fn load_psk(file: Option<&std::path::Path>) -> anyhow::Result<(Key, PathBuf)> {
+    let file = file.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the tunnel needs a preshared key: run `wayhouse-agent enroll` or pass --tunnel-psk-file"
+        )
+    })?;
+    let key = wayhouse_enroll::files::read_psk(file)?;
+    let key = Key::try_from(key.as_str())
+        .map_err(|e| anyhow::anyhow!("the tunnel key is not a WireGuard key: {e}"))?;
+    Ok((key, file.to_path_buf()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_without_a_tunnel_key_refuses_to_start() {
+        let err = load_psk(None).unwrap_err().to_string();
+        assert!(err.contains("enroll"), "{err}");
+    }
+
+    #[test]
+    fn a_key_file_that_is_not_a_wireguard_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tunnel-psk");
+        std::fs::write(&file, "not a key").unwrap();
+        assert!(load_psk(Some(&file)).is_err());
+        let good = wayhouse_enroll::generate_psk();
+        wayhouse_enroll::files::replace_psk(&file, &good).unwrap();
+        assert!(load_psk(Some(&file)).is_ok());
+    }
 }
 
 /// What an earlier `enroll` left in the data dir; each field is `None` when it is missing.

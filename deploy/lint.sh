@@ -205,6 +205,8 @@ errs << "tunnel override: controller lost the base flags" unless %w[--listen=0.0
 errs << "tunnel override: wayhouse must not hand-pick --tunnel-address" if tunnel["wayhouse"]["command"].any? { |a| a.start_with?("--tunnel-address") }
 agent_cmd = tunnel["agent"]["command"]
 errs << "tunnel override: agent must not hand-pick --address" if agent_cmd.any? { |a| a.start_with?("--address") }
+errs << "tunnel override: controller and wayhouse need --secret-key-file, every origin holds a sealed tunnel key" unless %w[controller wayhouse].all? { |s| tunnel[s]["command"].include?("--secret-key-file=/keys/secret.keys") }
+errs << "tunnel override: the origin-demo agent must enroll first (a tunnel key is mandatory)" unless tunnel["agent-enroll"]["command"].first == "enroll"
 errs << "tunnel override: agent backends should use the :port shorthand" unless agent_cmd.include?("--backends=:25565")
 
 # Web front door: wayhouse reaches Caddy on the host loopback and web-sync reads wayhouse

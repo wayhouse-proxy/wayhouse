@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{json, Value};
 use wayhouse_fleet_tests::{
-    build_fleet_bins, free_port, spawn_controller_with, wait_http_up, Proc,
+    build_fleet_bins, free_port, seal_origin_key, spawn_controller_with, wait_http_up, Proc,
 };
 
 const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -32,7 +32,7 @@ async fn the_controller_allocates_refuses_conflicts_and_lists_the_table() -> Res
 
     let r: Value = http
         .post(format!("{base}/peers"))
-        .json(&json!({"name": "o1", "pubkey": KEY, "backends": [":25565"]}))
+        .json(&json!({"name": "o1", "pubkey": KEY, "backends": [":25565"], "psk_secret": seal_origin_key(&base, None, "o1").await?}))
         .send()
         .await?
         .json()
@@ -78,7 +78,7 @@ async fn an_ipv6_tunnel_network_allocates_ipv6_addresses_and_bracketed_backends(
 
     let r: Value = http
         .post(format!("{base}/peers"))
-        .json(&json!({"name": "o1", "pubkey": KEY, "backends": [":25565"]}))
+        .json(&json!({"name": "o1", "pubkey": KEY, "backends": [":25565"], "psk_secret": seal_origin_key(&base, None, "o1").await?}))
         .send()
         .await?
         .json()
@@ -177,7 +177,7 @@ async fn a_changed_tunnel_network_is_refused_without_touching_the_book() -> Resu
     let ctl = controller_in(dir.path(), port, &["--tunnel-network", "10.60.0.0/16"]).await?;
     let r: Value = http
         .post(format!("{base}/peers"))
-        .json(&json!({"name": "o1", "pubkey": KEY}))
+        .json(&json!({"name": "o1", "pubkey": KEY, "psk_secret": seal_origin_key(&base, None, "o1").await?}))
         .send()
         .await?
         .json()
@@ -233,7 +233,7 @@ async fn a_changed_tunnel_network_is_refused_without_touching_the_book() -> Resu
     .await?;
     let r: Value = http
         .post(format!("{base}/peers"))
-        .json(&json!({"name": "o1", "pubkey": KEY}))
+        .json(&json!({"name": "o1", "pubkey": KEY, "psk_secret": seal_origin_key(&base, None, "o1").await?}))
         .send()
         .await?
         .json()
