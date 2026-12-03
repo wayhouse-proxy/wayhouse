@@ -37,3 +37,4 @@ doctest = false
 
 [dev-dependencies]
 wat.workspace = true
+x509-parser = "0.18"

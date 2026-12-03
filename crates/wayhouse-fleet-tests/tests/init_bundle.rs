@@ -76,6 +76,17 @@ async fn init_makes_a_controller_that_serves_https_and_can_be_pinned() -> Result
         &format!("127.0.0.1:{port}"),
         &extra,
     )?;
+    // The CA and the leaf are ML-DSA-65 (OID 2.16.840.1.101.3.4.3.18), so the handshake below is
+    // a post-quantum signature check, not a classical one.
+    for f in ["ca.pem", "controller.pem"] {
+        let pem = std::fs::read(tls.join(f))?;
+        let (_, p) = x509_parser::pem::parse_x509_pem(&pem)?;
+        let c = p.parse_x509()?;
+        ensure!(
+            c.signature_algorithm.algorithm.to_id_string() == "2.16.840.1.101.3.4.3.18",
+            "{f} is not signed with ML-DSA-65"
+        );
+    }
     let ca = reqwest::Certificate::from_pem(&std::fs::read(tls.join("ca.pem"))?)?;
     let trusting = wayhouse_http::builder()
         .add_root_certificate(ca)

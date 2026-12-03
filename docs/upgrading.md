@@ -53,6 +53,14 @@ its row. Use `unreleased` for the product column until the release is tagged.
 
 ## Upgrading from 0.4.0 to the next release
 
+**`init` makes an ML-DSA-65 private CA.** The CA and the certificates `wayhouse-controller init`
+writes are now signed with ML-DSA-65 (FIPS 204) instead of ECDSA P-256, so a quantum computer
+cannot forge them. An existing `tls/` directory keeps working, `cert` renews its certificates
+with the algorithm of its CA, and nothing needs to change until you want the new algorithm: run
+`init` into a fresh directory, point every component's `--ca-file` at the new `ca.pem`, and give
+enrolling agents the new `--pin`. A client that cannot verify ML-DSA certificates yet takes
+`init --key-algorithm p384`. Details: [Certificate algorithm](12-deployment.md).
+
 **Every tunnel origin needs a preshared key.** Before, an origin that never enrolled ran
 without one. Now the agent refuses to start without a key file, the controller answers `422`
 to a registration that names no `psk_secret`, and a proxy never configures a peer without its

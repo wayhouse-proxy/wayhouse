@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, ValueEnum};
-use rcgen::{Issuer, KeyPair};
+use rcgen::Issuer;
 use x509_parser::prelude::*;
 
 use crate::init::{io, leaf, names, InitError, Leaf};
@@ -91,12 +91,22 @@ fn existing_names(cert_pem: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// `cert` verifies under the public key of `ca`. x509-parser verifies the classical algorithms
+/// only, so an ML-DSA-65 signature (FIPS 204, OID 2.16.840.1.101.3.4.3.18) is checked here.
+fn verifies(cert: &X509Certificate<'_>, ca: &X509Certificate<'_>) -> bool {
+    use aws_lc_rs::signature::{UnparsedPublicKey, ML_DSA_65};
+    if cert.signature_algorithm.algorithm.to_id_string() == "2.16.840.1.101.3.4.3.18" {
+        return UnparsedPublicKey::new(&ML_DSA_65, &ca.public_key().subject_public_key.data)
+            .verify(cert.tbs_certificate.as_ref(), &cert.signature_value.data)
+            .is_ok();
+    }
+    cert.verify_signature(Some(ca.public_key())).is_ok()
+}
+
 /// Whether `cert_pem` was signed by the CA whose public key is `ca`.
 fn signed_by(cert_pem: &str, ca: &X509Certificate<'_>) -> bool {
-    pem_der(cert_pem).is_ok_and(|der| {
-        parse_x509_certificate(&der)
-            .is_ok_and(|(_, c)| c.verify_signature(Some(ca.public_key())).is_ok())
-    })
+    pem_der(cert_pem)
+        .is_ok_and(|der| parse_x509_certificate(&der).is_ok_and(|(_, c)| verifies(&c, ca)))
 }
 
 struct Made {
@@ -134,7 +144,7 @@ fn make(args: &CertArgs) -> Result<Vec<Made>, InitError> {
         }
     }
     let key_pem = zeroize::Zeroizing::new(read(&key_path)?);
-    let ca_key = KeyPair::from_pem(&key_pem).map_err(|e| bad(&key_path, e))?;
+    let ca_key = crate::init::CaKey::from_pem(&key_pem).map_err(|e| bad(&key_path, e))?;
     drop(key_pem);
     let issuer = Issuer::from_ca_cert_pem(&ca_pem, &ca_key).map_err(|e| bad(&ca_path, e))?;
     let ca_der = pem_der(&ca_pem).map_err(|e| bad(&ca_path, e))?;
@@ -175,8 +185,9 @@ fn make(args: &CertArgs) -> Result<Vec<Made>, InitError> {
         // The CA key must really be the one behind ca.pem, or the result would not verify.
         let der = pem_der(&l.cert_pem).map_err(|e| bad(&cert_path, e))?;
         let (_, c) = parse_x509_certificate(&der).map_err(|e| bad(&cert_path, e))?;
-        c.verify_signature(Some(ca.public_key()))
-            .map_err(|_| bad(&key_path, "ca.key is not the key of ca.pem"))?;
+        if !verifies(&c, &ca) {
+            return Err(bad(&key_path, "ca.key is not the key of ca.pem"));
+        }
         let expires = c.validity().not_after.to_datetime();
         made.push(Made {
             which,
@@ -287,6 +298,10 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn init_into(dir: &Path, control: bool, sans: &[&str]) {
+        init_with(dir, control, sans, init::KeyAlgorithm::default());
+    }
+
+    fn init_with(dir: &Path, control: bool, sans: &[&str], key_algorithm: init::KeyAlgorithm) {
         let args = InitArgs {
             target: Target::Systemd,
             dir: Some(dir.to_owned()),
@@ -297,6 +312,7 @@ mod tests {
             namespace: "wayhouse".into(),
             output: None,
             control,
+            key_algorithm,
         };
         init::run(&args, &mut Vec::new(), false, &mut Vec::new()).unwrap();
     }
@@ -311,6 +327,23 @@ mod tests {
 
     fn names_of(path: &Path) -> Vec<String> {
         existing_names(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_p384_ca_renews_with_p384_leaves() {
+        let d = tempfile::tempdir().unwrap();
+        init_with(d.path(), false, &[], init::KeyAlgorithm::P384);
+        let tls = d.path().join("tls");
+        let before = std::fs::read(tls.join("controller.pem")).unwrap();
+        run(&args(d.path(), &[Which::Controller], &[]), &mut Vec::new()).unwrap();
+        let after = std::fs::read_to_string(tls.join("controller.pem")).unwrap();
+        assert_ne!(before, after.as_bytes());
+        let der = pem_der(&after).unwrap();
+        let (_, c) = parse_x509_certificate(&der).unwrap();
+        assert_eq!(
+            c.signature_algorithm.algorithm.to_id_string(),
+            "1.2.840.10045.4.3.3"
+        );
     }
 
     #[test]
@@ -381,7 +414,7 @@ mod tests {
         assert!(tls.join("aggregator.key").exists());
 
         // A key that is not the CA's: refused before anything is written.
-        let other = KeyPair::generate().unwrap().serialize_pem();
+        let other = rcgen::KeyPair::generate().unwrap().serialize_pem();
         std::fs::write(tls.join("ca.key"), other).unwrap();
         let before = std::fs::read(tls.join("control.pem")).unwrap();
         let err = run(&args(d.path(), &[Which::Control], &[]), &mut Vec::new()).unwrap_err();

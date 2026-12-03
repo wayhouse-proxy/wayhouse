@@ -50,6 +50,7 @@ Bearer tokens are only sent over `https://`. Plain `http://` to a host that is n
 | `--san`             | An extra DNS name or IP the certificates must be valid for. Repeat it. `localhost`, `127.0.0.1`, `::1` and the target's own service names are always included. |
 | `--namespace`       | `k8s-secret` only: the namespace of the Secrets and of the service names in the certificates. Default `wayhouse`.                                              |
 | `--control`         | Lay out for `wayhouse-control` (controller, aggregator and UI in one process): one `control.pem` valid for all three.                                          |
+| `--key-algorithm`   | The signature algorithm of the CA and its certificates: `ml-dsa-65` (default, post-quantum) or `p384` for clients whose TLS stack cannot verify ML-DSA yet.    |
 
 ## Cluster secrets in the console and API
 
