@@ -950,8 +950,8 @@ Raft RPCs (`/raft/append`, `/raft/vote`, `/raft/snapshot`) and writes a follower
 forwards to the leader then go over HTTPS. `id=host:port` still means plain HTTP, and
 the two forms can be mixed. Raft carries the `--ha-token`, so a replica **refuses to start** with a
 plain-HTTP peer beyond loopback (and `POST /admin/ha/members` refuses such an address with a `422`)
-unless `--allow-insecure-controller` is set, for a cluster network that is private by construction
-(the Kubernetes HA overlay does not need it: its peers are `https://`); the same flag covers a slave's `--parent-url`. An entry that is not `http(s)://host[:port]` (another
+unless `--allow-insecure-ha` is set, for a cluster network that is private by construction
+(the Kubernetes HA overlay does not need it: its peers are `https://`); this covers `--ha-advertise` and `--ha-join-via` too. A slave's `--parent-url` has its own flag, `--allow-insecure-controller`. An entry that is not `http(s)://host[:port]` (another
 scheme, a path, a query, user info) stops the replica at startup naming the entry.
 Verified by `wayhouse-fleet-tests` `ha_tls.rs`: three replicas that reach each other only
 through private-CA terminators elect a leader, forward writes and all serve the last

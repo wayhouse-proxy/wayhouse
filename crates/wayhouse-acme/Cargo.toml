@@ -41,7 +41,7 @@ ring = { version = "0.17", optional = true }
 sha2 = { workspace = true, optional = true }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "tokio"], optional = true }
 rustls = { workspace = true, optional = true }
-hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "tls12", "rustls-platform-verifier"], optional = true }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "rustls-platform-verifier"], optional = true }
 bytes = { version = "1", optional = true }
 http = { version = "1", optional = true }
 httpdate = { version = "1", optional = true }

@@ -160,7 +160,7 @@ fn http_client(pin: Option<&Pin>, https: bool) -> Result<reqwest::Client, Enroll
         Some(Pin::Fingerprint(fp)) => {
             let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
             let cfg = ClientConfig::builder_with_provider(provider.clone())
-                .with_safe_default_protocol_versions()
+                .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
                 .map_err(|e| EnrollError::Connect(e.to_string()))?
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(PinVerifier { pin: *fp, provider }))
@@ -180,7 +180,10 @@ fn http_client(pin: Option<&Pin>, https: bool) -> Result<reqwest::Client, Enroll
     // Plain http only ever goes to loopback, in the clear, with the one-time code: no
     // `HTTP_PROXY` may see it, pinned or not.
     let b = if https { b } else { b.no_proxy() };
-    b.timeout(std::time::Duration::from_secs(20))
+    // TLS 1.3 only (a preconfigured pin config above sets its own): 1.2 allows a classical-only
+    // key exchange.
+    b.min_tls_version(reqwest::tls::Version::TLS_1_3)
+        .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| EnrollError::Connect(e.to_string()))

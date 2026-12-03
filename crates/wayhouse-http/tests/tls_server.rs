@@ -9,6 +9,7 @@ use axum::routing::get;
 use axum::Router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
+use tokio_rustls::rustls::{self, pki_types::pem::PemObject as _};
 use wayhouse_http::tls::{spawn_reloader, HandshakeLimits, ReloadingCert, TlsFiles, TlsListener};
 use wayhouse_http::{builder_with, load_ca_file};
 
@@ -395,4 +396,105 @@ async fn outbound_client_offers_the_post_quantum_hybrid() {
         .await
         .unwrap();
     assert_eq!(resp.text().await.unwrap(), "ok");
+}
+
+fn client_config(versions: &[&'static rustls::SupportedProtocolVersion]) -> rustls::ClientConfig {
+    let mut roots = rustls::RootCertStore::empty();
+    let pem = std::fs::read(fixture("ca.pem")).unwrap();
+    for c in rustls::pki_types::CertificateDer::pem_slice_iter(&pem) {
+        roots.add(c.unwrap()).unwrap();
+    }
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(versions)
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth()
+}
+
+async fn handshake(
+    addr: SocketAddr,
+    config: rustls::ClientConfig,
+) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let tcp = TcpStream::connect(addr).await?;
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+}
+
+#[tokio::test]
+async fn refuses_a_tls_1_2_only_client() {
+    let (addr, _) = serve(fixture_files()).await;
+    let err = handshake(addr, client_config(&[&rustls::version::TLS12]))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().to_lowercase().contains("version"), "{err}");
+}
+
+#[tokio::test]
+async fn negotiates_tls_1_3_with_the_hybrid_post_quantum_group() {
+    let (addr, _) = serve(fixture_files()).await;
+    let tls = handshake(addr, client_config(&[&rustls::version::TLS13]))
+        .await
+        .unwrap();
+    let conn = tls.get_ref().1;
+    assert_eq!(
+        conn.protocol_version(),
+        Some(rustls::ProtocolVersion::TLSv1_3)
+    );
+    assert_eq!(
+        conn.negotiated_key_exchange_group().unwrap().name(),
+        rustls::NamedGroup::X25519MLKEM768
+    );
+}
+
+/// A server that only speaks TLS 1.2 (the fixture leaf), to check what our clients refuse.
+async fn tls12_only_server() -> SocketAddr {
+    let cert_pem = std::fs::read(fixture("leaf.pem")).unwrap();
+    let chain: Vec<_> = rustls::pki_types::CertificateDer::pem_slice_iter(&cert_pem)
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(fixture("leaf.key")).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS12])
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(chain, key)
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(mut tls) = acceptor.accept(tcp).await {
+                    let _ = tls.read(&mut [0u8; 1024]).await;
+                    let _ = tls
+                        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                        .await;
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn our_client_refuses_a_tls_1_2_only_server() {
+    let addr = tls12_only_server().await;
+    let client = builder_with(&load_ca_file(&fixture("ca.pem")).unwrap())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let res = client
+        .get(format!("https://localhost:{}/", addr.port()))
+        .send()
+        .await;
+    assert!(res.is_err(), "a TLS 1.2 server must not be reachable");
 }

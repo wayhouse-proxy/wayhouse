@@ -100,10 +100,15 @@ fn default_client(
         Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .map_err(|e| IssueError::Account(e.to_string()))?;
-    let tls = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+    // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(|e| IssueError::Account(e.to_string()))?
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(verifier))
+    .with_no_client_auth();
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls)
         .https_only()

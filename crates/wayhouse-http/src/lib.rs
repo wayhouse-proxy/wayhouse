@@ -115,7 +115,10 @@ pub fn builder_with(extra: &[Certificate]) -> ClientBuilder {
             .expect("digits and a dot are a valid header value"),
     );
     extra.iter().cloned().fold(
-        Client::builder().default_headers(headers),
+        // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
+        Client::builder()
+            .default_headers(headers)
+            .min_tls_version(reqwest::tls::Version::TLS_1_3),
         ClientBuilder::add_root_certificate,
     )
 }
