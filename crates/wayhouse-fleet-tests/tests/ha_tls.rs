@@ -122,7 +122,9 @@ async fn native_cluster() -> Result<Cluster> {
             .iter()
             .map(|p| format!("https://localhost:{p}"))
             .collect(),
-        client: wayhouse_http::builder().add_root_certificate(ca).build()?,
+        client: wayhouse_http::external_builder()
+            .add_root_certificate(ca)
+            .build()?,
         accepted: Vec::new(),
         procs,
         _fronts: Vec::new(),

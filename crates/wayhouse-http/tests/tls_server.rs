@@ -151,14 +151,14 @@ async fn the_reloader_picks_up_new_files() {
 async fn speaks_http2_when_alpn_picks_it() {
     use tokio_rustls::rustls::pki_types::pem::PemObject;
     use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
-    use tokio_rustls::rustls::{crypto::ring, ClientConfig, RootCertStore};
+    use tokio_rustls::rustls::{crypto::aws_lc_rs, ClientConfig, RootCertStore};
 
     let (addr, _) = serve(fixture_files()).await;
     let mut roots = RootCertStore::empty();
     for c in CertificateDer::pem_file_iter(fixture("ca.pem")).unwrap() {
         roots.add(c.unwrap()).unwrap();
     }
-    let mut config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -331,12 +331,28 @@ async fn negotiated_group(
         .name())
 }
 
-/// The post-quantum hybrid is negotiated when the client offers it, and a client
-/// without it still connects (classical fallback).
+/// Our own listeners take the hybrid and nothing else: a client without it fails the
+/// handshake instead of falling back to a classical group.
 #[tokio::test]
-async fn negotiates_the_post_quantum_hybrid_group() {
+async fn a_fleet_listener_refuses_a_client_without_the_post_quantum_hybrid() {
     use tokio_rustls::rustls::{crypto::aws_lc_rs::kx_group, NamedGroup};
     let (addr, _) = serve(fixture_files()).await;
+    let pq = negotiated_group(addr, vec![kx_group::X25519MLKEM768]).await;
+    assert_eq!(pq.unwrap(), NamedGroup::X25519MLKEM768);
+    assert!(negotiated_group(addr, vec![kx_group::X25519])
+        .await
+        .is_err());
+}
+
+/// The console listener (browsers) prefers the hybrid and still takes a classical client.
+#[tokio::test]
+async fn a_public_listener_prefers_the_hybrid_but_takes_a_classical_client() {
+    use tokio_rustls::rustls::{crypto::aws_lc_rs::kx_group, NamedGroup};
+    let limits = HandshakeLimits {
+        kx: wayhouse_http::tls::KeyExchange::PreferHybrid,
+        ..HandshakeLimits::default()
+    };
+    let (addr, _) = serve_with(fixture_files(), limits).await;
     let pq = negotiated_group(addr, vec![kx_group::X25519MLKEM768]).await;
     assert_eq!(pq.unwrap(), NamedGroup::X25519MLKEM768);
     let classical = negotiated_group(addr, vec![kx_group::X25519]).await;
@@ -452,19 +468,29 @@ async fn negotiates_tls_1_3_with_the_hybrid_post_quantum_group() {
 
 /// A server that only speaks TLS 1.2 (the fixture leaf), to check what our clients refuse.
 async fn tls12_only_server() -> SocketAddr {
+    raw_server(&rustls::version::TLS12, None).await
+}
+
+/// A server on the fixture leaf with the given version and, when set, only that key exchange group.
+async fn raw_server(
+    version: &'static rustls::SupportedProtocolVersion,
+    only_kx: Option<&'static dyn rustls::crypto::SupportedKxGroup>,
+) -> SocketAddr {
     let cert_pem = std::fs::read(fixture("leaf.pem")).unwrap();
     let chain: Vec<_> = rustls::pki_types::CertificateDer::pem_slice_iter(&cert_pem)
         .collect::<Result<_, _>>()
         .unwrap();
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(fixture("leaf.key")).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS12])
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(chain, key)
-    .unwrap();
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if let Some(kx) = only_kx {
+        provider.kx_groups = vec![kx];
+    }
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -497,4 +523,33 @@ async fn our_client_refuses_a_tls_1_2_only_server() {
         .send()
         .await;
     assert!(res.is_err(), "a TLS 1.2 server must not be reachable");
+}
+
+/// `wayhouse_http::builder()` (our own links) takes the hybrid only; `external_builder()`
+/// (third parties) still reaches a classical-only server.
+async fn get_via(
+    b: reqwest::ClientBuilder,
+    addr: SocketAddr,
+) -> reqwest::Result<reqwest::Response> {
+    let url = format!("https://localhost:{}/", addr.port());
+    b.timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .get(url)
+        .send()
+        .await
+}
+
+#[tokio::test]
+async fn internal_clients_need_the_hybrid_and_external_ones_do_not() {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    let _ = wayhouse_http::init_ca_file(&fixture("ca.pem"));
+    let classical = raw_server(&rustls::version::TLS13, Some(kx_group::X25519)).await;
+    assert!(get_via(wayhouse_http::builder(), classical).await.is_err());
+    assert!(get_via(wayhouse_http::external_builder(), classical)
+        .await
+        .is_ok());
+
+    let hybrid = raw_server(&rustls::version::TLS13, Some(kx_group::X25519MLKEM768)).await;
+    assert!(get_via(wayhouse_http::builder(), hybrid).await.is_ok());
 }

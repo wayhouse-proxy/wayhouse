@@ -30,7 +30,7 @@ fn tls_admin_config(admin_port: u16, cert: &str, key: &str) -> Result<String> {
 
 fn tls_client() -> Result<reqwest::Client> {
     let ca = reqwest::Certificate::from_pem(&std::fs::read(TEST_CA)?)?;
-    Ok(wayhouse_http::builder()
+    Ok(wayhouse_http::external_builder()
         .add_root_certificate(ca)
         .timeout(Duration::from_secs(10))
         .build()?)

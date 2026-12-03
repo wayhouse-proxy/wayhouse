@@ -11,6 +11,7 @@ use tokio_rustls::rustls::client::danger::{
 use tokio_rustls::rustls::crypto::{
     verify_tls12_signature, verify_tls13_signature, CryptoProvider,
 };
+use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{
     ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme,
@@ -158,7 +159,8 @@ fn http_client(pin: Option<&Pin>, https: bool) -> Result<reqwest::Client, Enroll
         None if !https => reqwest::Client::builder(),
         None => return Err(EnrollError::NoPin),
         Some(Pin::Fingerprint(fp)) => {
-            let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+            // Our own link: TLS 1.3 with the hybrid key exchange as the only group.
+            let provider = Arc::new(wayhouse_http::hybrid_only_provider());
             let cfg = ClientConfig::builder_with_provider(provider.clone())
                 .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
                 .map_err(|e| EnrollError::Connect(e.to_string()))?
@@ -168,13 +170,15 @@ fn http_client(pin: Option<&Pin>, https: bool) -> Result<reqwest::Client, Enroll
             reqwest::Client::builder().use_preconfigured_tls(cfg)
         }
         Some(Pin::CaFile(path)) => {
-            let certs =
-                wayhouse_http::load_ca_file(path).map_err(|e| EnrollError::Ca(e.to_string()))?;
-            // Only this CA: a pinned controller must not also be reachable via a public root.
-            certs.into_iter().fold(
-                reqwest::Client::builder().tls_built_in_root_certs(false),
-                reqwest::ClientBuilder::add_root_certificate,
-            )
+            // Validates the file (and its error text); only this CA is trusted, so a pinned
+            // controller is not also reachable via a public root.
+            wayhouse_http::load_ca_file(path).map_err(|e| EnrollError::Ca(e.to_string()))?;
+            let ders = CertificateDer::pem_file_iter(path)
+                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+                .map_err(|e| EnrollError::Ca(e.to_string()))?;
+            let cfg = wayhouse_http::hybrid_client_config(&ders, false)
+                .map_err(|e| EnrollError::Ca(e.to_string()))?;
+            reqwest::Client::builder().use_preconfigured_tls(cfg)
         }
     };
     // Plain http only ever goes to loopback, in the clear, with the one-time code: no
@@ -337,5 +341,88 @@ mod tests {
             [0xab; 32]
         );
         assert!(parse_fingerprint("abcd").is_err());
+    }
+
+    // --- the handshake is TLS 1.3 with the hybrid key exchange, whichever pin is used ---
+
+    use tokio_rustls::rustls::{self, crypto::aws_lc_rs::kx_group};
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../wayhouse-http/tests/fixtures")
+            .join(name)
+    }
+
+    /// A TLS server on the fixture leaf that answers every request with 401.
+    async fn tls_server(
+        version: &'static rustls::SupportedProtocolVersion,
+        only_kx: Option<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let chain: Vec<_> = CertificateDer::pem_file_iter(fixture("leaf.pem"))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_file(fixture("leaf.key")).unwrap();
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        if let Some(kx) = only_kx {
+            provider.kx_groups = vec![kx];
+        }
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}", l.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            loop {
+                let (tcp, _) = l.accept().await.unwrap();
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    if let Ok(mut tls) = acceptor.accept(tcp).await {
+                        let _ = tls.read(&mut [0u8; 1024]).await;
+                        let _ = tls
+                            .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n")
+                            .await;
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn redeeming_needs_tls_1_3_with_the_hybrid_key_exchange_under_either_pin() {
+        use sha2::{Digest, Sha256};
+        let leaf = CertificateDer::from_pem_file(fixture("leaf.pem")).unwrap();
+        let pins = [
+            Pin::Fingerprint(Sha256::digest(leaf.as_ref()).into()),
+            Pin::CaFile(fixture("ca.pem")),
+        ];
+        let code = Code::generate();
+        for pin in &pins {
+            let try_redeem = |url: String| {
+                let code = &code;
+                async move { redeem(&url, Some(pin), code, Role::Agent, None).await }
+            };
+            // TLS 1.2 and a classical-only TLS 1.3 server: the handshake fails.
+            for (version, kx) in [
+                (&rustls::version::TLS12, None),
+                (&rustls::version::TLS13, Some(kx_group::X25519)),
+            ] {
+                let e = try_redeem(tls_server(version, kx).await)
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(matches!(e, EnrollError::Connect(_)), "{pin:?}: {e}");
+            }
+            // The control: TLS 1.3 with the hybrid reaches the server, which says 401.
+            let url = tls_server(&rustls::version::TLS13, Some(kx_group::X25519MLKEM768)).await;
+            let e = try_redeem(url).await.err().unwrap();
+            assert!(matches!(e, EnrollError::Refused), "{pin:?}: {e}");
+        }
     }
 }

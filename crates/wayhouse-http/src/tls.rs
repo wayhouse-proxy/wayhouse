@@ -359,6 +359,7 @@ impl Refused {
 /// forever. `new_per_source_per_sec: 0.0` turns the rate limit off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandshakeLimits {
+    pub kx: KeyExchange,
     pub client_hello_timeout: Duration,
     pub handshake_timeout: Duration,
     pub max_pending: usize,
@@ -370,6 +371,7 @@ pub struct HandshakeLimits {
 impl Default for HandshakeLimits {
     fn default() -> Self {
         Self {
+            kx: KeyExchange::HybridOnly,
             client_hello_timeout: CLIENT_HELLO_TIMEOUT,
             handshake_timeout: HANDSHAKE_TIMEOUT,
             max_pending: 512,
@@ -378,6 +380,17 @@ impl Default for HandshakeLimits {
             new_per_source_burst: 64,
         }
     }
+}
+
+/// Which key exchange a [`TlsListener`] accepts. TLS 1.3 only either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyExchange {
+    /// X25519MLKEM768 only: for the fleet's own links, where both ends are wayhouse. A client
+    /// without it (a browser, an old curl) fails the handshake.
+    HybridOnly,
+    /// The hybrid first, then the classical groups: for a listener browsers and third-party
+    /// tools reach (the console).
+    PreferHybrid,
 }
 
 /// What the per-source cap counts by: an IPv4 address, or an IPv6 /64 (anyone
@@ -604,14 +617,16 @@ impl TlsListener {
         cert: Arc<ReloadingCert>,
         limits: HandshakeLimits,
     ) -> io::Result<Self> {
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(io::Error::other)?
-        .with_no_client_auth()
-        .with_cert_resolver(cert);
+        let provider = match limits.kx {
+            KeyExchange::HybridOnly => crate::hybrid_only_provider(),
+            KeyExchange::PreferHybrid => rustls::crypto::aws_lc_rs::default_provider(),
+        };
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(io::Error::other)?
+            .with_no_client_auth()
+            .with_cert_resolver(cert);
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let config = Arc::new(config);
 

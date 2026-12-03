@@ -73,7 +73,7 @@ async fn all_in_one_serves_and_wires_the_ui(tls: bool) -> Result<()> {
     }
     let control = Proc::spawn_in(None, "wayhouse-control", &args)?;
 
-    let mut builder = wayhouse_http::builder().timeout(Duration::from_secs(10));
+    let mut builder = wayhouse_http::external_builder().timeout(Duration::from_secs(10));
     if tls {
         builder =
             builder.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(TEST_CA)?)?);

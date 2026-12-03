@@ -5146,6 +5146,7 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]

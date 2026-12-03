@@ -388,7 +388,12 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             .fallback_service(crate::static_files::service(&args.static_dir)),
     );
 
-    wayhouse_http::tls::serve(args.listen, app, tls_cert, args.tls.limits(), "wayhouse-ui").await?;
+    // The console is the one listener browsers reach: prefer the hybrid, but keep browsers working.
+    let limits = wayhouse_http::tls::HandshakeLimits {
+        kx: wayhouse_http::tls::KeyExchange::PreferHybrid,
+        ..args.tls.limits()
+    };
+    wayhouse_http::tls::serve(args.listen, app, tls_cert, limits, "wayhouse-ui").await?;
 
     if let Some(task) = feed_task {
         task.abort();
