@@ -341,7 +341,9 @@ mod tests {
         let ring = wayhouse_secrets::Keyring::parse("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
             .unwrap();
         let sealed_name = wayhouse_enroll::psk_secret_name("sealed");
-        let sealed = ring.seal_cluster_rev(&sealed_name, b"k", 1).unwrap();
+        let sealed = ring
+            .seal_cluster_rev(&sealed_name, wayhouse_enroll::generate_psk().as_bytes(), 1)
+            .unwrap();
         secrets
             .apply_local(&UiOp::Put {
                 kind: Kind::ClusterSecret,
