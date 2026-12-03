@@ -183,6 +183,11 @@ pub fn init_ca_file(path: &Path) -> Result<usize, CaError> {
             path: path.to_owned(),
             source: std::io::Error::other(source),
         })?;
+    // `builder()` builds its rustls config from these, so refuse a bundle it cannot use now.
+    hybrid_client_config(&ders, false).map_err(|e| CaError::Read {
+        path: path.to_owned(),
+        source: std::io::Error::other(e),
+    })?;
     EXTRA_ROOTS
         .set(certs)
         .map_err(|_| CaError::AlreadyInitialised)?;

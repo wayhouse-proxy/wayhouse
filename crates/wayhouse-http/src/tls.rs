@@ -393,6 +393,18 @@ pub enum KeyExchange {
     PreferHybrid,
 }
 
+impl HandshakeLimits {
+    /// These limits with the classical fallback kept, for a listener that third parties or
+    /// browsers reach (the console, plugin webhook senders): they cannot be asked to speak
+    /// X25519MLKEM768.
+    pub fn public_facing(self) -> Self {
+        Self {
+            kx: KeyExchange::PreferHybrid,
+            ..self
+        }
+    }
+}
+
 /// What the per-source cap counts by: an IPv4 address, or an IPv6 /64 (anyone
 /// with IPv6 has a whole /64). An IPv4-mapped IPv6 peer is its IPv4 address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1027,6 +1039,15 @@ mod tests {
                 ..HandshakeLimits::default()
             }
         );
+    }
+
+    #[test]
+    fn a_public_facing_listener_keeps_the_classical_fallback_whatever_the_flags() {
+        let strict = parse(&["--tls-max-pending", "7"]).unwrap().tls.limits();
+        assert_eq!(strict.kx, KeyExchange::HybridOnly);
+        let open = strict.public_facing();
+        assert_eq!(open.kx, KeyExchange::PreferHybrid);
+        assert_eq!(open.max_pending, 7, "the other limits are untouched");
     }
 
     #[test]

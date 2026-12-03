@@ -1033,7 +1033,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                             ),
                         ),
                     );
-                    let (tls, limits) = (webhook_tls.clone(), args.tls.limits());
+                    // GitHub, Stripe and the like cannot do X25519MLKEM768: keep the classical
+                    // fallback here, and only here, whatever `--tls-allow-classical-kx` says.
+                    let (tls, limits) = (webhook_tls.clone(), args.tls.limits().public_facing());
                     drop(tokio::spawn(async move {
                         if let Err(e) = wayhouse_http::tls::serve(
                             addr,

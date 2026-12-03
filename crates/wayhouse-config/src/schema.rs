@@ -245,6 +245,11 @@ pub struct AdminTls {
     /// Burst a source may open at once (default 64, at least 1).
     #[serde(default)]
     pub new_per_source_burst: Option<u32>,
+    /// Also accept clients without the post-quantum hybrid key exchange (X25519MLKEM768),
+    /// e.g. an older Prometheus or curl. Default `false`: hybrid only, TLS 1.3 only. Same as
+    /// `wayhouse-controller`'s `--tls-allow-classical-kx`.
+    #[serde(default)]
+    pub allow_classical_kx: bool,
 }
 
 pub(crate) fn default_admin_listen() -> String {

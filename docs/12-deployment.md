@@ -226,6 +226,8 @@ solo smoke, against one container. The systemd unit is checked with `systemd-ana
 unit test that feeds its `ExecStart` and credential names through the plan; a real `systemctl start`
 is on the pre-release manual list.
 
+**Kubernetes version.** The manifests use `scheme: HTTPS` probes on the controller and aggregator, and those listeners accept only the hybrid key exchange X25519MLKEM768. The kubelet makes the probe, so it must be built with Go 1.24 or newer (which offers the hybrid by default): Kubernetes 1.33 or newer, per the [Kubernetes post-quantum post](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/). On an older cluster pass `--tls-allow-classical-kx` to those two, or the pods never become ready.
+
 `wayhouse-controller init --target k8s-secret | kubectl apply -f -` prints three Secret manifests
 (`wayhouse-tokens` with every key the example Secret has, `wayhouse-keyring`, `wayhouse-tls` with
 the CA certificate and the two leaves, not the CA key) for the `wayhouse` namespace (`--namespace`).
@@ -833,7 +835,7 @@ wayhouse-controller --listen 0.0.0.0:8443 \
 - **`wayhouse`'s admin API** is configured in the YAML, next to `listen`:
   `settings.admin.tls: { cert: <chain.pem>, key: <key.pem> }` (both required, plus the
   optional handshake limits `max_pending`, `max_pending_per_source`,
-  `new_per_source_per_sec`, `new_per_source_burst`, same meaning as the flags above;
+  `new_per_source_per_sec`, `new_per_source_burst`, same meaning as the flags above, and `allow_classical_kx` (same as `--tls-allow-classical-kx`);
   startup-only like `listen`; the files renew like the flags above; `wayhouse --check`
   loads them). The admin URL `wayhouse` reports to the aggregator then becomes
   `https://<settings.admin.listen>`, so the certificate needs that address as a SAN

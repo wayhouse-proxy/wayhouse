@@ -348,11 +348,7 @@ async fn a_fleet_listener_refuses_a_client_without_the_post_quantum_hybrid() {
 #[tokio::test]
 async fn a_public_listener_prefers_the_hybrid_but_takes_a_classical_client() {
     use tokio_rustls::rustls::{crypto::aws_lc_rs::kx_group, NamedGroup};
-    let limits = HandshakeLimits {
-        kx: wayhouse_http::tls::KeyExchange::PreferHybrid,
-        ..HandshakeLimits::default()
-    };
-    let (addr, _) = serve_with(fixture_files(), limits).await;
+    let (addr, _) = serve_with(fixture_files(), HandshakeLimits::default().public_facing()).await;
     let pq = negotiated_group(addr, vec![kx_group::X25519MLKEM768]).await;
     assert_eq!(pq.unwrap(), NamedGroup::X25519MLKEM768);
     let classical = negotiated_group(addr, vec![kx_group::X25519]).await;
