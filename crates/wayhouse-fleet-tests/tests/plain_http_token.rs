@@ -76,7 +76,13 @@ fn every_client_binary_refuses_a_token_over_plain_http_to_a_remote_host() -> Res
         let out = Command::new(bin_path(bin)).args(&args).output()?;
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{bin} started: {err}");
-        assert!(err.contains("--allow-insecure-controller"), "{bin}: {err}");
+        // HA peers have their own opt-out.
+        let flag = if args.iter().any(|a| a.starts_with("--ha-peers")) {
+            "--allow-insecure-ha"
+        } else {
+            "--allow-insecure-controller"
+        };
+        assert!(err.contains(flag), "{bin}: {err}");
     }
     Ok(())
 }
