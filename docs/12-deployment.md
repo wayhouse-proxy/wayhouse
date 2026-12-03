@@ -820,7 +820,7 @@ wayhouse-controller --listen 0.0.0.0:8443 \
   every binary's `/metrics` (docs/06). The limits are flags: `--tls-max-pending` (512),
   `--tls-max-pending-per-source` (16), `--tls-new-per-source-per-sec` (20; `0` turns the
   rate limit off) and `--tls-new-per-source-burst` (64); raise the per-source ones for
-  a fleet that reaches the service from behind one NAT. No client certificates (mTLS).
+  a fleet that reaches the service from behind one NAT. TLS is 1.3 only, and the controller, aggregator and proxy admin listeners accept only the post-quantum hybrid key exchange X25519MLKEM768; `--tls-allow-classical-kx` also accepts clients without it (an older curl). The console listener always keeps the classical fallback, for browsers. No client certificates (mTLS).
 - **`wayhouse-aggregator`** takes the same two flags with the same behaviour. Instances then
   push to `--aggregator https://…` (plus `--ca-file` for a private CA), and the same
   goes for a child tier's `--parent-url` and `wayhouse-ui --aggregator-url`.
