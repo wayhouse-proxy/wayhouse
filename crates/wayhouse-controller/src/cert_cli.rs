@@ -298,10 +298,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn init_into(dir: &Path, control: bool, sans: &[&str]) {
-        init_with(dir, control, sans, init::KeyAlgorithm::default());
+        init_with(dir, control, sans, None);
     }
 
-    fn init_with(dir: &Path, control: bool, sans: &[&str], key_algorithm: init::KeyAlgorithm) {
+    fn init_with(
+        dir: &Path,
+        control: bool,
+        sans: &[&str],
+        key_algorithm: Option<init::KeyAlgorithm>,
+    ) {
         let args = InitArgs {
             target: Target::Systemd,
             dir: Some(dir.to_owned()),
@@ -332,7 +337,7 @@ mod tests {
     #[test]
     fn a_p384_ca_renews_with_p384_leaves() {
         let d = tempfile::tempdir().unwrap();
-        init_with(d.path(), false, &[], init::KeyAlgorithm::P384);
+        init_with(d.path(), false, &[], Some(init::KeyAlgorithm::P384));
         let tls = d.path().join("tls");
         let before = std::fs::read(tls.join("controller.pem")).unwrap();
         run(&args(d.path(), &[Which::Controller], &[]), &mut Vec::new()).unwrap();

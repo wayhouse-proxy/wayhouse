@@ -25,7 +25,9 @@ retry() {
 CA=${WAYHOUSE_TLS_DIR:+$WAYHOUSE_TLS_DIR/ca.pem}
 SCHEME=${CA:+https}
 SCHEME=${SCHEME:-http}
-curl() { command curl ${CA:+--cacert "$CA"} "$@"; }
+# shellcheck disable=SC1091
+. "$(dirname "$0")/docker-curl.sh"
+curl() { if [ -n "$CA" ]; then dcurl --cacert /tls/ca.pem "$@"; else command curl "$@"; fi; }
 CTRL=$SCHEME://127.0.0.1:9901
 AGG=$SCHEME://127.0.0.1:9902
 # The all-in-one solo overlay serves the UI over https too (UI_URL says so).

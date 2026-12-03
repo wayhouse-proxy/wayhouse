@@ -59,7 +59,7 @@ cannot forge them. An existing `tls/` directory keeps working, `cert` renews its
 with the algorithm of its CA, and nothing needs to change until you want the new algorithm: run
 `init` into a fresh directory, point every component's `--ca-file` at the new `ca.pem`, and give
 enrolling agents the new `--pin`. A client that cannot verify ML-DSA certificates yet takes
-`init --key-algorithm p384`. Details: [Certificate algorithm](12-deployment.md).
+`init --key-algorithm p384`; `init --target k8s-secret` defaults to P-384 because the kubelet's probes are Go clients. Details: [Certificate algorithm](12-deployment.md).
 
 **Every tunnel origin needs a preshared key.** Before, an origin that never enrolled ran
 without one. Now the agent refuses to start without a key file, the controller answers `422`

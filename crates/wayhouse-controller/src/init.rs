@@ -57,7 +57,7 @@ pub enum Target {
 pub enum KeyAlgorithm {
     /// ML-DSA-65 (FIPS 204): quantum-resistant. The default.
     #[default]
-    #[value(name = "ml-dsa-65")]
+    #[value(name = "ml-dsa-65", alias = "ml-dsa")]
     MlDsa65,
     /// ECDSA P-384: for clients whose TLS stack cannot verify ML-DSA certificates yet.
     #[value(name = "p384")]
@@ -122,10 +122,22 @@ pub struct InitArgs {
     #[arg(long, value_name = "FILE")]
     pub output: Option<PathBuf>,
 
-    /// The signature algorithm of the CA and its certificates. `p384` only for clients that
-    /// cannot verify ML-DSA certificates.
-    #[arg(long, value_enum, default_value = "ml-dsa-65")]
-    pub key_algorithm: KeyAlgorithm,
+    /// The signature algorithm of the CA and its certificates: `ml-dsa-65` (post-quantum;
+    /// the default) or `p384`, for clients that cannot verify ML-DSA certificates. The default
+    /// of `k8s-secret` is `p384`: the kubelet's HTTPS probes are a Go client, and Go's TLS stack
+    /// does not verify ML-DSA certificates yet.
+    #[arg(long, value_enum)]
+    pub key_algorithm: Option<KeyAlgorithm>,
+}
+
+impl InitArgs {
+    /// `--key-algorithm`, or the default of the target.
+    pub(crate) fn algorithm(&self) -> KeyAlgorithm {
+        self.key_algorithm.unwrap_or(match self.target {
+            Target::K8sSecret => KeyAlgorithm::P384,
+            _ => KeyAlgorithm::MlDsa65,
+        })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -237,9 +249,10 @@ impl CaKey {
         }
         let (_, der) = x509_parser::pem::parse_x509_pem(pem.as_bytes())
             .map_err(|_| rcgen::Error::CouldNotParseKeyPair)?;
+        let pkcs8 = Zeroizing::new(der.contents);
         aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(
             &aws_lc_rs::signature::ML_DSA_65_SIGNING,
-            &der.contents,
+            &pkcs8,
         )
         .map(Self::MlDsa65)
         .map_err(|_| rcgen::Error::CouldNotParseKeyPair)
@@ -554,7 +567,7 @@ fn systemd(args: &InitArgs, summary: &mut dyn Write) -> Result<(), InitError> {
     let tls = Tls::generate(
         &names(&[], &args.sans),
         &names(&[], &args.sans),
-        args.key_algorithm,
+        args.algorithm(),
     )?;
     let mut files = vec![
         plan(
@@ -626,7 +639,7 @@ fn compose(args: &InitArgs, summary: &mut dyn Write) -> Result<(), InitError> {
     let tls = Tls::generate(
         &names(&["controller".to_owned()], &args.sans),
         &names(&["aggregator".to_owned()], &args.sans),
-        args.key_algorithm,
+        args.algorithm(),
     )?;
     let env = Zeroizing::new(format!(
         "WAYHOUSE_CONTROLLER_TOKEN={}\nWAYHOUSE_PROXY_TOKEN={}\nWAYHOUSE_AGENT_TOKEN={}\n\
@@ -711,7 +724,7 @@ fn k8s_secret(
     let tls = Tls::generate(
         &names(&k8s_service_names("wayhouse-controller", ns), &args.sans),
         &names(&k8s_service_names("wayhouse-aggregator", ns), &args.sans),
-        args.key_algorithm,
+        args.algorithm(),
     )?;
     let mut keyring = Zeroizing::new([0u8; 32]);
     rand::rngs::OsRng.fill_bytes(&mut keyring[..]);
@@ -814,7 +827,7 @@ mod tests {
             namespace: "wayhouse".into(),
             output: None,
             control: false,
-            key_algorithm: KeyAlgorithm::default(),
+            key_algorithm: None,
         }
     }
 
@@ -1177,6 +1190,21 @@ mod tests {
         ] {
             assert_eq!(cert_oids(pem), (ML_DSA_65.into(), ML_DSA_65.into()));
         }
+    }
+
+    #[test]
+    fn k8s_secret_defaults_to_p384_and_the_flag_overrides_every_target() {
+        let d = Path::new("/nonexistent");
+        for (target, want) in [
+            (Target::Systemd, KeyAlgorithm::MlDsa65),
+            (Target::Compose, KeyAlgorithm::MlDsa65),
+            (Target::K8sSecret, KeyAlgorithm::P384),
+        ] {
+            assert_eq!(args(target, d).algorithm(), want);
+        }
+        let mut a = args(Target::K8sSecret, d);
+        a.key_algorithm = Some(KeyAlgorithm::MlDsa65);
+        assert_eq!(a.algorithm(), KeyAlgorithm::MlDsa65);
     }
 
     #[test]

@@ -607,7 +607,7 @@ mod tests {
             namespace: "wayhouse".into(),
             output: None,
             control: true,
-            key_algorithm: wayhouse_controller::init::KeyAlgorithm::default(),
+            key_algorithm: None,
         };
         run(&args, &mut Vec::new(), false, &mut Vec::new()).unwrap();
         let unit = include_str!("../../../deploy/systemd/wayhouse-control.service");
