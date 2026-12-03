@@ -17,6 +17,7 @@ services:
       - --secret-key-file=/keys/secret.keys
       - --tls-cert=/tls/controller.pem
       - --tls-key=/tls/controller.key
+      - --tls-allow-classical-kx   # as compose.solo.yml
       - --settings-dir=/settings
       - --acme
       - --acme-ca=${WAYHOUSE_ACME_CA:-letsencrypt-staging}
