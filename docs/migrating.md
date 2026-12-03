@@ -6,6 +6,44 @@ order of operations, draining a proxy) are in [Upgrading a fleet](upgrading.md);
 covers only what is specific to that release. To skip a release, work through the sections in
 order.
 
+## From 0.4.0 to 0.5.0
+
+0.5.0 moves every signature and key exchange to post-quantum algorithms. Nothing needs a data migration, but several things stop working until you act. In the order you will meet them:
+
+1. **Check what talks to the fleet over TLS** (below): TLS 1.2-only services, tools without the hybrid key exchange, and plain-http HA peers.
+2. **Enroll every tunnel origin again**: a preshared key is mandatory now.
+3. **Make a new step-up key**, if you mint enrollment codes from the console.
+4. **Know that old signatures are gone**: official sniffers and plugins signed with the old key no longer verify.
+5. **Optionally** move the private CA to ML-DSA-65.
+
+Upgrade controllers, aggregator, UI and proxies in the usual order ([Upgrading a fleet](upgrading.md#order-of-operations)). A 0.4.x client offers the hybrid key exchange first, so a rolling 0.4.x to 0.5.0 upgrade of the TLS links works.
+
+### TLS 1.3 only, hybrid key exchange, plain-http HA peers (breaking)
+
+Every TLS listener and client of wayhouse now speaks TLS 1.3 only, so a classical-only key exchange can no longer be negotiated; a client that supports only TLS 1.2 cannot connect any more. The fleet's own links (the controller, aggregator and proxy admin listeners, and every client of wayhouse) accept **only** the post-quantum hybrid key exchange X25519MLKEM768, so a tool without it (curl or a Prometheus built on an old TLS library) cannot reach them: use a current one, or put a terminator in front. The console (`wayhouse-ui`) and the ACME client keep a classical fallback, for browsers and public CAs. Plain-http HA peers (`--ha-peers`, `--ha-advertise`, `--ha-join-via`, `POST /admin/ha/members`) have their own opt-out, `--allow-insecure-ha`; `--allow-insecure-controller` no longer covers them. It only covers `--parent-url` now.
+
+What to check before the upgrade:
+
+- A **TLS 1.2-only** third party that wayhouse calls (a Consul, a resolver, a registry host, a private ACME CA) fails. Put a current terminator in front of it or upgrade it.
+- A **client of the fleet's listeners** without X25519MLKEM768 (an old curl, a Prometheus built on an old TLS library, a kubelet before Kubernetes 1.33) cannot connect. Update it, or start the controller, aggregator or proxy admin with `--tls-allow-classical-kx` (or `allow_classical_kx` in a settings file).
+- A cluster that **relied on `--allow-insecure-controller` for plain-http HA peers** refuses to start. Use `https://` peer addresses, or pass `--allow-insecure-ha` on a network that is private by construction.
+
+### Step-up key file `v1` is refused (breaking)
+
+The enrollment step-up key is ML-DSA-65 now. A key file written by 0.4.x (`v1`, Ed25519) is refused at start with a clear message. Make a new one with `wayhouse-controller step-up init --generate` ([how](12-deployment.md#enrolling-a-proxy-an-aggregator-or-a-ui)) and give the controller the new public key file (`--enroll-step-up-pubkey-file`). The console asks for the same passphrase as before only if you give `step-up init` the same one; the derived key is a different one either way.
+
+### Ed25519 and minisign signatures are no longer accepted (breaking)
+
+Official sniffers and plugins, and the release feed, are signed with ML-DSA-65 keys pinned in the build. A 0.5.0 install cannot install an official sniffer or plugin version that was signed with the old minisign key (sniffers up to 0.1.2, plugins up to 0.2.0): use the re-published versions (sniffers 0.1.3, plugins 0.2.1) or newer. Other registries are unaffected unless they publish signatures: a signature in the old format is an error, never a quiet downgrade to unsigned. 0.4.x installs cannot verify the new signatures and do not see the new release feed, so they get no update notice: upgrade them by hand.
+
+### Every tunnel origin needs a preshared key (breaking)
+
+The agent refuses to start without a key file and the controller answers `422` to a registration without `psk_secret`. Give the controller and every proxy that serves a tunnel origin the same `--secret-key-file`, then enroll each origin again; the full steps are in [Upgrading a fleet](upgrading.md#upgrading-from-040-to-the-next-release). Until an origin enrolls again, proxies skip its old registration and it is unreachable.
+
+### The private CA (optional)
+
+`wayhouse-controller init` now makes an ML-DSA-65 CA and certificates. An existing `tls/` directory keeps working and `cert` renews with the CA's own algorithm. To switch, run `init` into a fresh directory, point every `--ca-file` at the new `ca.pem` and give enrolling agents the new `--pin`. A client that cannot verify ML-DSA certificates takes `init --key-algorithm p384`; `init --target k8s-secret` defaults to P-384 because the kubelet's probes are Go clients.
+
 ## From 0.3.0 to 0.4.0
 
 Every change is additive or opt-in except the plugin ABI (rebuild your plugins), the quoting rule
@@ -239,8 +277,6 @@ CA (`--ca-file`). The Kubernetes manifests are https too: they mount the `wayhou
 `wayhouse-controller init --target k8s-secret` (**create it before applying; an existing 0.3 install must add it**),
 and only the aggregator keeps the flag. The demo Compose file (`docker-compose.yml` alone, with its `change-me`
 values) is plain http on a private network and keeps the flag; `compose.solo.yml` is its https form.
-
-**HA links and TLS 1.2 (post-quantum hardening).** Every TLS listener and client of wayhouse now speaks TLS 1.3 only, so a classical-only key exchange can no longer be negotiated; a client that supports only TLS 1.2 cannot connect any more. The fleet's own links (the controller, aggregator and proxy admin listeners, and every client of wayhouse) accept **only** the post-quantum hybrid key exchange X25519MLKEM768, so a tool without it (curl or a Prometheus built on an old TLS library) cannot reach them: use a current one, or put a terminator in front. The console (`wayhouse-ui`) and the ACME client keep a classical fallback, for browsers and public CAs. Plain-http HA peers (`--ha-peers`, `--ha-advertise`, `--ha-join-via`, `POST /admin/ha/members`) have their own opt-out, `--allow-insecure-ha`; `--allow-insecure-controller` no longer covers them. It only covers `--parent-url` now.
 
 The same rule now covers the controller's own calls: `--parent-url` with a `--parent-token`, every
 `--ha-peers` entry and every address given to `POST /admin/ha/members` (the Raft token goes there;
