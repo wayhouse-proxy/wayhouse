@@ -51,6 +51,25 @@ its row. Use `unreleased` for the product column until the release is tagged.
 | 0.2.0   | 1.1      | 2             | 1            | 0.1         |
 | 0.1.0   | 1.0      | 1             | 1            | 0.1         |
 
+## Upgrading from 0.4.0 to the next release
+
+**Every tunnel origin needs a preshared key.** Before, an origin that never enrolled ran
+without one. Now the agent refuses to start without a key file, the controller answers `422`
+to a registration that names no `psk_secret`, and a proxy never configures a peer without its
+key. To move a running tunnel setup:
+
+1. Give the controller a `--secret-key-file` (it seals the keys) and every proxy that serves a
+   tunnel origin the same file (it opens them). Back the file up: a lost key makes every
+   sealed key unreadable. See [secrets](12-deployment.md).
+2. Enroll every origin again (`wayhouse-agent enroll`, see
+   [Enrolling an origin agent](12-deployment.md)). Enrolling mints the key and writes it to
+   `<data-dir>/tunnel-psk`.
+3. Restart the agent. Until it registers again with its key, proxies skip the old keyless
+   registration, so that origin is unreachable during the switch.
+
+Registrations stored before the upgrade still decode and replay; they are just never applied.
+Details and the three places that enforce it: [backend transport](11-backend-transport.md#preshared-key).
+
 ## Upgrading from 0.3.0 to 0.4.0
 
 The plugin ABI moves from 0.1 to **0.3** and the plugin support level under HA from 4 to **7**

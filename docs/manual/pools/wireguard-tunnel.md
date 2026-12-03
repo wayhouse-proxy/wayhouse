@@ -44,12 +44,14 @@ The controller token can also come from `$CREDENTIALS_DIRECTORY/tunnel-controlle
 
 ## On each origin
 
+Every origin needs a preshared key, so it enrolls first. Mint a one-time code on the controller (`POST /enrollments {"name": "origin-1"}`, see [Enrolling an origin agent](../../12-deployment.md)), then:
+
 ```sh
-wayhouse-agent \
-  --controller-url https://controller.example:9900 \
-  --name origin-1 \
-  --backends :25565
+wayhouse-agent enroll --controller-url https://controller.example:9900 --code-file ./code
+wayhouse-agent --backends :25565
 ```
+
+`enroll` saves the controller URL, the origin's name, its token and its key in `--data-dir`, so the second command needs none of them. The controller and every proxy need `--secret-key-file` (the controller seals the key, the proxies open it).
 
 | Flag                          | Default                 | What it does                                                                                                                                                                  |
 | ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

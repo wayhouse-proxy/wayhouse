@@ -208,7 +208,9 @@ opens it with its own key file and refuses to configure the peer without it rath
 to an unkeyed peer. Three places enforce this: the agent refuses to start without a key file
 (`--tunnel-psk-file`, default `<data-dir>/tunnel-psk`), the controller answers `422` to a
 registration that names no `psk_secret`, and a proxy leaves a registration without one
-unconfigured. Why: Curve25519 alone must not protect user traffic. If it were broken, the preshared
+unconfigured. Upgrading: the controller needs `--secret-key-file` to seal a key and every proxy that serves a
+tunnel origin needs the same file to open it, and every agent must enroll again (see
+[Upgrading a fleet](upgrading.md)). Why: Curve25519 alone must not protect user traffic. If it were broken, the preshared
 key is what keeps a recorded handshake safe and stops anyone impersonating the origin.
 
 ### Rotating the key
