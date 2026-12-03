@@ -352,7 +352,7 @@ async fn sign_step_up(state: &AppState, body: Bytes) -> Result<Bytes, Response> 
             name_prefix: name_prefix.as_deref(),
             parent_url: parent_url.as_deref(),
         };
-        Ok::<_, String>(wayhouse_enroll::step_up::sign(&key, &r, now))
+        wayhouse_enroll::step_up::sign(&key, &r, now)
     })
     .await
     .map_err(|_| mint_error(StatusCode::INTERNAL_SERVER_ERROR, "signing failed"))?
@@ -1737,7 +1737,7 @@ mod tests {
             std::sync::OnceLock::new();
         K.get_or_init(|| wayhouse_enroll::step_up::StepUpKey {
             salt: rand::random(),
-            public: rand::random(),
+            public: vec![7; wayhouse_enroll::step_up::PUBLIC_LEN],
         })
     }
 

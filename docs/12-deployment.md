@@ -520,7 +520,7 @@ sudo wayhouse install --systemd --controller-url https://controller.example:9901
 ```
 
 - The keyring and the admin token are the crown jewels, so a `proxy`, `ui` or `controller` code is
-  only minted with a **signed step-up** in the body: an Ed25519 signature, made from a passphrase
+  only minted with a **signed step-up** in the body: an ML-DSA-65 signature (post-quantum), made from a passphrase
   the operator knows, over exactly the fields of that mint (role, name, lifetime, uses, prefix,
   parent URL), a random nonce and a short expiry (signed for 30 seconds; the controller accepts at
   most 60 ahead, so clocks may differ by about 30 seconds). The controller holds only

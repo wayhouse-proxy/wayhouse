@@ -42,7 +42,8 @@ fn assertion(role: &str, name: &str) -> serde_json::Value {
         name_prefix: None,
         parent_url: None,
     };
-    serde_json::to_value(wayhouse_enroll::step_up::sign(&signing_key(), &req, now())).unwrap()
+    serde_json::to_value(wayhouse_enroll::step_up::sign(&signing_key(), &req, now()).unwrap())
+        .unwrap()
 }
 
 #[derive(Clone, Default)]

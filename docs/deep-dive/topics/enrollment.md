@@ -56,7 +56,7 @@ Minting a code for `proxy`, `ui` or `controller` needs the admin token **and a s
 
 The design makes the verifier unable to sign:
 
-- The operator picks a **step-up passphrase**, at least 16 characters. An Ed25519 key is derived from it with **argon2id** and a random 16 byte salt.
+- The operator picks a **step-up passphrase**, at least 16 characters. An ML-DSA-65 key (the post-quantum signature scheme of FIPS 204; Ed25519 is no longer trusted) is derived from it with **argon2id** and a random 16 byte salt, the argon2 output being the key's 32 byte seed. The public key is about 1.9 KB and a signature about 3.3 KB (4.4 KB in base64), so the key file is `v2 <salt> <public key>` and an old `v1` file is refused.
 - Only the public key and the salt are given to the controller (`--enroll-step-up-pubkey-file`), as one line. The passphrase is never stored. The controller holds nothing that could sign.
 - At mint time, whoever holds the passphrase **signs the exact request** with a short expiry and a nonce. The controller verifies it, and a captured assertion cannot mint anything else. An assertion may expire at most 60 seconds ahead, and the signers produce ones that last 30, which is half the verifier's cap so that a signer whose clock runs up to 30 seconds ahead is still accepted.
 - A used assertion is remembered for as long as it could still be valid, so it cannot be replayed (the answer is "this step-up assertion was already used").
