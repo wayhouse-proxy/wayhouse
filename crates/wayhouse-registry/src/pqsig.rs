@@ -154,7 +154,10 @@ impl SecretKey {
     }
 
     pub fn encode(&self) -> Zeroizing<String> {
-        Zeroizing::new(format!("{SK_PREFIX}{}", B64.encode(&self.seed[..])))
+        // Encoded straight into the zeroizing string: no intermediate copy of the seed text.
+        let mut text = Zeroizing::new(String::from(SK_PREFIX));
+        B64.encode_string(&self.seed[..], &mut text);
+        text
     }
 
     fn pair(&self) -> PqdsaKeyPair {
@@ -284,6 +287,19 @@ mod tests {
             );
         }
         assert!(p.verify_claimed(b"x", &[0xff, 0xfe], CLAIM).is_err());
+    }
+
+    /// Callers cap the signature file they fetch (`MAX_SIGNATURE_BYTES` in wayhouse-ui); a real
+    /// one with a long claim must stay well under it.
+    #[test]
+    fn a_real_signature_with_a_long_claim_is_about_five_kilobytes() {
+        let claim = format!(
+            "wayhouse-v1 plugin {} 10.20.30-rc.1 255.255 {}",
+            "n".repeat(63),
+            "f".repeat(64)
+        );
+        let sig = key().sign(b"x", &claim).unwrap();
+        assert!((4500..6000).contains(&sig.len()), "{}", sig.len());
     }
 
     #[test]
