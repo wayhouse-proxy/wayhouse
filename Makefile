@@ -164,6 +164,8 @@ deploy-smoke:
 	$(DEPLOY_COMPOSE) down -v; \
 	exit $$rc
 
+## The smokes make a P-384 CA (--key-algorithm p384): they call the stack with the runner's curl, whose
+## OpenSSL (3.0) cannot verify ML-DSA. The ML-DSA handshake is tested in wayhouse-fleet-tests (init_bundle).
 ## deploy-solo-smoke: the solo bundle (compose.solo.yml): demo smoke plus keyring, sealing, UI push, restart (needs Docker)
 ## It makes its own env file and certificates with init.sh (never the demo's change-me-* one), so the
 ## random tokens, the 0600 mode, the https certificates and the refusal to overwrite are what the
@@ -171,7 +173,7 @@ deploy-smoke:
 deploy-solo-smoke:
 	rc=0; \
 	initbin=deploy/prebuilt/wayhouse-controller; if [ -f "$$initbin" ]; then chmod +x "$$initbin"; else initbin="cargo run -q -p wayhouse-controller --"; fi; \
-	dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; envf="$$dir/solo.env"; WAYHOUSE_CONTROLLER_BIN="$$initbin" sh deploy/solo/init.sh "$$envf" >/dev/null || exit 1; \
+	dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; envf="$$dir/solo.env"; WAYHOUSE_KEY_ALGORITHM=p384 WAYHOUSE_CONTROLLER_BIN="$$initbin" sh deploy/solo/init.sh "$$envf" >/dev/null || exit 1; \
 	solo="docker compose -p wayhouse-solo-smoke --env-file $$envf -f deploy/compose/docker-compose.yml -f deploy/compose/compose.solo.yml"; \
 	sha="$${WAYHOUSE_GIT_SHA:-$$(git rev-parse HEAD 2>/dev/null)}"; export WAYHOUSE_GIT_SHA=$$(printf %.12s "$$sha"); \
 	$$solo up -d --build || rc=$$?; \
@@ -185,7 +187,7 @@ deploy-solo-smoke:
 deploy-solo-control-smoke:
 	rc=0; \
 	initbin=deploy/prebuilt/wayhouse-controller; if [ -f "$$initbin" ]; then chmod +x "$$initbin"; else initbin="cargo run -q -p wayhouse-controller --"; fi; \
-	dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; envf="$$dir/solo.env"; $$initbin init --target compose --control --dir "$$dir" --env-file "$$envf" >/dev/null || exit 1; \
+	dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; envf="$$dir/solo.env"; $$initbin init --target compose --control --key-algorithm p384 --dir "$$dir" --env-file "$$envf" >/dev/null || exit 1; \
 	solo="docker compose -p wayhouse-solo-control-smoke --env-file $$envf -f deploy/compose/docker-compose.yml -f deploy/compose/compose.solo.yml -f deploy/compose/compose.solo-control.yml"; \
 	sha="$${WAYHOUSE_GIT_SHA:-$$(git rev-parse HEAD 2>/dev/null)}"; export WAYHOUSE_GIT_SHA=$$(printf %.12s "$$sha"); \
 	$$solo up -d --build || rc=$$?; \

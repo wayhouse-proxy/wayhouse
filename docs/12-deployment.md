@@ -199,7 +199,8 @@ What differs:
 so a quantum computer that breaks RSA and elliptic curves cannot forge the controller's identity.
 The wayhouse components, and `curl` built on OpenSSL 3.5 or later (the compose `seed` step uses
 `curlimages/curl` 8.23), verify them. A
-client whose TLS stack cannot yet (older browsers, an old `curl`) needs `init --key-algorithm p384`
+client whose TLS stack cannot yet (an OpenSSL older than 3.5, so most distribution `curl` builds, and older
+browsers) needs `init --key-algorithm p384`
 for a classical ECDSA P-384 CA instead; `cert` renewals keep the algorithm of the CA. Certificates
 from an older `init` (ECDSA P-256) keep working: renew the CA by running `init` again in a fresh
 directory and re-enrolling with the new `--pin`.
