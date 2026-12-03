@@ -71,7 +71,7 @@ services:
   # One-shot: write revision 1 so `wayhouse --controller` has something to fetch
   # (it exits at startup against an empty controller).
   seed:
-    image: curlimages/curl:8.11.1
+    image: curlimages/curl:8.23.0
     # The token is read from its secret file inside the container, so it is in no `command` that
     # `docker inspect` shows for the exited container.
     entrypoint: ["/bin/sh", "-c"]
