@@ -1,5 +1,4 @@
-//! Secrets at rest (design: `docs/deep-dive/topics/secrets.md`,
-//! extended by `k1-design-2026-11-05.md`).
+//! Secrets at rest (see `docs/deep-dive/topics/secrets.md`).
 //!
 //! One cluster keyring, provisioned identically to every node out of band
 //! (`--plugin-secret-key-file`, or `WAYHOUSE_PLUGIN_SECRET_KEY`), encrypts each secret with

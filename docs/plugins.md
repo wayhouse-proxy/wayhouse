@@ -1,8 +1,8 @@
 # Plugins
 
 A **plugin** is a WASM module that reacts to a trigger and acts through capabilities
-the operator approved (design: plugin system
-and automation hooks).
+the operator approved ([the plugin host](deep-dive/topics/plugin-host.md)
+describes the runtime).
 Plugins are not [sniffers](sniffers.md): sniffers run on the proxy data path.
 
 **Status.** The host runtime is built (`crates/wayhouse-plugin-host`) and a standalone

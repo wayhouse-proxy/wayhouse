@@ -1553,7 +1553,7 @@ async fn revoke_webhook(
     }
 }
 
-// ---- secrets (design: 2026-10-08-plugin-secret-storage-design.md) ----
+// ---- secrets ----
 
 fn now() -> u64 {
     SystemTime::now()

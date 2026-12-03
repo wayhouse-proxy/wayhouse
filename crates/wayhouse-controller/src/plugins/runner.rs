@@ -1,5 +1,5 @@
-//! Runs enabled plugins on their timer (design: the plugin system spec's HA and ticks
-//! section, in its single-node form).
+//! Runs enabled plugins on their timer (see
+//! `docs/deep-dive/topics/plugin-runtime-in-controller.md`).
 //!
 //! Each pass over the installs ([`Runner::run_due`]) starts a tick for every enabled install
 //! whose approved declaration has `on_timer` and whose interval has elapsed. The first tick
