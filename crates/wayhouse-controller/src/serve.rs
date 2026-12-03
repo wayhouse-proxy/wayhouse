@@ -956,7 +956,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                 )),
         )
         .merge(crate::proxy_peers::api::router(proxy_peers_state))
-        .merge(crate::addresses::api::router(addresses_state))
+        .merge(crate::addresses::api::router(
+            addresses_state.with_peers(peers_state.clone()),
+        ))
         .merge(crate::adopt::router(adopt_state));
     // The plugin store and runner, when plugins are on: ACME's DNS-01 solver calls them.
     #[cfg(feature = "acme")]

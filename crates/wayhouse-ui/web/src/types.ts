@@ -88,6 +88,8 @@ export interface TunnelAddressEntry {
   last_seen: number;
   /** Not re-registered for longer than the controller's `--tunnel-stale-after`. */
   stale: boolean;
+  /** An origin registered with no tunnel key: proxies skip it until it is re-enrolled. */
+  keyless: boolean;
 }
 
 export interface TunnelAddresses {

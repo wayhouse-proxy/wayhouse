@@ -899,6 +899,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_well_formed_key_name_that_was_never_sealed_is_refused_for_every_caller() {
+        let t = setup();
+        // The enrollment name (generation 0) of an origin that never enrolled.
+        for caller in [None, Some(Caller::SharedAgent), origin("ghost")] {
+            let (st, v) = register_as(&t, caller, body("ghost", Some(0))).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        }
+        assert!(t.peers.current_for("ghost").unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn a_registration_without_a_tunnel_key_is_a_422_even_for_the_admin() {
         let t = setup();
         let (st, v) = register_as(&t, None, body("home", None)).await;

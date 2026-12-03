@@ -390,6 +390,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "keyless": {
+            "description": "An origin registered with no tunnel key (before keys were mandatory): proxies skip it, so\nit is not reachable. Re-enroll it to give it one.",
+            "type": "boolean"
+          },
           "last_seen": {
             "description": "When it last registered, Unix seconds.",
             "format": "int64",
@@ -417,7 +421,8 @@
           "address",
           "first_seen",
           "last_seen",
-          "stale"
+          "stale",
+          "keyless"
         ],
         "type": "object"
       },
