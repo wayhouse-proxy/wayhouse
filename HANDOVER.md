@@ -60,7 +60,7 @@ so hosted Actions minutes are free; the cost is wall time and queue waits.
 |----------|----------|
 | Self-hosted CI runner | No: unsafe on a public repo (fork PRs would run on it). |
 | Reference images | Docker only, multi-arch, GHCR, on `vX.Y.Z` tags. Kubernetes packaging is #88. |
-| Release feed | Signed with a separate ML-DSA-65 release key (#853, #854; the Ed25519 minisign key is retired); the public key is pinned in `release_key.rs`; the private half is the `RELEASE_SIGNING_KEY` secret of the `release` environment. |
+| Release feed | Signed with a separate ML-DSA-65 release key (#853, #854; the Ed25519 minisign key is retired); the public key is pinned in `release_key.rs`, with an empty backup slot beside it (#867); the private half is the `RELEASE_SIGNING_KEY` secret of the `release` environment. |
 | Plugin and sniffer repos | `wayhouse-proxy/plugins` and `wayhouse-proxy/sniffers`; this repo keeps only the ABI crates and pins sniffer releases in `.github/pins/sniffers.lock`. |
 | Process | Nothing ships without a bug + security audit of every change since the last audit. Flaky tests count as bugs. |
 

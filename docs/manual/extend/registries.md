@@ -68,7 +68,7 @@ The console tells you when a newer stable release exists. Once a day, with up to
 # Build release-feed.json from the JSON that `gh api repos/<owner>/<repo>/releases --paginate` prints.
 wayhouse-registry-gen release-feed --releases releases.json --out release-feed.json
 
-# Check a feed against its signature. Without --key the compiled-in release key is used.
+# Check a feed against its signature. Without --key the compiled-in release keys (the active key and the backup, if one is pinned) are used; the feed must verify against one of them.
 wayhouse-registry-gen verify-release-feed release-feed.json release-feed.json.sig --key "wayhouse-pk1:ml-dsa-65:..."
 ```
 

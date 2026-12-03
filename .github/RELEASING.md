@@ -46,8 +46,8 @@ or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the 
    `wayhouse-registry-gen keygen` writes to its secret file), kept in the `release` environment (Settings >
    Environments: deployment branches and tags limited to `v*`, you as required reviewer, so
    the job waits for your approval when a tag is pushed); the matching public key is
-   `RELEASE_FEED_PUBKEY` in `crates/wayhouse-registry/src/release_key.rs` (key id
-   `433303EA43BF7163`). It is a separate key from the sniffer and plugin registry key. If this job
+   `RELEASE_FEED_PUBKEY` in `crates/wayhouse-registry/src/release_key.rs`, with an optional
+   backup key beside it (`RELEASE_FEED_BACKUP_PUBKEY`, see [rotate keys](../docs/manual/security/rotate-keys.md)). It is a separate key from the sniffer and plugin registry key. If this job
    fails, the images are already out; fix the cause and re-run the job (the upload is idempotent).
    A pre-release never becomes the feed's `latest`.
 6. Nothing to do for the `autorelease: pending` label on the merged release PR: the next run

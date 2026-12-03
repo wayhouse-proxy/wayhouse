@@ -372,7 +372,7 @@ pub fn verify_plugin_artifact(
     v: &PluginVersion,
     bytes: &[u8],
     signature: Option<&[u8]>,
-    official_key: Option<&crate::pqsig::PublicKey>,
+    official_keys: &[crate::pqsig::PublicKey],
 ) -> Result<PluginVerified, PluginVerifyError> {
     if bytes.len() as u64 != v.size {
         return Err(PluginVerifyError::Size {
@@ -390,8 +390,8 @@ pub fn verify_plugin_artifact(
             got,
         });
     }
-    let signed = match (signature, official_key) {
-        (Some(sig), Some(key)) => {
+    let signed = match signature {
+        Some(sig) if !official_keys.is_empty() => {
             let claim = crate::verify::signed_claim(
                 "plugin",
                 name,
@@ -399,7 +399,7 @@ pub fn verify_plugin_artifact(
                 &v.abi,
                 &v.sha256,
             );
-            crate::verify::verify_claimed(key, sig, bytes, &claim)
+            crate::verify::verify_claimed(official_keys, sig, bytes, &claim)
                 .map_err(PluginVerifyError::Signature)?;
             true
         }
@@ -590,7 +590,7 @@ mod tests {
         let good = module(r"\00\00\02\00");
         let v = version_for(&good);
         assert_eq!(
-            verify_plugin_artifact("demo", &v, &good, None, None),
+            verify_plugin_artifact("demo", &v, &good, None, &[]),
             Ok(PluginVerified { signed: false })
         );
         // Same length, different bytes: the hash catches it.
@@ -598,14 +598,14 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         assert!(matches!(
-            verify_plugin_artifact("demo", &v, &tampered, None, None),
+            verify_plugin_artifact("demo", &v, &tampered, None, &[]),
             Err(PluginVerifyError::Sha256 { .. })
         ));
         // A different length: the size check goes first.
         let mut longer = good.clone();
         longer.push(0);
         assert!(matches!(
-            verify_plugin_artifact("demo", &v, &longer, None, None),
+            verify_plugin_artifact("demo", &v, &longer, None, &[]),
             Err(PluginVerifyError::Size { .. })
         ));
     }
@@ -615,7 +615,7 @@ mod tests {
         let m = module(r"\00\00\01\00");
         let v = version_for(&m); // index says 0.2, module says 0.1
         assert!(matches!(
-            verify_plugin_artifact("demo", &v, &m, None, None),
+            verify_plugin_artifact("demo", &v, &m, None, &[]),
             Err(PluginVerifyError::Module(_))
         ));
         let none = wat::parse_str("(module)").unwrap();
@@ -633,12 +633,18 @@ mod tests {
         // A garbage signature against any key must fail loudly, not downgrade to unsigned.
         let key = crate::pqsig::SecretKey::generate().unwrap().public_key();
         assert!(matches!(
-            verify_plugin_artifact("demo", &v, &m, Some(b"not a signature"), Some(&key)),
+            verify_plugin_artifact(
+                "demo",
+                &v,
+                &m,
+                Some(b"not a signature"),
+                std::slice::from_ref(&key)
+            ),
             Err(PluginVerifyError::Signature(_))
         ));
         // Without a key to check it with, a signature is ignored: unsigned.
         assert_eq!(
-            verify_plugin_artifact("demo", &v, &m, Some(b"not a signature"), None),
+            verify_plugin_artifact("demo", &v, &m, Some(b"not a signature"), &[]),
             Ok(PluginVerified { signed: false })
         );
     }
@@ -658,18 +664,18 @@ mod tests {
         let sig = sk.sign(&m, &claim).unwrap().into_bytes();
         let key = sk.public_key();
         assert_eq!(
-            verify_plugin_artifact("demo", &v, &m, Some(&sig), Some(&key)),
+            verify_plugin_artifact("demo", &v, &m, Some(&sig), std::slice::from_ref(&key)),
             Ok(PluginVerified { signed: true })
         );
         // The same signature replayed under another plugin name or version is refused (#594).
         assert!(matches!(
-            verify_plugin_artifact("other", &v, &m, Some(&sig), Some(&key)),
+            verify_plugin_artifact("other", &v, &m, Some(&sig), std::slice::from_ref(&key)),
             Err(PluginVerifyError::Signature(_))
         ));
         let mut newer = v.clone();
         newer.version = "9.9.9".parse().unwrap();
         assert!(matches!(
-            verify_plugin_artifact("demo", &newer, &m, Some(&sig), Some(&key)),
+            verify_plugin_artifact("demo", &newer, &m, Some(&sig), std::slice::from_ref(&key)),
             Err(PluginVerifyError::Signature(_))
         ));
         // Same size, hash fixed up to match: only the signature can catch it now.
@@ -678,7 +684,7 @@ mod tests {
         let mut v2 = version_for(&other);
         v2.abi = v.abi.clone();
         assert!(matches!(
-            verify_plugin_artifact("demo", &v2, &other, Some(&sig), Some(&key)),
+            verify_plugin_artifact("demo", &v2, &other, Some(&sig), std::slice::from_ref(&key)),
             Err(PluginVerifyError::Signature(_))
         ));
     }

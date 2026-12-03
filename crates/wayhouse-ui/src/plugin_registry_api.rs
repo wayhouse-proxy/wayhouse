@@ -93,7 +93,7 @@ fn plugin_registry(state: &AppState, id: &str) -> Option<RegistryRef> {
 /// Whether a version's signature can be checked here: only the official registry, and only
 /// with a configured key.
 fn version_verifiable(reg: &RegistryRef, v: &PluginVersion) -> bool {
-    reg.official && v.signature_url.is_some() && crate::registry_keys::official_key().is_some()
+    reg.official && v.signature_url.is_some() && !crate::registry_keys::official_keys().is_empty()
 }
 
 /// The official registry must list a signature for what it serves: the index is
@@ -268,7 +268,7 @@ async fn fetch(
     // Before the download, and whatever `allow_unsigned` says.
     if let Err(why) = require_signature(
         &reg,
-        crate::registry_keys::official_key().is_some(),
+        !crate::registry_keys::official_keys().is_empty(),
         version,
     ) {
         return error(StatusCode::UNPROCESSABLE_ENTITY, why);
@@ -282,29 +282,25 @@ async fn fetch(
         Ok(b) => b,
         Err(e) => return fetch_failure(&e),
     };
-    let key = reg
-        .official
-        .then(crate::registry_keys::official_key)
-        .flatten();
+    let keys = if reg.official {
+        crate::registry_keys::official_keys()
+    } else {
+        Vec::new()
+    };
     // Only the official registry with a configured key verifies a signature, so fetch it
     // only then: a dead signature URL elsewhere must not block a fetch.
-    let signature = match (&version.signature_url, &key) {
-        (Some(url), Some(_)) => match state.registry_client.fetch_signature(url).await {
+    let signature = match (&version.signature_url, keys.is_empty()) {
+        (Some(url), false) => match state.registry_client.fetch_signature(url).await {
             Ok(s) => Some(s),
             Err(e) => return fetch_failure(&e),
         },
         _ => None,
     };
-    let verified = match verify_plugin_artifact(
-        &entry.name,
-        version,
-        &bytes,
-        signature.as_deref(),
-        key.as_ref(),
-    ) {
-        Ok(v) => v,
-        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
-    };
+    let verified =
+        match verify_plugin_artifact(&entry.name, version, &bytes, signature.as_deref(), &keys) {
+            Ok(v) => v,
+            Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        };
     if !verified.signed && !req.allow_unsigned {
         return (
             StatusCode::CONFLICT,
