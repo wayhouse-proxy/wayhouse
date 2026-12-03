@@ -50,11 +50,16 @@ pub mod tls;
 pub mod server;
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use reqwest::{Certificate, Client, ClientBuilder};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::CertificateDer;
 
 static EXTRA_ROOTS: OnceLock<Vec<Certificate>> = OnceLock::new();
+/// The same `--ca-file` roots as DER, for the hand-built rustls config of [`builder`].
+static EXTRA_ROOT_DERS: OnceLock<Vec<CertificateDer<'static>>> = OnceLock::new();
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaError {
@@ -104,9 +109,44 @@ pub fn install_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
-/// A builder trusting the built-in roots plus `extra`, sending the
-/// [`protocol::HEADER`] on every request so a peer can refuse an incompatible major.
-pub fn builder_with(extra: &[Certificate]) -> ClientBuilder {
+/// The aws-lc-rs provider with the post-quantum hybrid X25519MLKEM768 as its only key
+/// exchange group. For our own links (controller, HA, enrollment, tunnel keys): both ends
+/// are wayhouse, so nothing needs a classical fallback, and a peer that offers none fails
+/// the handshake instead of silently downgrading.
+pub fn hybrid_only_provider() -> CryptoProvider {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider
+        .kx_groups
+        .retain(|g| g.name() == rustls::NamedGroup::X25519MLKEM768);
+    assert!(
+        !provider.kx_groups.is_empty(),
+        "X25519MLKEM768 is compiled in"
+    );
+    provider
+}
+
+/// A TLS 1.3, hybrid-only client config trusting `extra` and, when `builtin_roots`, the
+/// webpki roots (what reqwest's own `rustls-tls` trusts).
+pub fn hybrid_client_config(
+    extra: &[CertificateDer<'static>],
+    builtin_roots: bool,
+) -> Result<rustls::ClientConfig, rustls::Error> {
+    let mut roots = rustls::RootCertStore::empty();
+    if builtin_roots {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+    for c in extra {
+        roots.add(c.clone())?;
+    }
+    Ok(
+        rustls::ClientConfig::builder_with_provider(Arc::new(hybrid_only_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}
+
+fn base_builder() -> ClientBuilder {
     install_crypto_provider();
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
@@ -114,26 +154,60 @@ pub fn builder_with(extra: &[Certificate]) -> ClientBuilder {
         reqwest::header::HeaderValue::from_str(&protocol::ProtocolVersion::current().to_string())
             .expect("digits and a dot are a valid header value"),
     );
-    extra.iter().cloned().fold(
-        Client::builder().default_headers(headers),
-        ClientBuilder::add_root_certificate,
-    )
+    // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
+    Client::builder()
+        .default_headers(headers)
+        .min_tls_version(reqwest::tls::Version::TLS_1_3)
+}
+
+/// A builder for talking to a third party (a registry, Consul, a resolver): TLS 1.3, the
+/// built-in roots plus `extra`, the hybrid key exchange *preferred* but not required, since
+/// we do not control what the other end supports. Sends the [`protocol::HEADER`] on every
+/// request so a peer can refuse an incompatible major.
+pub fn builder_with(extra: &[Certificate]) -> ClientBuilder {
+    extra
+        .iter()
+        .cloned()
+        .fold(base_builder(), ClientBuilder::add_root_certificate)
 }
 
 /// Load `path` (see [`load_ca_file`]) and trust it in every client built
-/// through [`builder`] / [`client`] from now on. Returns the certificate count.
+/// through [`builder`] / [`client`] / [`external_builder`] from now on. Returns the
+/// certificate count.
 pub fn init_ca_file(path: &Path) -> Result<usize, CaError> {
     let certs = load_ca_file(path)?;
     let n = certs.len();
+    let ders = CertificateDer::pem_file_iter(path)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|source| CaError::Read {
+            path: path.to_owned(),
+            source: std::io::Error::other(source),
+        })?;
+    // `builder()` builds its rustls config from these, so refuse a bundle it cannot use now.
+    hybrid_client_config(&ders, false).map_err(|e| CaError::Read {
+        path: path.to_owned(),
+        source: std::io::Error::other(e),
+    })?;
     EXTRA_ROOTS
         .set(certs)
         .map_err(|_| CaError::AlreadyInitialised)?;
+    let _ = EXTRA_ROOT_DERS.set(ders);
     Ok(n)
 }
 
-/// The drop-in for `reqwest::Client::builder()`.
-pub fn builder() -> ClientBuilder {
+/// [`builder_with`] plus the `--ca-file` roots.
+pub fn external_builder() -> ClientBuilder {
     builder_with(EXTRA_ROOTS.get().map_or(&[], Vec::as_slice))
+}
+
+/// The drop-in for `reqwest::Client::builder()` for our own links (controller, HA peers,
+/// parent): TLS 1.3 with X25519MLKEM768 as the only key exchange. Third parties use
+/// [`external_builder`].
+pub fn builder() -> ClientBuilder {
+    let roots = EXTRA_ROOT_DERS.get().map_or(&[][..], Vec::as_slice);
+    let config = hybrid_client_config(roots, true)
+        .expect("roots that init_ca_file validated and a compiled-in hybrid group");
+    base_builder().use_preconfigured_tls(config)
 }
 
 /// The drop-in for `reqwest::Client::new()`.

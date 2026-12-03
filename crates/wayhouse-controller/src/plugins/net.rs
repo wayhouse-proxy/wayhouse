@@ -67,7 +67,7 @@ pub struct ReqwestTransport {
 }
 
 fn client(private_ok: bool) -> Result<reqwest::Client, reqwest::Error> {
-    wayhouse_http::builder()
+    wayhouse_http::external_builder()
         // The fleet's protocol header is for fleet peers, not for a third party.
         .default_headers(reqwest::header::HeaderMap::new())
         .https_only(true)

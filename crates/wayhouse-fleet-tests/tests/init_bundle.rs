@@ -77,7 +77,7 @@ async fn init_makes_a_controller_that_serves_https_and_can_be_pinned() -> Result
         &extra,
     )?;
     let ca = reqwest::Certificate::from_pem(&std::fs::read(tls.join("ca.pem"))?)?;
-    let trusting = wayhouse_http::builder()
+    let trusting = wayhouse_http::external_builder()
         .add_root_certificate(ca)
         .timeout(Duration::from_secs(10))
         .build()?;
@@ -95,7 +95,7 @@ async fn init_makes_a_controller_that_serves_https_and_can_be_pinned() -> Result
 
     // A client without the CA refuses it, and the admin token works over the trusted channel.
     ensure!(
-        wayhouse_http::builder()
+        wayhouse_http::external_builder()
             .timeout(Duration::from_secs(10))
             .build()?
             .get(format!("{base}/healthz"))

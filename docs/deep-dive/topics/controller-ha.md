@@ -43,7 +43,7 @@ The Raft log is itself kept in two trees of the embedded store, so it survives a
 
 Replicas talk over `/raft/append`, `/raft/vote` and `/raft/snapshot`, posted with `reqwest`, plus `/raft/whoami` and, for upgrades, `/raft/pre-ha`. These routes can rewrite replicated state, so they are gated by a **separate peer token**, `--ha-token`. HA does not start without one, a token that is given must be at least 16 bytes, and, unlike the client facing admin token, **there is no opt out**.
 
-A peer address is either `id=host:port` (plain HTTP, the original form) or `id=https://host[:port]`, a base URL that can point at a TLS terminator in front of the replica. The address is stored as given in the Raft membership, so it takes effect when the cluster is bootstrapped, and a changed address is a membership change (below). HA peers are expected to use `https://`, since the token travels in the clear on plain HTTP.
+A peer address is either `id=host:port` (plain HTTP, the original form) or `id=https://host[:port]`, a base URL that can point at a TLS terminator in front of the replica. The address is stored as given in the Raft membership, so it takes effect when the cluster is bootstrapped, and a changed address is a membership change (below). HA peers must use `https://`: the token and all replicated state, sealed secrets included, would travel in the clear on plain HTTP, so a non-loopback plain-HTTP peer is refused unless `--allow-insecure-ha` is set (a warning is logged).
 
 ## Starting a cluster
 

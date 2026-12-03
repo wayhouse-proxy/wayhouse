@@ -316,11 +316,18 @@ struct Args {
     #[arg(long)]
     allow_insecure_secrets: bool,
 
-    /// Send the `--parent-token` and the `--ha-token` over plain `http://` to a non-loopback
-    /// host (a parent controller, an HA peer): the refusal becomes a warning. For a network that
-    /// is private by construction; the default is to refuse and use `https://`.
+    /// Send the `--parent-token` over plain `http://` to a non-loopback parent controller: the
+    /// refusal becomes a warning. For a network that is private by construction; the default is
+    /// to refuse and use `https://`.
     #[arg(long)]
     allow_insecure_controller: bool,
+
+    /// Let HA replicas talk plain `http://` beyond loopback (`--ha-peers`, `--ha-advertise`,
+    /// `--ha-join-via`, `POST /admin/ha/members`): the refusal becomes a warning. The HA token
+    /// and all replicated state, sealed secrets included, then cross the network in clear text
+    /// and are readable by anyone on the path. Off by default; use `https://`.
+    #[arg(long)]
+    allow_insecure_ha: bool,
 
     /// Serve plugin webhooks (`POST /plugins/{id}/hook`) on this separate address. Off by
     /// default; needs `--plugins`. Each install enables its own webhook with its own token
@@ -445,6 +452,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         anyhow::bail!("--role slave requires --parent-url");
     }
     wayhouse_http::bearer::set_allow_insecure_controller(args.allow_insecure_controller);
+    ha::peers::set_allow_insecure_ha(args.allow_insecure_ha);
     if let Some(url) = &args.parent_url {
         wayhouse_http::bearer::check_bearer_transport(
             "--parent-url",
@@ -464,7 +472,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         args.ha_advertise.as_deref(),
         args.ha_join_via.as_deref(),
         args.ha_join_proof.is_some(),
-        args.allow_insecure_controller,
+        args.allow_insecure_ha,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
     ha::check_ha_token(
@@ -1025,7 +1033,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                             ),
                         ),
                     );
-                    let (tls, limits) = (webhook_tls.clone(), args.tls.limits());
+                    // GitHub, Stripe and the like cannot do X25519MLKEM768: keep the classical
+                    // fallback here, and only here, whatever `--tls-allow-classical-kx` says.
+                    let (tls, limits) = (webhook_tls.clone(), args.tls.limits().public_facing());
                     drop(tokio::spawn(async move {
                         if let Err(e) = wayhouse_http::tls::serve(
                             addr,

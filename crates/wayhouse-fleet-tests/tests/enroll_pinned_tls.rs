@@ -47,7 +47,7 @@ async fn the_code_goes_only_to_a_controller_matching_the_pin() -> Result<()> {
         .map(String::from),
     )?;
     let ca = reqwest::Certificate::from_pem(&std::fs::read(TEST_CA)?)?;
-    let admin = wayhouse_http::builder()
+    let admin = wayhouse_http::external_builder()
         .add_root_certificate(ca)
         .timeout(Duration::from_secs(10))
         .build()?;

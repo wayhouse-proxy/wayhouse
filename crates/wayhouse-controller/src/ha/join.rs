@@ -52,15 +52,12 @@ pub fn check_flags(
         );
     };
     super::peers::validate_addr(advertise).map_err(|e| format!("--ha-advertise: {e}"))?;
-    super::peers::check_peer_transport(advertise).map_err(|e| format!("--ha-advertise: {e}"))?;
+    super::peers::check_peer_transport_with(advertise, allow_insecure)
+        .map_err(|e| format!("--ha-advertise: {e}"))?;
     super::peers::validate_addr(via).map_err(|e| format!("--ha-join-via: {e}"))?;
     // The proof is a credential: it only goes over https, or to loopback.
-    wayhouse_http::bearer::check_bearer_transport(
-        "--ha-join-via",
-        &super::peers::peer_url(via, ""),
-        true,
-        allow_insecure,
-    )?;
+    super::peers::check_peer_transport_with(via, allow_insecure)
+        .map_err(|e| format!("--ha-join-via: {e}"))?;
     Ok(Some((advertise.to_owned(), via.to_owned())))
 }
 
@@ -351,6 +348,14 @@ mod tests {
             false,
         );
         assert!(plain.is_err(), "{plain:?}");
+        let opted_out = check_flags(
+            true,
+            Some("https://c2:9901"),
+            Some("http://c1.example:9901"),
+            true,
+            true,
+        );
+        assert!(opted_out.is_ok(), "{opted_out:?}");
         let local = check_flags(
             true,
             Some("https://c2:9901"),

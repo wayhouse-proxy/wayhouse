@@ -240,6 +240,8 @@ CA (`--ca-file`). The Kubernetes manifests are https too: they mount the `wayhou
 and only the aggregator keeps the flag. The demo Compose file (`docker-compose.yml` alone, with its `change-me`
 values) is plain http on a private network and keeps the flag; `compose.solo.yml` is its https form.
 
+**HA links and TLS 1.2 (post-quantum hardening).** Every TLS listener and client of wayhouse now speaks TLS 1.3 only, so a classical-only key exchange can no longer be negotiated; a client that supports only TLS 1.2 cannot connect any more. The fleet's own links (the controller, aggregator and proxy admin listeners, and every client of wayhouse) accept **only** the post-quantum hybrid key exchange X25519MLKEM768, so a tool without it (curl or a Prometheus built on an old TLS library) cannot reach them: use a current one, or put a terminator in front. The console (`wayhouse-ui`) and the ACME client keep a classical fallback, for browsers and public CAs. Plain-http HA peers (`--ha-peers`, `--ha-advertise`, `--ha-join-via`, `POST /admin/ha/members`) have their own opt-out, `--allow-insecure-ha`; `--allow-insecure-controller` no longer covers them. It only covers `--parent-url` now.
+
 The same rule now covers the controller's own calls: `--parent-url` with a `--parent-token`, every
 `--ha-peers` entry and every address given to `POST /admin/ha/members` (the Raft token goes there;
 a bare `host:port` is plain http), and the aggregator's `admin_url`s: with an `--instance-token`

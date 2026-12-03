@@ -31,6 +31,8 @@ settings:
     #   max_pending_per_source: 16
     #   new_per_source_per_sec: 20
     #   new_per_source_burst: 64
+    #   # Accept clients without X25519MLKEM768 (older curl/Prometheus); default false:
+    #   allow_classical_kx: false
   # Process-wide caps (phase 7). Omit a key for "no cap". Startup-only — a
   # reload does not change these. Hitting a cap drops the new connection /
   # session silently + wayhouse_filter_blocked_total{filter="max_conn"|"max_udp"|

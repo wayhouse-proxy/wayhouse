@@ -358,11 +358,11 @@ impl ConsulSource {
             tag,
             token,
             interval,
-            client: wayhouse_http::builder()
+            client: wayhouse_http::external_builder()
                 .timeout(Duration::from_secs(5))
                 .build()
                 .context("build Consul HTTP client")?,
-            watch_client: wayhouse_http::builder()
+            watch_client: wayhouse_http::external_builder()
                 .timeout(CONSUL_WATCH_TIMEOUT)
                 .build()
                 .context("build Consul watch HTTP client")?,
@@ -691,7 +691,7 @@ impl KubernetesSource {
             .transpose()
             .context("parse Kubernetes CA cert")?;
         let builder = || {
-            let b = wayhouse_http::builder();
+            let b = wayhouse_http::external_builder();
             match &cert {
                 Some(cert) => b.add_root_certificate(cert.clone()),
                 None => b,

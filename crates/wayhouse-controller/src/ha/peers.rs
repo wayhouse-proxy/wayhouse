@@ -42,19 +42,39 @@ pub fn is_plain_remote(addr: &str) -> bool {
     }
 }
 
+static ALLOW_INSECURE_HA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records `--allow-insecure-ha` for the runtime call sites (`POST /admin/ha/members`) that
+/// have no `Args`. Set once, at start, by `main`.
+pub fn set_allow_insecure_ha(allow: bool) {
+    ALLOW_INSECURE_HA.store(allow, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Refuses a peer the `--ha-token` would reach over plain `http://` beyond loopback, unless
-/// `--allow-insecure-controller` (recorded by `main`) turns that into a warning.
+/// `--allow-insecure-ha` (recorded by `main`) turns that into a warning.
 pub fn check_peer_transport(addr: &str) -> Result<(), String> {
+    check_peer_transport_with(
+        addr,
+        ALLOW_INSECURE_HA.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+pub fn check_peer_transport_with(addr: &str, allow_insecure: bool) -> Result<(), String> {
     if !is_plain_remote(addr) {
         return Ok(());
     }
-    // `has_token` is true: the Raft token is mandatory with HA (`check_ha_token`).
-    wayhouse_http::bearer::check_bearer_transport_global(
-        "an HA peer address",
-        &peer_url(addr, ""),
-        true,
-    )?;
-    Ok(())
+    if allow_insecure {
+        tracing::warn!(
+            addr,
+            "HA traffic (token, replicated state, sealed secrets) crosses plain http (--allow-insecure-ha)"
+        );
+        return Ok(());
+    }
+    Err(format!(
+        "HA peer {addr} is plain http: the HA token and all replicated state, sealed secrets \
+         included, would travel in the clear. Use an https:// address, or pass \
+         --allow-insecure-ha if this network is private"
+    ))
 }
 
 /// Parse `--ha-peers` into the bootstrap membership.
@@ -120,7 +140,10 @@ mod tests {
         // (The opt-out is a process-wide flag set by `main`; it is never set in unit tests.)
         for bad in ["10.0.0.2:9901", "http://ctl-2:9901", "ctl-2.internal:9901"] {
             let e = check_peer_transport(bad).unwrap_err();
-            assert!(e.contains("--allow-insecure-controller"), "{bad}: {e}");
+            assert!(e.contains("--allow-insecure-ha"), "{bad}: {e}");
+            assert!(!e.contains("--allow-insecure-controller"), "{bad}: {e}");
+            // The opt-out is its own flag, not the controller one.
+            assert!(check_peer_transport_with(bad, true).is_ok(), "{bad}");
         }
         for ok in [
             "https://ctl-2:8443",

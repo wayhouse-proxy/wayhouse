@@ -29,7 +29,7 @@ A trailing newline in a file is dropped. An empty secret is an **error**, never 
 
 The environment variables follow the rule above: `WAYHOUSE_AGGREGATOR_TOKEN`, `WAYHOUSE_CONTROLLER_TOKEN` (the token a UI or node uses to reach the controller) and `WAYHOUSE_INGEST_TOKEN` (the telemetry token the controller hands to an enrolled aggregator or proxy, the same secret as the aggregator's `--ingest-token`) all name a secret the same way.
 
-Bearer tokens are only sent over `https://`. Plain `http://` to a host that is not loopback is refused unless you pass `--allow-insecure-controller`, which is meant for a network that is private by construction.
+Bearer tokens are only sent over `https://`. Plain `http://` to a host that is not loopback is refused unless you pass `--allow-insecure-controller`, which is meant for a network that is private by construction. HA replicas have their own flag, `--allow-insecure-ha`.
 
 ## Generate a first set of secrets
 

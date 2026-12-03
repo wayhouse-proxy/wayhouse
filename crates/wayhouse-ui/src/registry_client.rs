@@ -138,7 +138,7 @@ impl RegistryClient {
         });
         // `no_proxy`: a forward proxy resolves the destination itself, which would walk
         // around the address guard in the resolver below.
-        let mut builder = wayhouse_http::builder()
+        let mut builder = wayhouse_http::external_builder()
             .no_proxy()
             .redirect(policy)
             .connect_timeout(Duration::from_secs(10))

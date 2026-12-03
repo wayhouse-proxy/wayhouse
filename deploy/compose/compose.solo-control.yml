@@ -46,6 +46,8 @@ services:
       - --ui-tls-key=/tls/control.key
       - --tls-cert=/tls/control.pem
       - --tls-key=/tls/control.key
+      - --controller-tls-allow-classical-kx   # the seed step's curl has no X25519MLKEM768; drop with a newer curl image
+      - --aggregator-tls-allow-classical-kx
       - --ca-file=/tls/ca.pem
       - --settings-dir=/settings
     secrets:

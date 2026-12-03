@@ -266,6 +266,11 @@ pub fn handshake_limits(
         max_pending_per_source: t.max_pending_per_source.unwrap_or(d.max_pending_per_source),
         new_per_source_per_sec: t.new_per_source_per_sec.unwrap_or(d.new_per_source_per_sec),
         new_per_source_burst: t.new_per_source_burst.unwrap_or(d.new_per_source_burst),
+        kx: if t.allow_classical_kx {
+            wayhouse_http::tls::KeyExchange::PreferHybrid
+        } else {
+            d.kx
+        },
         ..d
     }
 }
@@ -1562,6 +1567,26 @@ fn sniffers_disabled() -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_admin_tls_setting_decides_whether_classical_clients_are_accepted() {
+        use wayhouse_http::tls::KeyExchange;
+        let tls = |allow| wayhouse_config::AdminTls {
+            cert: "/c".into(),
+            key: "/k".into(),
+            allow_classical_kx: allow,
+            ..wayhouse_config::AdminTls::default()
+        };
+        assert_eq!(handshake_limits(None).kx, KeyExchange::HybridOnly);
+        assert_eq!(
+            handshake_limits(Some(&tls(false))).kx,
+            KeyExchange::HybridOnly
+        );
+        assert_eq!(
+            handshake_limits(Some(&tls(true))).kx,
+            KeyExchange::PreferHybrid
+        );
+    }
+
     use super::*;
 
     /// `docs/reference/openapi/proxy-admin.json` is the rendering of [`AdminApi`] the docs site is

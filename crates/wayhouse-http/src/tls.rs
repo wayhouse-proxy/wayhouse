@@ -359,6 +359,7 @@ impl Refused {
 /// forever. `new_per_source_per_sec: 0.0` turns the rate limit off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandshakeLimits {
+    pub kx: KeyExchange,
     pub client_hello_timeout: Duration,
     pub handshake_timeout: Duration,
     pub max_pending: usize,
@@ -370,12 +371,36 @@ pub struct HandshakeLimits {
 impl Default for HandshakeLimits {
     fn default() -> Self {
         Self {
+            kx: KeyExchange::HybridOnly,
             client_hello_timeout: CLIENT_HELLO_TIMEOUT,
             handshake_timeout: HANDSHAKE_TIMEOUT,
             max_pending: 512,
             max_pending_per_source: 16,
             new_per_source_per_sec: 20.0,
             new_per_source_burst: 64,
+        }
+    }
+}
+
+/// Which key exchange a [`TlsListener`] accepts. TLS 1.3 only either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyExchange {
+    /// X25519MLKEM768 only: for the fleet's own links, where both ends are wayhouse. A client
+    /// without it (a browser, an old curl) fails the handshake.
+    HybridOnly,
+    /// The hybrid first, then the classical groups: for a listener browsers and third-party
+    /// tools reach (the console).
+    PreferHybrid,
+}
+
+impl HandshakeLimits {
+    /// These limits with the classical fallback kept, for a listener that third parties or
+    /// browsers reach (the console, plugin webhook senders): they cannot be asked to speak
+    /// X25519MLKEM768.
+    pub fn public_facing(self) -> Self {
+        Self {
+            kx: KeyExchange::PreferHybrid,
+            ..self
         }
     }
 }
@@ -604,13 +629,16 @@ impl TlsListener {
         cert: Arc<ReloadingCert>,
         limits: HandshakeLimits,
     ) -> io::Result<Self> {
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(io::Error::other)?
-        .with_no_client_auth()
-        .with_cert_resolver(cert);
+        let provider = match limits.kx {
+            KeyExchange::HybridOnly => crate::hybrid_only_provider(),
+            KeyExchange::PreferHybrid => rustls::crypto::aws_lc_rs::default_provider(),
+        };
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(io::Error::other)?
+            .with_no_client_auth()
+            .with_cert_resolver(cert);
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let config = Arc::new(config);
 
@@ -793,6 +821,13 @@ pub struct TlsArgs {
     /// With TLS: how many connections a source may open in a burst (default 64).
     #[arg(long, value_name = "N", value_parser = nonzero::<u32>)]
     pub tls_new_per_source_burst: Option<u32>,
+
+    /// With TLS: also accept clients without the post-quantum hybrid key exchange
+    /// (X25519MLKEM768), e.g. an older curl. By default only the hybrid is accepted, so a
+    /// recorded session cannot be decrypted if the classical curves fall. TLS 1.3 only
+    /// either way.
+    #[arg(long)]
+    pub tls_allow_classical_kx: bool,
 }
 
 fn nonzero<T: std::str::FromStr + Default + PartialEq>(s: &str) -> Result<T, String>
@@ -819,6 +854,11 @@ impl TlsArgs {
     pub fn limits(&self) -> HandshakeLimits {
         let d = HandshakeLimits::default();
         HandshakeLimits {
+            kx: if self.tls_allow_classical_kx {
+                KeyExchange::PreferHybrid
+            } else {
+                d.kx
+            },
             max_pending: self.tls_max_pending.unwrap_or(d.max_pending),
             max_pending_per_source: self
                 .tls_max_pending_per_source
@@ -999,6 +1039,22 @@ mod tests {
                 ..HandshakeLimits::default()
             }
         );
+    }
+
+    #[test]
+    fn a_public_facing_listener_keeps_the_classical_fallback_whatever_the_flags() {
+        let strict = parse(&["--tls-max-pending", "7"]).unwrap().tls.limits();
+        assert_eq!(strict.kx, KeyExchange::HybridOnly);
+        let open = strict.public_facing();
+        assert_eq!(open.kx, KeyExchange::PreferHybrid);
+        assert_eq!(open.max_pending, 7, "the other limits are untouched");
+    }
+
+    #[test]
+    fn the_hybrid_is_the_only_key_exchange_unless_classical_is_allowed() {
+        assert_eq!(parse(&[]).unwrap().tls.limits().kx, KeyExchange::HybridOnly);
+        let allowed = parse(&["--tls-allow-classical-kx"]).unwrap().tls.limits();
+        assert_eq!(allowed.kx, KeyExchange::PreferHybrid);
     }
 
     #[test]

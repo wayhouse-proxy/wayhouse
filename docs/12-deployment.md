@@ -226,6 +226,8 @@ solo smoke, against one container. The systemd unit is checked with `systemd-ana
 unit test that feeds its `ExecStart` and credential names through the plan; a real `systemctl start`
 is on the pre-release manual list.
 
+**Kubernetes version.** The manifests use `scheme: HTTPS` probes on the controller and aggregator, and those listeners accept only the hybrid key exchange X25519MLKEM768. The kubelet makes the probe, so it must be built with Go 1.24 or newer (which offers the hybrid by default): Kubernetes 1.33 or newer, per the [Kubernetes post-quantum post](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/). On an older cluster pass `--tls-allow-classical-kx` to those two, or the pods never become ready.
+
 `wayhouse-controller init --target k8s-secret | kubectl apply -f -` prints three Secret manifests
 (`wayhouse-tokens` with every key the example Secret has, `wayhouse-keyring`, `wayhouse-tls` with
 the CA certificate and the two leaves, not the CA key) for the `wayhouse` namespace (`--namespace`).
@@ -820,7 +822,7 @@ wayhouse-controller --listen 0.0.0.0:8443 \
   every binary's `/metrics` (docs/06). The limits are flags: `--tls-max-pending` (512),
   `--tls-max-pending-per-source` (16), `--tls-new-per-source-per-sec` (20; `0` turns the
   rate limit off) and `--tls-new-per-source-burst` (64); raise the per-source ones for
-  a fleet that reaches the service from behind one NAT. No client certificates (mTLS).
+  a fleet that reaches the service from behind one NAT. TLS is 1.3 only, and the controller, aggregator and proxy admin listeners accept only the post-quantum hybrid key exchange X25519MLKEM768; `--tls-allow-classical-kx` also accepts clients without it (an older curl); the solo Compose bundle sets it on the controller and aggregator because its seed step uses one. The console listener always keeps the classical fallback, for browsers. No client certificates (mTLS).
 - **`wayhouse-aggregator`** takes the same two flags with the same behaviour. Instances then
   push to `--aggregator https://…` (plus `--ca-file` for a private CA), and the same
   goes for a child tier's `--parent-url` and `wayhouse-ui --aggregator-url`.
@@ -833,7 +835,7 @@ wayhouse-controller --listen 0.0.0.0:8443 \
 - **`wayhouse`'s admin API** is configured in the YAML, next to `listen`:
   `settings.admin.tls: { cert: <chain.pem>, key: <key.pem> }` (both required, plus the
   optional handshake limits `max_pending`, `max_pending_per_source`,
-  `new_per_source_per_sec`, `new_per_source_burst`, same meaning as the flags above;
+  `new_per_source_per_sec`, `new_per_source_burst`, same meaning as the flags above, and `allow_classical_kx` (same as `--tls-allow-classical-kx`);
   startup-only like `listen`; the files renew like the flags above; `wayhouse --check`
   loads them). The admin URL `wayhouse` reports to the aggregator then becomes
   `https://<settings.admin.listen>`, so the certificate needs that address as a SAN
@@ -950,8 +952,8 @@ Raft RPCs (`/raft/append`, `/raft/vote`, `/raft/snapshot`) and writes a follower
 forwards to the leader then go over HTTPS. `id=host:port` still means plain HTTP, and
 the two forms can be mixed. Raft carries the `--ha-token`, so a replica **refuses to start** with a
 plain-HTTP peer beyond loopback (and `POST /admin/ha/members` refuses such an address with a `422`)
-unless `--allow-insecure-controller` is set, for a cluster network that is private by construction
-(the Kubernetes HA overlay does not need it: its peers are `https://`); the same flag covers a slave's `--parent-url`. An entry that is not `http(s)://host[:port]` (another
+unless `--allow-insecure-ha` is set, for a cluster network that is private by construction
+(the Kubernetes HA overlay does not need it: its peers are `https://`); this covers `--ha-advertise` and `--ha-join-via` too. A slave's `--parent-url` has its own flag, `--allow-insecure-controller`. An entry that is not `http(s)://host[:port]` (another
 scheme, a path, a query, user info) stops the replica at startup naming the entry.
 Verified by `wayhouse-fleet-tests` `ha_tls.rs`: three replicas that reach each other only
 through private-CA terminators elect a leader, forward writes and all serve the last

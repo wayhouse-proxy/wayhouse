@@ -88,6 +88,21 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
     Some(at.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
+/// TLS 1.3 only (1.2 would allow a classical-only key exchange). The key exchange stays
+/// hybrid-first with classical fallback: a public CA is not ours to dictate to.
+fn tls_config(
+    verifier: Arc<dyn rustls::client::danger::ServerCertVerifier>,
+) -> Result<rustls::ClientConfig, IssueError> {
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(|e| IssueError::Account(e.to_string()))?
+    .dangerous()
+    .with_custom_certificate_verifier(verifier)
+    .with_no_client_auth())
+}
+
 /// The default client: HTTPS only, the platform's certificate verifier plus `extra_roots`.
 fn default_client(
     extra_roots: &[rustls_pki_types::CertificateDer<'static>],
@@ -100,10 +115,7 @@ fn default_client(
         Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .map_err(|e| IssueError::Account(e.to_string()))?;
-    let tls = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+    let tls = tls_config(Arc::new(verifier))?;
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls)
         .https_only()
@@ -628,6 +640,68 @@ mod tests {
             .pem();
         let ca = ca().with_extra_roots_pem(pem.as_bytes()).unwrap();
         assert!(default_client(&ca.extra_roots).is_ok());
+    }
+
+    /// An in-memory handshake of the ACME client config against a server limited to `version`:
+    /// whether it completes.
+    fn acme_handshake_completes(version: &'static rustls::SupportedProtocolVersion) -> bool {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["ca.example".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.der().clone()).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            provider.clone(),
+        )
+        .build()
+        .unwrap();
+        let mut client = rustls::ClientConnection::new(
+            Arc::new(tls_config(verifier).unwrap()),
+            "ca.example".try_into().unwrap(),
+        )
+        .unwrap();
+        let server_config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls_pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+            )
+            .unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(server_config)).unwrap();
+        for _ in 0..8 {
+            let mut buf = Vec::new();
+            client.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() && server.read_tls(&mut buf.as_slice()).is_err() {
+                return false;
+            }
+            if server.process_new_packets().is_err() {
+                return false;
+            }
+            let mut buf = Vec::new();
+            server.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() && client.read_tls(&mut buf.as_slice()).is_err() {
+                return false;
+            }
+            if client.process_new_packets().is_err() {
+                return false;
+            }
+            if !client.is_handshaking() && !server.is_handshaking() {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn the_acme_client_speaks_tls_1_3_and_not_1_2() {
+        assert!(acme_handshake_completes(&rustls::version::TLS13), "control");
+        assert!(!acme_handshake_completes(&rustls::version::TLS12));
     }
 
     #[test]

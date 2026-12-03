@@ -88,10 +88,10 @@ tempfile = "3"
 wayhouse-http = { path = "crates/wayhouse-http", default-features = false }
 # Native TLS servers (wayhouse-http's `server` feature) and the test TLS terminator in
 # wayhouse-fleet-tests; aws-lc-rs, the provider with the X25519MLKEM768 hybrid (#N).
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 # Direct dependency only to switch on `prefer-post-quantum` (offer X25519MLKEM768 first on
 # every client hello); feature unification applies it to reqwest and hyper-rustls too.
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
 tokio-stream = "0.1"
 similar = "2"
 rand = "0.8"
