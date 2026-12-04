@@ -1590,7 +1590,7 @@ mod tests {
     use super::*;
 
     /// `docs/reference/openapi/proxy-admin.json` is the rendering of [`AdminApi`] the docs site is
-    /// built from. Regenerate it with `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse openapi`.
+    /// built from. Regenerate it with `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse the_checked_in_spec_is_current`.
     #[test]
     fn the_checked_in_spec_is_current() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1605,7 +1605,7 @@ mod tests {
         let have = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(
             have == want,
-            "{} is out of date; run `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse openapi` and commit it",
+            "{} is out of date; run `WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse the_checked_in_spec_is_current` and commit it",
             path.display()
         );
     }
