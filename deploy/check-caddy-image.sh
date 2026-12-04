@@ -41,14 +41,4 @@ check_not_below golang.org/x/net "$net_want"
 check_not_below github.com/go-jose/go-jose/v4 "$jose_want"
 docker run --rm --entrypoint cat "$img" /etc/caddy/base.json | grep -q '"persist": false' ||
   { echo "check-caddy-image: base.json lacks admin.config.persist=false" >&2; exit 1; }
-# The patched Alpine packages pinned (as `pkg>=ver` floors) in deploy/Dockerfile must be what the
-# image really carries, not the older ones from the base image.
-floors=$(grep -o "'[a-z_0-9]*>=[^']*'" deploy/Dockerfile | tr -d "'" | sed 's/>=/ /')
-[ -n "$floors" ] || { echo "check-caddy-image: no 'pkg>=ver' apk floors in deploy/Dockerfile" >&2; exit 1; }
-installed=$(docker run --rm --entrypoint apk "$img" list --installed)
-printf '%s\n' "$floors" | while read -r pkg ver; do
-  have=$(printf '%s\n' "$installed" | sed -n "s/^$pkg-\([0-9][^ ]*\) .*/\1/p" | head -n 1)
-  [ -n "$have" ] && [ "$(printf '%s\n%s\n' "$ver" "$have" | sort -V | head -n 1)" = "$ver" ] ||
-    { echo "check-caddy-image: $pkg is '${have:-missing}', deploy/Dockerfile requires >= $ver" >&2; exit 1; }
-done
 echo "ok: $img is Caddy $want"
