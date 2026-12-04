@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.0](https://github.com/wayhouse-proxy/wayhouse/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **security:** private CA and certificates on ML-DSA-65 ([#868](https://github.com/wayhouse-proxy/wayhouse/issues/868))
+* TLS 1.3 only, plain-http HA links need --allow-insecure-ha ([#860](https://github.com/wayhouse-proxy/wayhouse/issues/860))
+* **tunnel:** require a preshared key for every origin ([#862](https://github.com/wayhouse-proxy/wayhouse/issues/862))
+
+### Features
+
+* describe the proxy admin API with OpenAPI generated from the handlers ([#845](https://github.com/wayhouse-proxy/wayhouse/issues/845)) ([6b59660](https://github.com/wayhouse-proxy/wayhouse/commit/6b59660b865ed0cbee7677ea94d84575356241b4))
+* **security:** add a backup public-key slot for the registry and release feed keys ([#879](https://github.com/wayhouse-proxy/wayhouse/issues/879)) ([f06bd65](https://github.com/wayhouse-proxy/wayhouse/commit/f06bd657ea1b7ea80499a89aea8151c55d091d52))
+* **security:** pin the backup public keys for the registry and release feed ([#880](https://github.com/wayhouse-proxy/wayhouse/issues/880)) ([49f509b](https://github.com/wayhouse-proxy/wayhouse/commit/49f509b67002b669e1845179a71ba7666d1fe24f))
+* **security:** pin the ML-DSA-65 registry and release feed public keys ([#864](https://github.com/wayhouse-proxy/wayhouse/issues/864)) ([410b1dd](https://github.com/wayhouse-proxy/wayhouse/commit/410b1ddbcdf91c76ca8db6b29f49879916788db1))
+* **security:** private CA and certificates on ML-DSA-65 ([#868](https://github.com/wayhouse-proxy/wayhouse/issues/868)) ([8f713fa](https://github.com/wayhouse-proxy/wayhouse/commit/8f713fa4dff2ef69e89e5abb58888d4ce86abe1c))
+* **security:** sign registry artifacts and the release feed with ML-DSA-65 ([#861](https://github.com/wayhouse-proxy/wayhouse/issues/861)) ([8c3cfe7](https://github.com/wayhouse-proxy/wayhouse/commit/8c3cfe76914c029a73cdf5c80e23e4438777e6ed))
+* **security:** step-up assertion on ML-DSA-65 instead of Ed25519 ([#863](https://github.com/wayhouse-proxy/wayhouse/issues/863)) ([aeecfc9](https://github.com/wayhouse-proxy/wayhouse/commit/aeecfc902e22c33c151541519a339252cbcf2b3f))
+* TLS 1.3 only, plain-http HA links need --allow-insecure-ha ([#860](https://github.com/wayhouse-proxy/wayhouse/issues/860)) ([f7fc857](https://github.com/wayhouse-proxy/wayhouse/commit/f7fc85726d80deaccc74c4b5197ff8008a3f507d))
+* **tunnel:** require a preshared key for every origin ([#862](https://github.com/wayhouse-proxy/wayhouse/issues/862)) ([217bb71](https://github.com/wayhouse-proxy/wayhouse/commit/217bb7119cf1ecaf5f8a89602c419c71086d1a42))
+
+
+### Bug Fixes
+
+* **controller:** flag keyless origins and tidy tunnel key leftovers ([#878](https://github.com/wayhouse-proxy/wayhouse/issues/878)) ([6e7b1e6](https://github.com/wayhouse-proxy/wayhouse/commit/6e7b1e6dc29bb5b00ae62b88756c022d426a19fc))
+* regenerate proxy-admin.json in make update-openapi ([#892](https://github.com/wayhouse-proxy/wayhouse/issues/892)) ([dcf2df0](https://github.com/wayhouse-proxy/wayhouse/commit/dcf2df04a73021b730e7803ff89a627738a623a4))
+* **security:** bump react-router to 7.18.7 ([#891](https://github.com/wayhouse-proxy/wayhouse/issues/891)) ([8c7f2a4](https://github.com/wayhouse-proxy/wayhouse/commit/8c7f2a48a5dab0cf5edb621635aa0d6c00d748d0))
+
 ## [0.4.0](https://github.com/wayhouse-proxy/wayhouse/compare/v0.3.0...v0.4.0) (2026-11-25)
 
 
