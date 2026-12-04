@@ -49,6 +49,10 @@ or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the 
    `tag-release`: required reviewer yourself, deployment branches limited to `main`); GitHub
    creates a missing environment on the fly with no rules, which would drop the approval. A tool
    or a Claude thread may dispatch it only when the maintainer asks.
+   Consider a tag ruleset for `v*` (Settings > Rules > New tag ruleset: restrict creations, updates
+   and deletions) so only the maintainer, and the `github-actions` app for this workflow, can
+   create release tags; today only `main` has a ruleset. `release.yml` itself refuses to publish
+   from anything but a tag.
 4. Watch `release.yml`. If `publish` fails half-way, re-run it; the pushes are idempotent.
 5. The `release-feed` job (after `publish`) creates the GitHub release if there is none, builds
    `release-feed.json` from the releases list, signs it with the release key and attaches it and

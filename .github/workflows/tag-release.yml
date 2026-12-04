@@ -66,7 +66,8 @@ jobs:
           printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
             { echo "::error::version must look like v0.5.0 or v0.5.0-rc.1"; exit 1; }
           if [ -n "$INPUT_SHA" ]; then
-            printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' ||
+            case "$INPUT_SHA" in *[!0-9a-f]*) bad=1 ;; *) [ "${#INPUT_SHA}" -eq 40 ] || bad=1 ;; esac
+            [ -z "${bad:-}" ] ||
               { echo "::error::sha must be 40 lowercase hex characters (or empty for the tip of main)"; exit 1; }
             sha="$INPUT_SHA"
           else
@@ -147,7 +148,7 @@ jobs:
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -eu
-          if ! gh workflow run release.yml --repo "$REPO" --ref "$VERSION"; then
+          if ! gh workflow run release.yml --repo "$REPO" --ref "refs/tags/$VERSION"; then
             echo "::error::tag $VERSION exists on $SHA but release.yml was not started: run Actions > Release > Run workflow and pick the tag $VERSION"
             exit 1
           fi

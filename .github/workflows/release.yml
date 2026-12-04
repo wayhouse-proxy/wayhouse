@@ -19,7 +19,8 @@ name: Release
 #
 # It also accepts a manual dispatch with the tag as the ref ("Use workflow from": the tag).
 # tag-release.yml uses that: a tag created by GITHUB_TOKEN starts no push workflow, a dispatch
-# does. On a branch ref `verify` fails (the ref is not a vX.Y.Z tag), so nothing publishes.
+# does. `verify` refuses any run whose ref is not a tag (GITHUB_REF_TYPE), so a branch that
+# happens to be named like a tag cannot publish.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
@@ -47,7 +48,11 @@ jobs:
         id: version
         env:
           TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          # A manual dispatch can pick a branch; one named like v0.5.0 would pass every
+          # check below. Only a real tag publishes.
+          [ "$REF_TYPE" = tag ] || { echo "::error::release.yml must run on a tag, not a $REF_TYPE"; exit 1; }
           python3 .github/scripts/check_release_test.py
           python3 .github/scripts/check_version_policy_test.py
           python3 .github/scripts/check_version_policy.py >/dev/null
