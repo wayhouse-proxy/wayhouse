@@ -69,20 +69,27 @@ jobs:
         with:
           ref: ${{ steps.branch.outputs.name }}
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
-      # release-please edits Cargo.toml only; its TOML updater cannot address the
-      # ten Cargo.lock entries reliably, so the lockfile is refreshed here. The
-      # `checks` job then proves Cargo.toml and Cargo.lock agree.
-      - name: Refresh Cargo.lock
+      # release-please edits Cargo.toml only. Two things derive from the version and are
+      # refreshed here, in one commit: the lockfile (its TOML updater cannot address the
+      # ten Cargo.lock entries reliably) and the checked-in OpenAPI specs, which embed
+      # the crate version (`make update-openapi`; the `the_checked_in_spec_is_current`
+      # tests fail on the release PR otherwise, #888). The `checks` job then proves
+      # Cargo.toml and Cargo.lock agree.
+      - name: Install protoc
+        if: steps.rp.outputs.prs_created == 'true'
+        uses: ./.github/actions/apt-install
+      - name: Refresh Cargo.lock and OpenAPI specs
         if: steps.rp.outputs.prs_created == 'true'
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
         run: |
           cargo update --workspace
-          if ! git diff --quiet Cargo.lock; then
+          make update-openapi
+          if ! git diff --quiet Cargo.lock docs/reference/openapi; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Cargo.lock
-            git commit -m "chore: update Cargo.lock for the release"
+            git add Cargo.lock docs/reference/openapi
+            git commit -m "chore: refresh Cargo.lock and OpenAPI specs for the release"
             git push origin "HEAD:$BRANCH"
           fi
       - name: Run CI on the release branch

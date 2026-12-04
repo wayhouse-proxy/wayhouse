@@ -1,10 +1,17 @@
 # Convenience wrapper around the cargo commands CI runs.
 # Requires `cargo` on PATH (rustup: `source "$HOME/.cargo/env"`).
 
-.PHONY: check fmt lint test test-minimal audit build run fuzz bench bench-udp-batch sniffers-fetch ui ui-test ui-e2e tunnel-ns-check tunnel-e2e tunnel-e2e-ci deploy-images deploy-scan deploy-lint deploy-smoke deploy-solo-smoke deploy-solo-control-smoke docs-fmt docs-fmt-check docs-links site docs-coverage docs-deep-dive help
+.PHONY: check fmt lint test test-minimal audit build run fuzz bench bench-udp-batch sniffers-fetch ui ui-test ui-e2e tunnel-ns-check tunnel-e2e tunnel-e2e-ci deploy-images deploy-scan deploy-lint deploy-smoke deploy-solo-smoke deploy-solo-control-smoke docs-fmt docs-fmt-check docs-links site docs-coverage docs-deep-dive update-openapi help
 
 ## check: everything CI runs — format check, clippy (deny warnings), tests
 check: fmt-check lint test test-minimal
+
+## update-openapi: rewrite docs/reference/openapi/*.json from the code (the `the_checked_in_spec_is_current` tests fail until you do after a spec or version change; the release PR workflow runs this)
+update-openapi:
+	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse openapi
+	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-controller openapi
+	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-aggregator openapi
+	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-ui --lib openapi
 
 ## fmt: apply rustfmt
 fmt:
