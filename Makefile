@@ -8,7 +8,7 @@ check: fmt-check lint test test-minimal
 
 ## update-openapi: rewrite docs/reference/openapi/*.json from the code (the `the_checked_in_spec_is_current` tests fail until you do after a spec or version change; the release PR workflow runs this)
 update-openapi:
-	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse openapi
+	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse the_checked_in_spec_is_current
 	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-controller openapi
 	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-aggregator openapi
 	WAYHOUSE_UPDATE_OPENAPI=1 cargo test -p wayhouse-ui --lib openapi
