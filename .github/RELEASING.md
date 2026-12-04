@@ -37,6 +37,22 @@ or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the 
 2. Wait for CI on the merge commit on `main`.
 3. Tag that commit `v0.N.P` and push the tag. The tag stays manual (release-please runs with
    `skip-github-release`) so `release.yml` triggers and its `verify` job runs in order.
+   Either push an annotated tag yourself (`git tag -a v0.N.P <sha> -m "wayhouse 0.N.P"`), or run
+   **Actions > Tag release > Run workflow** on `main` with the version (and optionally the
+   commit; the default is the tip of `main`). The workflow waits for your approval in the
+   `tag-release` environment, checks that the version equals the workspace version, the commit is
+   on `main` with a green `ci.yml` run, the tag is new and the release PR is merged, creates the
+   annotated tag through the API and then dispatches `release.yml` on it (a tag created with
+   `GITHUB_TOKEN` starts no push workflow, a dispatch does, so no personal token is needed).
+   Tag only a commit whose `release.yml` already has the `workflow_dispatch` trigger. The first
+   time, create the environment **before** running it (Settings > Environments > New environment
+   `tag-release`: required reviewer yourself, deployment branches limited to `main`); GitHub
+   creates a missing environment on the fly with no rules, which would drop the approval. A tool
+   or a Claude thread may dispatch it only when the maintainer asks.
+   Consider a tag ruleset for `v*` (Settings > Rules > New tag ruleset: restrict creations, updates
+   and deletions) so only the maintainer, and the `github-actions` app for this workflow, can
+   create release tags; today only `main` has a ruleset. `release.yml` itself refuses to publish
+   from anything but a tag.
 4. Watch `release.yml`. If `publish` fails half-way, re-run it; the pushes are idempotent.
 5. The `release-feed` job (after `publish`) creates the GitHub release if there is none, builds
    `release-feed.json` from the releases list, signs it with the release key and attaches it and

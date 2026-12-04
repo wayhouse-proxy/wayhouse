@@ -313,7 +313,7 @@ client from `crates/wayhouse/proto/resolver.proto`.
 | Finished a roadmap item | status legend in `docs/08-roadmap.md`, `README.md` status block |
 | New per-connection task or hop | `docs/latency-ledger.md` |
 | Architectural decision | ADR table in `docs/09-technology-choices.md` |
-| Release or version change | `.github/RELEASING.md`, `.github/CONTRIBUTING.md` (conventions), `deploy/README.md`, `.github/scripts/check_version_policy.py` (never reach 1.0 by tooling) |
+| Release or version change | `.github/RELEASING.md`, `.github/workflows/release.yml` and `tag-release.yml` (the tag-by-workflow path), `.github/CONTRIBUTING.md` (conventions), `deploy/README.md`, `.github/scripts/check_version_policy.py` (never reach 1.0 by tooling) |
 
 ---
 

@@ -1,0 +1,158 @@
+name: Tag release
+
+# Creates the annotated release tag, then starts release.yml on it. It replaces
+# "git tag -a vX.Y.Z && git push" on a laptop (RELEASING.md, issue #894). Manual only:
+# nothing runs it except a person pressing Run workflow (or `gh workflow run tag-release.yml`
+# on that person's behalf, when they ask).
+#
+# Gates, in order, all before anything is created:
+#   - it runs from `main` only;
+#   - the job sits in the `tag-release` environment: it waits for the maintainer's approval
+#     (required reviewer, deployment branches limited to `main`; see RELEASING.md). Create that
+#     environment BEFORE the first run: GitHub makes a missing one on the fly, with no rules;
+#   - the version is vMAJOR.MINOR.PATCH[-pre] and equals [workspace.package] version at the
+#     commit (same check as release.yml); the commit is on `main`, CI succeeded on it, the
+#     tag does not exist, and a stable version has its release PR merged into that commit.
+#
+# A tag pushed with GITHUB_TOKEN starts no workflow (GitHub's loop guard), but a
+# workflow_dispatch does. So this does not push a tag and hope: it creates the tag through
+# the API and dispatches release.yml with the tag as its ref (release.yml accepts that, and
+# its `verify` job repeats the checks). No personal access token, GitHub App or other
+# long-lived secret is needed. The price is `actions: write` (dispatch) next to
+# `contents: write` (create the tag).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to create, e.g. v0.5.0 (must equal the workspace version)"
+        required: true
+        type: string
+      sha:
+        description: "Commit to tag (40 hex characters; empty = tip of main). It must be on main"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04   # pinned like ci.yml
+    timeout-minutes: 15
+    environment: tag-release
+    permissions:
+      contents: write        # create the tag
+      actions: write         # dispatch release.yml on it; also reads CI's runs
+      pull-requests: read    # find the merged release PR
+    env:
+      REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      INPUT_SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0   # origin/main, to prove the commit is on it
+          persist-credentials: false
+      - name: Resolve the commit
+        id: commit
+        run: |
+          set -eu
+          printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
+            { echo "::error::version must look like v0.5.0 or v0.5.0-rc.1"; exit 1; }
+          if [ -n "$INPUT_SHA" ]; then
+            case "$INPUT_SHA" in *[!0-9a-f]*) bad=1 ;; *) [ "${#INPUT_SHA}" -eq 40 ] || bad=1 ;; esac
+            [ -z "${bad:-}" ] ||
+              { echo "::error::sha must be 40 lowercase hex characters (or empty for the tip of main)"; exit 1; }
+            sha="$INPUT_SHA"
+          else
+            sha=$(git rev-parse HEAD)
+          fi
+          git cat-file -e "$sha^{commit}" || { echo "::error::$sha is not a commit of this repository"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main ||
+            { echo "::error::$sha is not on main"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Version matches the workspace version at that commit
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -eu
+          git show "$SHA:Cargo.toml" > "$RUNNER_TEMP/Cargo.toml"
+          python3 .github/scripts/check_release.py "$VERSION" "$RUNNER_TEMP/Cargo.toml"
+          # release.yml is read from the tag, so that commit must already accept a dispatch.
+          git show "$SHA:.github/workflows/release.yml" | grep -Eq '^  workflow_dispatch:' ||
+            { echo "::error::release.yml at $SHA has no workflow_dispatch trigger; tag a later commit of main"; exit 1; }
+      - name: Tag is new, CI passed on the commit, release PR is merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -eu
+          if gh api "repos/$REPO/git/ref/tags/$VERSION" --silent 2>/dev/null; then
+            echo "::error::tag $VERSION already exists; this workflow never moves a tag"; exit 1
+          fi
+          ok=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$SHA" \
+                 --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+          [ "$ok" -ge 1 ] || {
+            echo "::error::no successful CI run for $SHA. Wait for CI on main, or run CI by hand (Actions > CI > Run workflow on main), then run this again."
+            exit 1
+          }
+          case "$VERSION" in
+            *-*) echo "pre-release $VERSION: set by hand in a normal PR, no release PR to look for"; exit 0 ;;
+          esac
+          # release-please keeps `autorelease: pending` on a merged release PR until its tag exists.
+          want="chore(main): release ${VERSION#v}"
+          found=""
+          for n in $(gh api -X GET search/issues \
+                       -f q="repo:$REPO is:pr is:merged label:\"autorelease: pending\" \"release ${VERSION#v}\" in:title" \
+                       --jq '.items[].number'); do
+            row=$(gh api "repos/$REPO/pulls/$n" --jq '[.title, .merge_commit_sha] | @tsv')
+            title=${row%%$'\t'*}
+            merge=${row##*$'\t'}
+            [ "$title" = "$want" ] || continue
+            git cat-file -e "$merge^{commit}" 2>/dev/null &&
+              git merge-base --is-ancestor "$merge" "$SHA" && found="$n"
+          done
+          [ -n "$found" ] || {
+            echo "::error::no merged release PR titled '$want' is contained in $SHA. Merge the release PR first (RELEASING.md)."
+            exit 1
+          }
+          echo "release PR #$found is merged and contained in $SHA"
+      - name: Create the annotated tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          message=$(printf 'wayhouse %s\n\nTagged by the Tag release workflow, started by %s: %s' \
+            "${VERSION#v}" "$ACTOR" "$RUN_URL")
+          tag_object=$(gh api "repos/$REPO/git/tags" \
+            -f tag="$VERSION" -f message="$message" -f object="$SHA" -f type=commit \
+            -f 'tagger[name]=github-actions[bot]' \
+            -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' \
+            --jq .sha)
+          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$VERSION" -f sha="$tag_object" --silent
+          echo "created annotated tag $VERSION on $SHA"
+      # Pushing the tag started nothing; a dispatch does. release.yml uses the dispatch ref
+      # as the tag, so the images, the release and the feed are exactly those of a pushed tag.
+      - name: Start release.yml on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -eu
+          if ! gh workflow run release.yml --repo "$REPO" --ref "refs/tags/$VERSION"; then
+            echo "::error::tag $VERSION exists on $SHA but release.yml was not started: run Actions > Release > Run workflow and pick the tag $VERSION"
+            exit 1
+          fi
+          {
+            echo "### Tagged $VERSION"
+            echo "Commit \`$SHA\`. Release workflow started on the tag; watch [Release](https://github.com/$REPO/actions/workflows/release.yml)."
+          } >> "$GITHUB_STEP_SUMMARY"
