@@ -16,9 +16,14 @@ name: Release
 #      (and `latest`) tags that point at both. A build or smoke failure on either
 #      architecture therefore leaves nothing public; only a registry error mid-push
 #      can still leave a partial set (re-run the workflow: the pushes are idempotent).
+#
+# It also accepts a manual dispatch with the tag as the ref ("Use workflow from": the tag).
+# tag-release.yml uses that: a tag created by GITHUB_TOKEN starts no push workflow, a dispatch
+# does. On a branch ref `verify` fails (the ref is not a vX.Y.Z tag), so nothing publishes.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
