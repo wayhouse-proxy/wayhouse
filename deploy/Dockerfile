@@ -160,6 +160,14 @@ COPY --from=caddy-build --chmod=0755 /out/caddy /usr/bin/caddy
 # Caddy is a static Go binary and never runs curl, so drop the base image's curl and the
 # libcurl/brotli-libs it pulls in (Trivy flags both; nothing here needs them).
 RUN apk del --no-cache curl libcurl brotli-libs
+# Alpine fixed busybox (httpd document-root disclosure, 1.37.0-r32) and OpenSSL (QUIC DoS, 3.5.10-r0)
+# after the official caddy image was built. Caddy uses neither (static Go binary, entrypoint is
+# caddy, no httpd), but Trivy flags the packages, so upgrade just those. The `>=` floors fail the
+# build loudly if the repository lacks the fix; deploy/check-caddy-image.sh re-checks them.
+# Drop this RUN (and the check) once the official image's base ships these or newer.
+RUN retry() { for d in 0 10 30 60; do sleep $d; "$@" && return 0; done; return 1; }; \
+    retry apk add --no-cache --upgrade 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+      'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 COPY deploy/caddy/base.json /etc/caddy/base.json
 # Caddy is Apache-2.0: ship the text and the attribution.
 COPY LICENSE-APACHE deploy/caddy/NOTICE /licenses/
