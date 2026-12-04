@@ -1,3 +1,17 @@
 # Trivy findings accepted for deploy/scan-images.sh (the deploy CI job).
 # One vulnerability ID per line, each with a comment: why it doesn't apply or
-# can't be fixed yet, and when to look again. Empty on purpose.
+# can't be fixed yet, and when to look again.
+
+# Recheck 2026-12-18 (issue #890). The wayhouse-caddy image is the official caddy base (Alpine 3.24).
+# Alpine's source tree already carries the fixes (busybox 1.37.0-r32, openssl 3.5.10-r0) but the
+# published packages are still busybox r31 / openssl 3.5.9, so an `apk upgrade` fails (tried in
+# #891, reverted). Caddy is a static Go binary: its entrypoint is caddy, nothing starts busybox
+# httpd, and Go's own TLS/QUIC stack is used, not OpenSSL. Remove these lines (and upgrade
+# busybox, busybox-binsh, ssl_client, libssl3 and libcrypto3 in the Dockerfile if the base still
+# lags) once Alpine publishes the packages.
+# busybox httpd served from an unconfigured document root (busybox, busybox-binsh, ssl_client).
+CVE-2026-140044
+# OpenSSL QUIC: unbounded RETIRE_CONNECTION_ID frame queue (libssl3, libcrypto3).
+CVE-2026-107494
+# OpenSSL QUIC: unbounded memory retention for rejected streams (libssl3, libcrypto3).
+CVE-2026-124709
