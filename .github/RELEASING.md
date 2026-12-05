@@ -34,10 +34,13 @@ pull requests" must be on, otherwise the run fails with "GitHub Actions is not p
 or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the setting.
 
 0. Write the release notes: `.github/release-notes/vX.Y.Z.md`, plain prose for people (highlights,
-   breaking changes, upgrade notes; see `v0.5.0.md`), merged to `main` in a normal PR. Without it a
+   breaking changes, upgrade notes; see `v0.5.0.md`). Its first line is the release title,
+   exactly `## Wayhouse X.Y.Z: <main topics>` (the file's own version, topics in a few words, such
+   as `## Wayhouse 0.5.0: post-quantum security`); the check refuses anything else. It is merged to `main` in a normal PR. Without it a
    stable release PR fails `ci-ok`, **Tag release** refuses, and `release.yml` stops in `verify`
-   before it builds anything. `release.yml` puts the file above the generated changelog on the
-   GitHub release (`gh release create --notes-file ... --generate-notes`). A pre-release may have
+   before it builds anything. `release.yml` takes the title from that first line and puts
+   the rest above the generated changelog on the GitHub release (`gh release create --title ...
+--notes-file ... --generate-notes`). A pre-release may have
    one and needs none. The notes are drafted by Claude from the changelog (`CHANGELOG.md` and the
    migration page) before the release PR merges, written as "we", the team behind wayhouse: no
    personal names, no first person singular. Review and edit the draft like any PR. A release that already exists is never edited by the workflow; change
