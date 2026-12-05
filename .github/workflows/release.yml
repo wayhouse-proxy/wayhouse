@@ -252,12 +252,22 @@ jobs:
           case "$TAG" in *-*) flags="--prerelease --latest=false" ;; *)
             if [ "$LATEST" = true ]; then flags="--latest"; else flags="--latest=false"; fi ;;
           esac
-          # The curated notes (.github/release-notes/, checked in `verify`) go on top; GitHub
-          # appends the generated changelog below them (#896). A pre-release may have none.
+          # The curated notes (.github/release-notes/, checked in `verify`): their first line is the
+          # title ("Wayhouse X.Y.Z: topics"), the rest goes on top and GitHub appends the generated
+          # changelog below it (#896, #898). A pre-release may have none: then the tag is the title.
+          # Title and body travel as files and quoted arguments, never through the shell's parsing.
+          title="$TAG"
           notes=""
-          [ ! -f ".github/release-notes/$TAG.md" ] || notes="--notes-file .github/release-notes/$TAG.md"
-          # shellcheck disable=SC2086
-          gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes $notes --verify-tag $flags
+          if [ -f ".github/release-notes/$TAG.md" ]; then
+            python3 .github/scripts/check_release_notes.py --split "$TAG" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/notes.md"
+            title=$(cat "$RUNNER_TEMP/title.txt")
+            notes="$RUNNER_TEMP/notes.md"
+          fi
+          if [ -n "$notes" ]; then
+            gh release create "$TAG" --repo "$REPO" --title "$title" --generate-notes --notes-file "$notes" --verify-tag $flags
+          else
+            gh release create "$TAG" --repo "$REPO" --title "$title" --generate-notes --verify-tag $flags
+          fi
       - name: List the releases
         env:
           GH_TOKEN: ${{ github.token }}
