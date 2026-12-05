@@ -57,6 +57,12 @@ jobs:
           python3 .github/scripts/check_version_policy_test.py
           python3 .github/scripts/check_version_policy.py >/dev/null
           echo "version=$(python3 .github/scripts/check_release.py "$TAG")" >> "$GITHUB_OUTPUT"
+      - name: Curated release notes exist (stable releases)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 .github/scripts/check_release_notes_test.py
+          python3 .github/scripts/check_release_notes.py "$TAG"
       - name: Only the highest stable tag moves `latest`
         id: latest
         env:
@@ -246,8 +252,12 @@ jobs:
           case "$TAG" in *-*) flags="--prerelease --latest=false" ;; *)
             if [ "$LATEST" = true ]; then flags="--latest"; else flags="--latest=false"; fi ;;
           esac
+          # The curated notes (.github/release-notes/, checked in `verify`) go on top; GitHub
+          # appends the generated changelog below them (#896). A pre-release may have none.
+          notes=""
+          [ ! -f ".github/release-notes/$TAG.md" ] || notes="--notes-file .github/release-notes/$TAG.md"
           # shellcheck disable=SC2086
-          gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes --verify-tag $flags
+          gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes $notes --verify-tag $flags
       - name: List the releases
         env:
           GH_TOKEN: ${{ github.token }}

@@ -33,6 +33,14 @@ The repository setting Settings > Actions > General > "Allow GitHub Actions to c
 pull requests" must be on, otherwise the run fails with "GitHub Actions is not permitted to create
 or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the setting.
 
+0. Write the release notes: `.github/release-notes/vX.Y.Z.md`, plain prose for people (highlights,
+   breaking changes, upgrade notes; see `v0.5.0.md`), merged to `main` in a normal PR. Without it a
+   stable release PR fails `ci-ok`, **Tag release** refuses, and `release.yml` stops in `verify`
+   before it builds anything. `release.yml` puts the file above the generated changelog on the
+   GitHub release (`gh release create --notes-file ... --generate-notes`). A pre-release may have
+   one and needs none. A release that already exists is never edited by the workflow; change
+   its text by hand with `gh release edit vX.Y.Z --notes-file ...` (the generated changelog
+   is then part of the file you give it).
 1. Merge the release PR (check the proposed version and changelog first).
 2. Wait for CI on the merge commit on `main`.
 3. Tag that commit `v0.N.P` and push the tag. The tag stays manual (release-please runs with
