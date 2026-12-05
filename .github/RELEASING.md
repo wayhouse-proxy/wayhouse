@@ -38,7 +38,9 @@ or approve pull requests"; a `RELEASE_PLEASE_TOKEN` secret works instead of the 
    stable release PR fails `ci-ok`, **Tag release** refuses, and `release.yml` stops in `verify`
    before it builds anything. `release.yml` puts the file above the generated changelog on the
    GitHub release (`gh release create --notes-file ... --generate-notes`). A pre-release may have
-   one and needs none. A release that already exists is never edited by the workflow; change
+   one and needs none. The notes are drafted by Claude from the changelog (`CHANGELOG.md` and the
+   migration page) before the release PR merges, written as "we", the team behind wayhouse: no
+   personal names, no first person singular. Review and edit the draft like any PR. A release that already exists is never edited by the workflow; change
    its text by hand with `gh release edit vX.Y.Z --notes-file ...` (the generated changelog
    is then part of the file you give it).
 1. Merge the release PR (check the proposed version and changelog first).
