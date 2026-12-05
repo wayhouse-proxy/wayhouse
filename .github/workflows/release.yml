@@ -265,12 +265,23 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/feed"
           gh api "repos/$REPO/releases" --paginate > "$RUNNER_TEMP/feed/releases.json"
+          # The list can lag a moment behind the release created above (#900), so the feed
+          # of 0.4.0 and 0.5.0 left out its own release. Ask for this tag directly and add
+          # it as one more page when the list does not have it.
+          if ! jq -s -e --arg tag "$TAG" 'any(.[][]; .tag_name == $tag)' "$RUNNER_TEMP/feed/releases.json" >/dev/null 2>&1; then
+            gh api "repos/$REPO/releases/tags/$TAG" | jq -s '.' >> "$RUNNER_TEMP/feed/releases.json"
+          fi
       - name: Build the tool and the feed (no secrets, no token)
         run: |
           set -eu
           cargo build --locked --release -p wayhouse-registry --bin wayhouse-registry-gen
           target/release/wayhouse-registry-gen release-feed \
             --releases "$RUNNER_TEMP/feed/releases.json" --out "$RUNNER_TEMP/feed/release-feed.json"
+          # A stable release's feed must list that release (#900); a pre-release is never listed.
+          case "$TAG" in *-*) ;; *)
+            jq -e --arg v "${TAG#v}" 'any(.releases[]; .version == $v)' "$RUNNER_TEMP/feed/release-feed.json" >/dev/null ||
+              { echo "::error::the feed does not list $TAG; nothing was signed or published"; exit 1; } ;;
+          esac
       - name: Sign the feed (only the signing secret, only the built signer)
         env:
           WAYHOUSE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
