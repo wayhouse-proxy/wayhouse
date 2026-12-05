@@ -263,6 +263,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          set -o pipefail
           mkdir -p "$RUNNER_TEMP/feed"
           gh api "repos/$REPO/releases" --paginate > "$RUNNER_TEMP/feed/releases.json"
           # The list can lag a moment behind the release created above (#900), so the feed
