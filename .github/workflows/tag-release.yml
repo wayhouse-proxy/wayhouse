@@ -84,6 +84,12 @@ jobs:
           set -eu
           git show "$SHA:Cargo.toml" > "$RUNNER_TEMP/Cargo.toml"
           python3 .github/scripts/check_release.py "$VERSION" "$RUNNER_TEMP/Cargo.toml"
+          # Stable releases need the curated notes at that commit (#896).
+          mkdir -p "$RUNNER_TEMP/notes"
+          git show "$SHA:.github/release-notes/$VERSION.md" > "$RUNNER_TEMP/notes/$VERSION.md" 2>/dev/null || rm -f "$RUNNER_TEMP/notes/$VERSION.md"
+          git show "$SHA:.github/scripts/check_release_notes.py" > "$RUNNER_TEMP/check_release_notes.py" ||
+            { echo "::error::$SHA predates the release-notes check; tag a later commit of main"; exit 1; }
+          python3 "$RUNNER_TEMP/check_release_notes.py" "$VERSION" "$RUNNER_TEMP/notes"
           # release.yml is read from the tag, so that commit must already accept a dispatch.
           git show "$SHA:.github/workflows/release.yml" | grep -Eq '^  workflow_dispatch:' ||
             { echo "::error::release.yml at $SHA has no workflow_dispatch trigger; tag a later commit of main"; exit 1; }

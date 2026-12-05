@@ -824,6 +824,18 @@ jobs:
         run: |
           python3 .github/scripts/check_version_policy_test.py
           python3 .github/scripts/check_version_policy.py
+      # A release PR (release-please branch, dispatched or PR run) must find the curated notes
+      # on main already: .github/release-notes/vX.Y.Z.md (#896).
+      - name: Release notes script and its tests, and the notes on a release PR
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 .github/scripts/check_release_notes_test.py
+          case "$BRANCH" in
+            release-please--*)
+              version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+              python3 .github/scripts/check_release_notes.py "$version" ;;
+          esac
       - name: The upgrading version table matches the code
         run: |
           python3 .github/scripts/check_upgrading_doc_test.py
