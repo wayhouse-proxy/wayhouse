@@ -739,7 +739,11 @@ pub fn spawn_controller_env(
     }
     // HA refuses to start without a peer token: give those tests a shared one.
     let ha = args.iter().any(|a| a == "--ha-peers" || a == "--ha-join");
-    if ha && !args.iter().any(|a| a == "--ha-token") {
+    if ha
+        && !args
+            .iter()
+            .any(|a| a == "--ha-token" || a == "--ha-token-file")
+    {
         args.extend(["--ha-token".to_string(), "fleet-test-ha-token".to_string()]);
     }
     Proc::spawn_in_env(None, "wayhouse-controller", &args, envs)

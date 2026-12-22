@@ -724,6 +724,70 @@ mod tests {
         assert_eq!(applied.get("home"), Some(&reg));
     }
 
+    /// The stream may have opened several tokens ago, so each key is fetched with the newest one.
+    #[tokio::test]
+    async fn a_key_is_fetched_with_the_token_of_that_moment_not_the_streams() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let token = wayhouse_http::rotating::fixed("first-token-0123456789");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (log, rotate) = (seen.clone(), token.clone().unwrap());
+        tokio::spawn(async move {
+            let mut stream = None;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = [0; 4096];
+                let n = socket.read(&mut head).await.unwrap();
+                let head = String::from_utf8_lossy(&head[..n]).to_lowercase();
+                let bearer = head.lines().find_map(|l| l.strip_prefix("authorization: "));
+                log.lock()
+                    .unwrap()
+                    .push(bearer.unwrap_or("none").to_owned());
+                if stream.is_none() {
+                    // The stream is open; the token changes, then a registration arrives.
+                    rotate.rotate("second-token-0123456789", Duration::ZERO, Duration::ZERO);
+                    let name = wayhouse_enroll::psk_secret_name_gen("home", 1);
+                    let event = format!(
+                        "data: {{\"registration\":{{\"name\":\"home\",\"pubkey\":\"{RING}\",\
+                         \"backends\":[],\"psk_secret\":\"{name}\"}}}}\n\n"
+                    );
+                    let answer = format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{event}");
+                    socket.write_all(answer.as_bytes()).await.unwrap();
+                    stream = Some(socket);
+                } else {
+                    let answer = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
+                    socket.write_all(answer.as_bytes()).await.unwrap();
+                    // End the stream, so that the subscription returns.
+                    stream = None;
+                    break;
+                }
+            }
+            drop(stream);
+        });
+        let wg = crate::live_interface::testing::Fake {
+            log: Arc::default(),
+            fail_assign: vec![],
+            fail_remove: false,
+            fail_configure: Mutex::new(0),
+        };
+        let mut applied = HashMap::new();
+        let mut warned = HashSet::new();
+        let done = subscribe_once(&url, &token, &wg, None, &mut applied, &mut warned);
+        let _ = tokio::time::timeout(Duration::from_secs(10), done)
+            .await
+            .expect("the stream ends");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "bearer first-token-0123456789",
+                "bearer second-token-0123456789"
+            ]
+        );
+    }
+
     fn origin(name: &str, key_ref: Option<String>) -> PeerRegistration {
         PeerRegistration {
             name: name.into(),

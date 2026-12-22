@@ -29,13 +29,13 @@ and tested, not battle-tested.
 Added since the phases: plugins ([plugins](plugins.md)), the web front door through Caddy
 ([web-proxy](web-proxy.md)), ACME ([acme](acme.md)), the sealed secret store and feature
 flags ([migrating](migrating.md)), stored UI data ([ui-data](ui-data.md)), enrollment codes,
-the solo bundle and `wayhouse-control` ([12](12-deployment.md)).
+the solo bundle and `wayhouse-control` ([12](12-deployment.md)), and tokens read from Vault or
+OpenBao and changed without a restart ([tokens and secrets](manual/security/secrets-and-tokens.md)).
 
 ## Ahead
 
 Deferred on purpose; each has an issue.
 
-- **Vault references** for secrets (`vault://`, #627).
 - **SSO** for the web UI (#618).
 - **A steering plugin** on top of [global steering](global-steering.md) (#796).
 - **Real-world verification:** hardware (#58) and a real Kubernetes cluster (#53).

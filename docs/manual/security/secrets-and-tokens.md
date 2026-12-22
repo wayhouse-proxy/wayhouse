@@ -59,6 +59,50 @@ The login itself cannot come from Vault. Give each of `vault-token`, `vault-role
 
 With AppRole the process logs in once for all its references, and again when the login runs out, so the SecretID must allow repeated logins: a single-use one works only until the first login expires. If a read is still refused after a new login, for example because the policy does not allow it, the next login for that reason waits 10 minutes.
 
+### Set up Vault for one program
+
+This gives the aggregator its two tokens from Vault. The commands were checked with Vault 2.2.3; OpenBao has the same ones as `bao`, which we have not run. You need a Vault login that may create engines, policies and roles.
+
+```sh
+vault secrets enable -path=kv kv-v2
+vault kv put kv/wayhouse/aggregator \
+  auth_token="$(openssl rand -hex 32)" ingest_token="$(openssl rand -hex 32)"
+
+echo 'path "kv/data/wayhouse/aggregator" { capabilities = ["read"] }' |
+  vault policy write wayhouse-aggregator -
+
+vault auth enable approle
+vault write auth/approle/role/wayhouse-aggregator \
+  token_policies=wayhouse-aggregator token_ttl=1h token_max_ttl=4h
+
+umask 077
+vault read -field=role_id auth/approle/role/wayhouse-aggregator/role-id > role-id
+vault write -f -field=secret_id auth/approle/role/wayhouse-aggregator/secret-id > secret-id
+```
+
+The policy path has `data/` after the mount, although the reference does not. Then start the program with the two files:
+
+```sh
+export WAYHOUSE_VAULT_ADDR=https://vault.example:8200
+export WAYHOUSE_VAULT_ROLE_ID_FILE=$PWD/role-id
+export WAYHOUSE_VAULT_SECRET_ID_FILE=$PWD/secret-id
+wayhouse-aggregator \
+  --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token' \
+  --ingest-token-file 'vault://kv/wayhouse/aggregator#ingest_token'
+```
+
+Give each program its own role and policy, so that it can read only what it uses.
+
+### Change a token that lives in Vault
+
+Change one field with `vault kv patch`, which keeps the others:
+
+```sh
+vault kv patch kv/wayhouse/aggregator auth_token="$(openssl rand -hex 32)"
+```
+
+Every program that reads the field takes the new value within two intervals, and the windows under [Change a token without a restart](#change-a-token-without-a-restart) apply. Programs that share a token should read the same field. If each has its own copy, change all copies within five intervals.
+
 A reference is followed like a file: a new version of the secret takes over as described above. If the server cannot be reached at start, the program does not start. Later, it keeps the last value. The server must speak TLS 1.3, and redirects are not followed, so point the address at a server that forwards to the active node (the default).
 
 ## Token files by binary
@@ -111,7 +155,7 @@ The sealed form that proxies fetch is not reachable through the UI.
 
 ## Keep secrets in an external store
 
-wayhouse does not talk to Vault or another secret store itself. It does not need to: every secret it takes is a file, a systemd credential or an environment variable, so a tool that fetches from your store can hand it over. The store's own login stays with that tool, not with wayhouse.
+Apart from [Vault and OpenBao](#read-a-token-from-vault-or-openbao), wayhouse does not talk to a secret store itself. It does not need to: every secret it takes is a file, a systemd credential or an environment variable, so a tool that fetches from your store can hand it over. The store's own login then stays with that tool, not with wayhouse.
 
 Two things hold for every tool below:
 
