@@ -185,6 +185,14 @@ impl DeclaredCaps {
         for k in ["http", "routes", "port_routes", "backends", "fleet_nodes"] {
             if o.get(k).is_some_and(contains_placeholder) {
                 o.remove(k);
+                // The event that needs `backends` goes with it.
+                if k == "backends" {
+                    if let Some(Value::Array(ev)) =
+                        o.get_mut("triggers").and_then(|t| t.get_mut("on_event"))
+                    {
+                        ev.retain(|e| e != "backend_health");
+                    }
+                }
             }
         }
         if o.get("secrets").is_some_and(contains_placeholder) || !o.contains_key("http") {
@@ -456,11 +464,14 @@ mod tests {
 
     #[test]
     fn static_caps_leave_out_backends_and_fleet_nodes_that_hold_placeholders() {
-        let d = declared(json!({"log":true,
+        let d = declared(json!({"log":true,"tick_interval_secs":30,
+            "triggers":{"on_timer":true,"on_event":["backend_health","config_revision"]},
             "backends":{"networks":["${opt:net}"],"max_entries":8},
             "fleet_nodes":{"networks":["${opt:net}"],"max_entries":8}}));
         let c = d.static_caps().unwrap();
         assert!(c.log && c.backends.is_none() && c.fleet_nodes.is_none());
+        // The event that needs `backends` goes with it; the rest stay.
+        assert_eq!(c.triggers.on_event, ["config_revision"]);
     }
 
     #[test]
