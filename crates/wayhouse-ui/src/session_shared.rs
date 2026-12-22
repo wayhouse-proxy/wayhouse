@@ -16,8 +16,10 @@
 //! - With the controller unreachable, a session validated within [`CACHE_TTL`] + [`GRACE`] is still
 //!   served, but as a viewer: reads work, writes do not. Anything older is refused.
 //! - A sign-out the controller did not receive is remembered here until the session would have
-//!   expired anyway and retried in the background; this replica refuses the cookie meanwhile. The
-//!   list lives in memory, so a restart of this process before the controller is back loses it.
+//!   expired anyway and retried in the background; this replica refuses the cookie meanwhile, and
+//!   for a minute after the controller confirms it. The list lives in memory, so a restart of this
+//!   process before the controller is back loses it. Cookies this replica could not check are kept
+//!   too, but in a small separate budget, so made-up ones cannot crowd out real sign-outs.
 //! - A failed call to the controller is remembered for [`FAIL_MEMORY`], so a dead controller
 //!   costs one timeout per window, not one per request.
 //! - A follower can briefly answer 404 for a session created a moment ago on the leader, so a
@@ -44,8 +46,12 @@ pub const GRACE: Duration = Duration::from_secs(300);
 pub const FAIL_MEMORY: Duration = Duration::from_secs(5);
 /// Most sessions kept in the cache; the oldest answers go first.
 const CACHE_MAX: usize = 10_000;
-/// Most sign-outs waiting to reach the controller.
+/// Most sign-outs kept (waiting to reach the controller, or recently delivered).
 const PENDING_MAX: usize = 10_000;
+/// Most sign-outs kept for cookies this replica could not check against the controller.
+const UNCONFIRMED_MAX: usize = 1_000;
+/// How long a delivered sign-out is still refused locally.
+const TOMBSTONE: Duration = Duration::from_secs(60);
 /// Pause between retries of undelivered sign-outs.
 const RETRY_EVERY: Duration = Duration::from_secs(10);
 
@@ -56,6 +62,22 @@ pub enum CreateError {
     Full,
     /// The controller did not take it (down, or a replica of it runs an older build).
     Unavailable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sign {
+    /// Not known to be a real session (the controller could not be asked).
+    Unconfirmed,
+    /// A real session the controller has not yet been told to end.
+    Confirmed,
+    /// Ended in the controller; still refused here for [`TOMBSTONE`].
+    Done,
+}
+
+struct Out {
+    /// Unix time this entry stops mattering (the session's expiry, or the end of the block).
+    until: u64,
+    state: Sign,
 }
 
 struct Cached {
@@ -87,7 +109,7 @@ pub struct SharedSessions {
     retry_every: Duration,
     cache: Mutex<HashMap<String, Cached>>,
     /// Sign-outs the controller has not confirmed: record name, unix time they stop mattering.
-    pending: Arc<Mutex<HashMap<String, u64>>>,
+    pending: Arc<Mutex<HashMap<String, Out>>>,
     retrying: Arc<AtomicBool>,
 }
 
@@ -237,7 +259,7 @@ impl SharedSessions {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Out>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -319,10 +341,10 @@ impl SharedSessions {
             return None;
         }
         let name = name_of(id);
-        if self.pending().contains_key(&name) {
-            return None; // signed out here; the controller has not heard yet
-        }
         let now = unix_now();
+        if self.blocked(&name, now) {
+            return None; // signed out here
+        }
         let fresh = {
             let mut cache = self.cache();
             match cache.get_mut(&name) {
@@ -346,6 +368,19 @@ impl SharedSessions {
             return Some(s);
         }
         self.refresh(&name, now, active).await
+    }
+
+    /// Whether a sign-out here still bars this session (and forget one that no longer does).
+    fn blocked(&self, name: &str, now: u64) -> bool {
+        let mut p = self.pending();
+        match p.get(name) {
+            Some(e) if e.until > now => true,
+            Some(_) => {
+                p.remove(name);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Whether a cached entry is still inside its absolute and idle lifetimes at `now`.
@@ -388,7 +423,7 @@ impl SharedSessions {
                     c.touched = old.touched;
                 }
                 // A sign-out may have landed while this read was in flight: it wins.
-                if !self.alive(&c, now) || self.pending().contains_key(name) {
+                if !self.alive(&c, now) || self.blocked(name, now) {
                     self.cache().remove(name);
                     return None;
                 }
@@ -445,9 +480,10 @@ impl SharedSessions {
             return;
         }
         let name = name_of(id);
+        let now = unix_now();
         let known = self.cache().remove(&name);
-        let expires = match known {
-            Some(c) => c.expires,
+        let (until, state) = match known {
+            Some(c) => (c.expires, Sign::Confirmed),
             None => {
                 // Not seen here: ask first, so a made-up cookie costs a read, not a logged write.
                 match self
@@ -458,50 +494,55 @@ impl SharedSessions {
                     Some(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return,
                     Some(r) if r.status().is_success() => {
                         let v: Value = r.json().await.unwrap_or(Value::Null);
-                        v["expires"]
-                            .as_u64()
-                            .unwrap_or(unix_now() + self.max_life.as_secs())
+                        let until = v["expires"].as_u64();
+                        (
+                            until.unwrap_or(now + self.max_life.as_secs()),
+                            Sign::Confirmed,
+                        )
                     }
-                    _ => unix_now() + self.max_life.as_secs(),
+                    // Cannot tell whether it is a real session: kept, but first to go when full.
+                    _ => (now + self.max_life.as_secs(), Sign::Unconfirmed),
                 }
             }
         };
-        self.pending_insert(&name, expires);
-        if self.delete(&name).await {
-            self.pending().remove(&name);
-        } else {
+        self.pending_insert(&name, Out { until, state });
+        if !deliver(&self.remote, &self.pending, &name).await {
             self.spawn_retry();
         }
     }
 
-    fn pending_insert(&self, name: &str, expires: u64) {
+    fn pending_insert(&self, name: &str, out: Out) {
         let mut p = self.pending();
+        let now = unix_now();
         if p.len() >= PENDING_MAX {
-            let now = unix_now();
-            p.retain(|_, e| *e > now);
+            p.retain(|_, e| e.until > now);
+        }
+        if out.state == Sign::Unconfirmed {
+            // Made-up cookies must not push out real sign-outs: a few unconfirmed ones are kept,
+            // and the oldest unconfirmed one makes room.
+            let unconfirmed = p.iter().filter(|(_, e)| e.state == Sign::Unconfirmed);
+            if unconfirmed.clone().count() >= UNCONFIRMED_MAX {
+                if let Some(old) = unconfirmed
+                    .min_by_key(|(_, e)| e.until)
+                    .map(|(k, _)| k.clone())
+                {
+                    p.remove(&old);
+                }
+            }
+        }
+        if p.len() >= PENDING_MAX {
+            // Room comes from the least certain entries first: unconfirmed, then delivered ones.
+            for drop in [Sign::Unconfirmed, Sign::Done] {
+                if p.len() < PENDING_MAX {
+                    break;
+                }
+                p.retain(|_, e| e.state != drop);
+            }
         }
         if p.len() < PENDING_MAX {
-            p.insert(name.to_owned(), expires);
+            p.insert(name.to_owned(), out);
         } else {
             tracing::warn!("too many undelivered session sign-outs; one is not kept");
-        }
-    }
-
-    /// True when the controller no longer holds the record (deleted or never there).
-    async fn delete(&self, name: &str) -> bool {
-        match self
-            .remote
-            .send(self.remote.request(reqwest::Method::DELETE, name, ""))
-            .await
-        {
-            Some(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {
-                true
-            }
-            Some(r) => {
-                tracing::warn!(status = r.status().as_u16(), "session sign-out refused");
-                false
-            }
-            None => false,
         }
     }
 
@@ -520,41 +561,80 @@ impl SharedSessions {
                 let now = unix_now();
                 let names: Vec<String> = {
                     let mut p = pending.lock().unwrap_or_else(PoisonError::into_inner);
-                    p.retain(|_, e| *e > now); // an expired session needs no sign-out
-                    p.keys().cloned().collect()
+                    p.retain(|_, e| e.until > now); // an expired session needs no sign-out
+                    p.iter()
+                        .filter(|(_, e)| e.state != Sign::Done)
+                        .map(|(k, _)| k.clone())
+                        .collect()
                 };
-                for name in names {
-                    let done = match remote
-                        .send(remote.request(reqwest::Method::DELETE, &name, ""))
-                        .await
-                    {
-                        Some(r) => {
-                            r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND
-                        }
-                        None => false,
-                    };
-                    if done {
-                        pending
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(&name);
-                    }
+                for name in &names {
+                    deliver(&remote, &pending, name).await;
                 }
-                let left = pending.lock().unwrap_or_else(PoisonError::into_inner).len();
-                if left == 0 {
-                    flag.store(false, Ordering::Release);
-                    // A sign-out may have been added between the check and the store.
-                    let again = !pending
+                let undelivered = || {
+                    pending
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .is_empty();
-                    if again && !flag.swap(true, Ordering::AcqRel) {
+                        .values()
+                        .any(|e| e.state != Sign::Done)
+                };
+                if !undelivered() {
+                    flag.store(false, Ordering::Release);
+                    // A sign-out may have been added between the check and the store.
+                    if undelivered() && !flag.swap(true, Ordering::AcqRel) {
                         continue;
                     }
                     return;
                 }
             }
         });
+    }
+}
+
+/// Tries to finish one pending sign-out: an unconfirmed one is read first (a `404` drops it), a
+/// confirmed one is deleted and then kept as a short block. True when nothing is left to deliver.
+async fn deliver(remote: &Remote, pending: &Mutex<HashMap<String, Out>>, name: &str) -> bool {
+    let lock = || pending.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = lock().get(name).map(|e| e.state);
+    match state {
+        None | Some(Sign::Done) => return true,
+        Some(Sign::Unconfirmed) => {
+            match remote
+                .send(remote.request(reqwest::Method::GET, name, ""))
+                .await
+            {
+                Some(r) if r.status() == reqwest::StatusCode::NOT_FOUND => {
+                    lock().remove(name);
+                    return true;
+                }
+                Some(r) if r.status().is_success() => {
+                    if let Some(e) = lock().get_mut(name) {
+                        e.state = Sign::Confirmed;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        Some(Sign::Confirmed) => {}
+    }
+    match remote
+        .send(remote.request(reqwest::Method::DELETE, name, ""))
+        .await
+    {
+        Some(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {
+            // Keep refusing it for a minute: a replica of the controller that lags could still
+            // hand the record to a read.
+            let block = unix_now() + TOMBSTONE.as_secs();
+            if let Some(e) = lock().get_mut(name) {
+                e.state = Sign::Done;
+                e.until = e.until.min(block);
+            }
+            true
+        }
+        Some(r) => {
+            tracing::warn!(status = r.status().as_u16(), "session sign-out refused");
+            false
+        }
+        None => false,
     }
 }
 
@@ -574,6 +654,7 @@ mod tests {
         full: bool,
         gets: u32,
         deletes: u32,
+        del_delay_ms: u64,
         touches: u32,
         /// A `409` that is not the store's "full" answer (a replica is down or older).
         gated: bool,
@@ -621,6 +702,8 @@ mod tests {
             }
         }
         async fn del(State(m): State<Shared>, Path(n): Path<String>) -> StatusCode {
+            let delay = lock(&m).del_delay_ms;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
             let mut g = lock(&m);
             g.deletes += 1;
             if g.down {
@@ -863,7 +946,13 @@ mod tests {
         let base = serve(m.clone()).await;
         let a = quick(&base);
         let id = a.create(admin(), DAY).await.unwrap();
-        a.pending().insert(name_of(&id), unix_now() + 1000);
+        a.pending().insert(
+            name_of(&id),
+            Out {
+                until: unix_now() + 1000,
+                state: Sign::Confirmed,
+            },
+        );
         // The record is still in the controller; the pending sign-out still wins.
         assert!(a.lookup(&id, true).await.is_none());
         assert!(a.refresh(&name_of(&id), unix_now(), true).await.is_none());
@@ -946,5 +1035,117 @@ mod tests {
         let a = quick(&serve(m.clone()).await);
         lock(&m).gated = true;
         assert_eq!(a.create(admin(), DAY).await, Err(CreateError::Unavailable));
+    }
+
+    #[tokio::test]
+    async fn made_up_cookies_cannot_crowd_out_a_real_sign_out() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        let real = a.create(admin(), DAY).await.unwrap();
+        lock(&m).down = true;
+        for n in 0..(UNCONFIRMED_MAX + 100) {
+            a.revoke(&format!("{n:064x}")).await;
+        }
+        let unconfirmed = |a: &SharedSessions| {
+            a.pending()
+                .values()
+                .filter(|e| e.state == Sign::Unconfirmed)
+                .count()
+        };
+        assert!(
+            unconfirmed(&a) <= UNCONFIRMED_MAX,
+            "the made-up ones are capped"
+        );
+        a.revoke(&real).await;
+        assert!(
+            a.lookup(&real, true).await.is_none(),
+            "the real sign-out was kept"
+        );
+        assert!(a
+            .pending()
+            .get(&name_of(&real))
+            .is_some_and(|e| e.state == Sign::Confirmed));
+        // A real session this replica never cached evicts the oldest made-up one, not itself.
+        let elsewhere = "cd".repeat(32);
+        a.revoke(&elsewhere).await;
+        assert!(a.pending().contains_key(&name_of(&elsewhere)));
+        assert!(unconfirmed(&a) <= UNCONFIRMED_MAX);
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_sign_out_is_read_before_it_is_deleted() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        lock(&m).down = true;
+        let ghost = "ef".repeat(32);
+        a.revoke(&ghost).await; // controller down: kept unconfirmed
+        assert!(a.pending().contains_key(&name_of(&ghost)));
+        lock(&m).down = false;
+        for _ in 0..40 {
+            if a.pending().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(a.pending().is_empty(), "a 404 closes it");
+        assert_eq!(
+            lock(&m).deletes,
+            0,
+            "no replicated delete for a session that never existed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_browser_hanging_up_does_not_cut_the_sign_out_short() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let limits = crate::session::SessionLimits::default();
+        let store = crate::session::SessionStore::with_limits(limits).with_shared(quick(&base));
+        let id = store.start_sso(admin(), DAY).await.unwrap();
+        {
+            let mut g = lock(&m);
+            g.down = true;
+            g.del_delay_ms = 150;
+        }
+        // The request is dropped while the delete is still in flight (and then fails).
+        let cut = tokio::time::timeout(Duration::from_millis(20), store.revoke_any(&id)).await;
+        assert!(cut.is_err(), "the caller gave up");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        {
+            let mut g = lock(&m);
+            g.down = false;
+            g.del_delay_ms = 0;
+        }
+        for _ in 0..60 {
+            if lock(&m).records.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            lock(&m).records.is_empty(),
+            "the retry was still set up and delivered it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delivered_sign_out_stays_refused_for_a_minute() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        let id = a.create(admin(), DAY).await.unwrap();
+        a.revoke(&id).await;
+        assert!(lock(&m).records.is_empty());
+        // A lagging controller replica still has the record and hands it out.
+        lock(&m).records.insert(
+            name_of(&id),
+            json!({"role":"admin","created":1,"expires":unix_now() + 9999,"last_seen":unix_now()}),
+        );
+        assert!(a.lookup(&id, true).await.is_none());
+        assert!(a.cache().is_empty(), "and it is not cached again");
+        a.pending().get_mut(&name_of(&id)).unwrap().until = unix_now() - 1;
+        assert!(
+            a.lookup(&id, true).await.is_some(),
+            "after the block it is the controller's call"
+        );
     }
 }

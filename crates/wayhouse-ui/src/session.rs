@@ -67,7 +67,7 @@ pub struct SessionStore {
     limits: SessionLimits,
     sessions: Mutex<HashMap<String, Entry>>,
     /// SSO sessions kept in the controller (`--session-store controller`); `None` keeps them here.
-    shared: Option<crate::session_shared::SharedSessions>,
+    shared: Option<std::sync::Arc<crate::session_shared::SharedSessions>>,
 }
 
 impl Default for SessionStore {
@@ -92,7 +92,7 @@ impl SessionStore {
     /// Keeps SSO sessions in the controller; local logins stay in this process.
     #[must_use]
     pub fn with_shared(mut self, shared: crate::session_shared::SharedSessions) -> Self {
-        self.shared = Some(shared);
+        self.shared = Some(std::sync::Arc::new(shared));
         self
     }
 
@@ -143,7 +143,10 @@ impl SessionStore {
             return;
         }
         if let Some(s) = &self.shared {
-            s.revoke(id).await;
+            // Its own task: the browser hanging up on the request must not cut a sign-out short
+            // before the retry is recorded.
+            let (s, id) = (s.clone(), id.to_owned());
+            let _ = tokio::spawn(async move { s.revoke(&id).await }).await;
         }
     }
 
