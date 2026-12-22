@@ -253,8 +253,10 @@ client from `crates/wayhouse/proto/resolver.proto`.
    Commit a finished slice, a spec or plan, or a green docs sweep whenever it is useful,
    after `make check` (rule 1). End commit messages with a `Co-Authored-By:` trailer
    identifying the agent that made the change, plus a session/trace trailer (e.g.
-   `Agent-Session:`) when the tool provides one. **Do not `git push` unless the user
-   asks** — pushing is outward-facing and is still the user's call.
+   `Agent-Session:`) when the tool provides one. You may push your own working branch
+   and open a pull request without asking. **Pushing to `main` or someone else's
+   branch, force-pushing over others' work, tags, releases and merging stay the
+   user's call.**
 
 ### Soft rules — the intended way to work
 
@@ -283,7 +285,7 @@ client from `crates/wayhouse/proto/resolver.proto`.
   skip CI (`paths-ignore`; a PR always starts the workflow and `ci-ok` still reports,
   with the heavy jobs skipped), put `[skip ci]` in the tip commit message when a code push
   needs no run, and update `ROOTS` in `.github/scripts/changes.py` when adding a job.
-  Never push without being asked (rule 8).
+  Rule 8 says what you may push without asking.
 - Keep comments at the density of the surrounding code. Module-level `//!` docs should
   say what the module is for and note deliberate simplifications.
 
