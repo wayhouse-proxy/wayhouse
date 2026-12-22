@@ -92,7 +92,7 @@ impl FleetNodesCap {
     }
 
     /// What a plugin may see: nodes with a public address inside the networks, showing only
-    /// those addresses, by instance name, at most `max_entries`.
+    /// those addresses, up nodes first then by instance name, at most `max_entries`.
     pub fn visible(&self, all: &FleetNodes) -> FleetNodes {
         let nets: Vec<Net> = self
             .networks
@@ -115,7 +115,8 @@ impl FleetNodesCap {
                 })
             })
             .collect();
-        nodes.sort_by(|a, b| a.instance.cmp(&b.instance));
+        // Up nodes first, so a cut at `max_entries` drops dead nodes before live ones.
+        nodes.sort_by(|a, b| b.up.cmp(&a.up).then_with(|| a.instance.cmp(&b.instance)));
         nodes.truncate(self.max_entries);
         FleetNodes {
             warm: all.warm,
@@ -167,6 +168,16 @@ mod tests {
         assert_eq!(seen.as_of, 9);
         let names: Vec<_> = seen.nodes.iter().map(|n| n.instance.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
+        // A cut keeps up nodes over down ones.
+        let mut crowded = all.clone();
+        crowded.nodes[2].up = false; // "a" is down
+        let names: Vec<_> = cap()
+            .visible(&crowded)
+            .nodes
+            .iter()
+            .map(|n| n.instance.clone())
+            .collect();
+        assert_eq!(names, ["b", "d"]);
         let b: Vec<String> = seen.nodes[1]
             .public_addrs
             .iter()

@@ -89,13 +89,13 @@ In the capability JSON a value that is exactly `"${opt:panel_host}"` is a placeh
 allowed only where the table says, and only for an option bound with that kind; text around a
 placeholder, a placeholder in a key or in any other field is refused when the module is read.
 
-| Kind                 | Where                                                                | The value must be                                            |
-| -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `hostname`           | `http.hosts[].host`, `secrets[].hosts[]`                             | a lowercase DNS name or IP literal; never a wildcard         |
-| `route_host_pattern` | `routes.hosts[]`                                                     | an exact name or `*.suffix`                                  |
-| `cidr`               | `routes.backends[]`, `port_routes.backends[]`                        | `ip` or `ip/prefix`                                          |
-| `port_range`         | `port_routes.ports[]`                                                | `port` or `lo-hi`                                            |
-| `int`                | `http.hosts[].port`, `routes.max_entries`, `port_routes.max_entries` | a non-negative JSON integer (then the ordinary bounds apply) |
+| Kind                 | Where                                                                                                                   | The value must be                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `hostname`           | `http.hosts[].host`, `secrets[].hosts[]`                                                                                | a lowercase DNS name or IP literal; never a wildcard         |
+| `route_host_pattern` | `routes.hosts[]`                                                                                                        | an exact name or `*.suffix`                                  |
+| `cidr`               | `routes.backends[]`, `port_routes.backends[]`, `backends.networks[]`, `fleet_nodes.networks[]`                          | `ip` or `ip/prefix`                                          |
+| `port_range`         | `port_routes.ports[]`                                                                                                   | `port` or `lo-hi`                                            |
+| `int`                | `http.hosts[].port`, `routes.max_entries`, `port_routes.max_entries`, `backends.max_entries`, `fleet_nodes.max_entries` | a non-negative JSON integer (then the ordinary bounds apply) |
 
 A `cidr` network must be no wider than `/8` (IPv4) or `/16` (IPv6), so a typo such as `/0` cannot
 allow every backend, and an option marked `x-wayhouse-secret` cannot be bound: its value would
@@ -429,7 +429,7 @@ small); the host adds no entry order beyond the instance name:
   shown, and a shown node lists only the addresses inside. A plugin therefore cannot learn, or
   publish to DNS, an address the operator did not approve. Set `networks` to your own prefixes:
   any holder of the proxy token can report any node name and address (per-node tokens are a later
-  hardening). `max_entries` is 1 to 256 and a longer list is cut by instance name. Declaring more
+  hardening). `max_entries` is 1 to 256; a longer list is cut with the nodes that are up first, then by instance name, so the cut never hides a live node behind a dead one. Declaring more
   than the approval grants needs a new approval, and `fleet_nodes` can be suspended like `backends`.
 - **`up`** is the host's single definition: the node's last report is younger than 45 seconds, and
   it is ready and not drained. The damping (how many ticks down before a record is removed, how
@@ -437,7 +437,8 @@ small); the host adds no entry order beyond the instance name:
 - **`warm`** is `false` for the first 30 seconds after this controller became leader (or started),
   because a new leader starts empty and refills from the proxies' next reports. **A plugin must
   change nothing while `warm` is `false`**, otherwise a leader change would look like every node
-  vanishing. A node stays listed for 10 minutes after its last report (with `up: false`) and is then
+  vanishing. Under HA a leader that has not had an acknowledgement from a quorum for 5 seconds (it
+  is partitioned and a new leader may exist) also reports `warm: false`. A node stays listed for 10 minutes after its last report (with `up: false`) and is then
   forgotten.
 - **`tags`** are the node's own (`--tag`) with the operator's tags (set in the UI) on top.
 

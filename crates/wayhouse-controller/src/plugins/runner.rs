@@ -204,6 +204,13 @@ fn level_name(level: LogLevel) -> &'static str {
     }
 }
 
+/// A leader's last quorum acknowledgement counts as recent for this long (the heartbeat is 250 ms).
+const QUORUM_FRESH_MS: u64 = 5_000;
+
+fn quorum_fresh(millis_since_ack: Option<u64>) -> bool {
+    millis_since_ack.is_some_and(|ms| ms < QUORUM_FRESH_MS)
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -294,6 +301,19 @@ impl Runner {
         (metrics.current_leader == Some(ha.node_id)).then_some(Some(metrics.current_term))
     }
 
+    /// Whether this node leads and a quorum has answered it lately. A partitioned leader still
+    /// believes it leads while another node may already have taken over, so the node board
+    /// (which a plugin acts on) trusts it only with a recent quorum ack.
+    fn leads_with_quorum(&self) -> bool {
+        match &self.ha {
+            None => true,
+            Some(ha) => {
+                let m = ha.raft.metrics().borrow().clone();
+                m.current_leader == Some(ha.node_id) && quorum_fresh(m.millis_since_quorum_ack)
+            }
+        }
+    }
+
     /// Scan once a second until the task is dropped.
     pub fn spawn(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
@@ -304,7 +324,7 @@ impl Runner {
                 every.tick().await;
                 while running.try_join_next().is_some() {}
                 self.announce(&self.board.sweep(Instant::now(), unix_now()));
-                self.nodes.lead(self.lead().is_some(), Instant::now());
+                self.nodes.lead(self.leads_with_quorum(), Instant::now());
                 self.nodes.sweep(Instant::now());
                 self.scan(Instant::now(), &mut running).await;
             }
@@ -318,7 +338,9 @@ impl Runner {
 
     /// The edge-node board as `fleet_nodes_get` reads it: operator tags over the node's own.
     fn fleet_nodes(&self) -> wayhouse_plugin_host::FleetNodes {
-        let snap = self.nodes.snapshot(Instant::now(), unix_now());
+        let now = Instant::now();
+        self.nodes.lead(self.leads_with_quorum(), now);
+        let snap = self.nodes.snapshot(now, unix_now());
         let operator: std::collections::BTreeMap<String, serde_json::Value> = self
             .operator_tags
             .get()
@@ -1890,6 +1912,14 @@ mod tests {
             .unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(counter_value(&store, HID), Some(1));
+    }
+
+    #[test]
+    fn a_leader_without_a_recent_quorum_ack_is_not_trusted() {
+        assert!(quorum_fresh(Some(0)));
+        assert!(quorum_fresh(Some(4_999)));
+        assert!(!quorum_fresh(Some(5_000)));
+        assert!(!quorum_fresh(None));
     }
 
     #[tokio::test]

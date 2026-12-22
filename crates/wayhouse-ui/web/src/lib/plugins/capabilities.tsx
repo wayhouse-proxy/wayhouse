@@ -6,12 +6,13 @@ export function bytes(n: number): string {
   return `${n} B`;
 }
 
-const KNOWN_KEYS = new Set(["triggers", "tick_interval_secs", "log", "state", "http", "secrets", "routes", "port_routes"]);
+const KNOWN_KEYS = new Set(["triggers", "tick_interval_secs", "log", "state", "http", "secrets", "routes", "port_routes", "backends", "fleet_nodes"]);
 const KNOWN_TRIGGERS = new Set(["on_timer", "on_webhook", "on_event", "on_acme_dns"]);
 
 /** Top-level keys (and trigger names) of a declared set that nothing here has wording for. */
 export function unknownCapabilityKeys(caps: PluginCapabilities): string[] {
-  const unknown = Object.keys(caps).filter((k) => !KNOWN_KEYS.has(k));
+  // A capability the module does not use can arrive as null: that asks for nothing.
+  const unknown = Object.keys(caps).filter((k) => !KNOWN_KEYS.has(k) && (caps as unknown as Record<string, unknown>)[k] != null);
   for (const t of Object.keys(caps.triggers ?? {})) if (!KNOWN_TRIGGERS.has(t)) unknown.push(`triggers.${t}`);
   return unknown;
 }
@@ -41,6 +42,14 @@ export function describeCapabilities(caps: PluginCapabilities): string[] {
     const pr = caps.port_routes;
     out.push(
       `Publishes up to ${pr.max_entries} port routes on entry ports ${pr.ports.join(", ")} (${pr.proto.join(", ")}) to backends in ${pr.backends.join(", ")}`,
+    );
+  }
+  if (caps.backends) {
+    out.push(`Reads the health of up to ${caps.backends.max_entries} backends in ${caps.backends.networks.join(", ")}`);
+  }
+  if (caps.fleet_nodes) {
+    out.push(
+      `Reads up to ${caps.fleet_nodes.max_entries} edge nodes with a public address in ${caps.fleet_nodes.networks.join(", ")}`,
     );
   }
   // The whole declared object is what gets approved, so anything without wording must still be
