@@ -140,11 +140,13 @@ pub fn router(state: UiState) -> Router {
                     std::collections::HashMap<String, String>,
                 >,
                  body: Bytes| async move {
+                    // The query goes along when a follower forwards the write: it holds `cap`.
+                    let target = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
                     create_session(
                         &st,
                         name,
                         q.get("cap").map(String::as_str),
-                        uri.path(),
+                        target,
                         &headers,
                         body,
                     )
@@ -813,7 +815,8 @@ async fn create_session(
         cap,
         now: unix_now(),
     };
-    // The body holds a session's data: it is not forwarded for a log line, only the op travels.
+    // Under HA a follower forwards this request (path, query and body) to the leader, which
+    // builds the op again with its own clock.
     write(st, op, Method::PUT, path, headers, body, || {
         StatusCode::NO_CONTENT.into_response()
     })
@@ -870,14 +873,32 @@ async fn write(
             Err(e) => internal(e),
         };
     };
-    if let Err(why) = super::check_support(ha).await {
-        return err(StatusCode::CONFLICT, why);
+    // Touching or ending a session that exists needs no new decoder on any replica (the kind
+    // already exists there), so one replica being down must not stop sign-outs and revokes. A
+    // create still waits for every replica: see `docs/ui-data.md`.
+    let gated = !matches!(
+        &op,
+        UiOp::SessionTouch { .. }
+            | UiOp::Delete {
+                kind: Kind::UiSession,
+                ..
+            }
+    );
+    if gated {
+        if let Err(why) = super::check_support(ha).await {
+            return err(StatusCode::CONFLICT, why);
+        }
     }
     // A write that is invalid on every replica need not cost a log entry.
-    if let UiOp::Put { kind, name, value } = &op {
-        if let Err(why) = super::validate(*kind, name, value) {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, why);
+    let invalid = match &op {
+        UiOp::Put { kind, name, value } => super::validate(*kind, name, value).err(),
+        UiOp::SessionCreate { name, value, .. } => {
+            super::validate(Kind::UiSession, name, value).err()
         }
+        _ => None,
+    };
+    if let Some(why) = invalid {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, why);
     }
     let forward = ForwardHeaders::from_headers(headers);
     let text = String::from_utf8_lossy(&body).into_owned();
