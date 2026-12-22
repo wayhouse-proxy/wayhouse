@@ -502,7 +502,7 @@ mod tests {
             official,
             RegistryKind::Plugin,
         );
-        let state = AppState::new(Some("secret".into()))
+        let state = AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_controller(controller.to_string(), None)
             .with_registries(regs, false)
             .with_registry_client(RegistryClient::for_tests().with_rewrite(registry_base));

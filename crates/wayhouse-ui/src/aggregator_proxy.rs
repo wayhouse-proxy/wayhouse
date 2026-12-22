@@ -671,7 +671,7 @@ pub(crate) async fn proxy_raw(
     let url = format!("{}{}", aggregator.base_url, path_suffix);
     let mut req = state.http.request(method, &url);
     if let Some(token) = &aggregator.token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     if let Some(actor) = actor {
         req = req.header("X-Actor", actor);
@@ -749,9 +749,12 @@ mod tests {
         (format!("http://{addr}"), captured)
     }
 
-    fn logged_in_app(aggregator_url: String, token: Option<String>) -> (Router, String) {
-        let state =
-            crate::api::AppState::new(Some("secret".into())).with_aggregator(aggregator_url, token);
+    fn logged_in_app(
+        aggregator_url: String,
+        token: wayhouse_http::rotating::Token,
+    ) -> (Router, String) {
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
+            .with_aggregator(aggregator_url, token);
         let sessions = state.sessions.clone();
         let session_id = sessions.create(crate::session::Session {
             role: crate::role::Role::Admin,
@@ -793,8 +796,8 @@ mod tests {
         controller: Option<String>,
         role: crate::role::Role,
     ) -> (Router, String) {
-        let mut state =
-            crate::api::AppState::new(Some("secret".into())).with_aggregator(aggregator, None);
+        let mut state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
+            .with_aggregator(aggregator, None);
         if let Some(c) = controller {
             state = state.with_controller(c, None);
         }
@@ -1063,7 +1066,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-        let (app, session) = logged_in_app(format!("http://{addr}"), Some("tok".into()));
+        let (app, session) = logged_in_app(
+            format!("http://{addr}"),
+            wayhouse_http::rotating::fixed("tok"),
+        );
 
         let hostile = [
             "..%2F..%2F..%2Fmetrics%3F",
@@ -1169,7 +1175,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-        let state = crate::api::AppState::new(Some("secret".into()))
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_aggregator(format!("http://{addr}"), None);
         let sessions = state.sessions.clone();
         let operator = sessions.create(crate::session::Session {
@@ -1397,7 +1403,7 @@ mod tests {
             r#"[{"instance":"a"}]"#,
         )
         .await;
-        let (app, session_id) = logged_in_app(url, Some("agg-token".into()));
+        let (app, session_id) = logged_in_app(url, wayhouse_http::rotating::fixed("agg-token"));
 
         let resp = app
             .oneshot(

@@ -31,6 +31,12 @@ pub fn signing_of(token: &Token) -> Option<Arc<str>> {
     token.as_deref().map(RotatingSecret::signing)
 }
 
+/// A token that stays `value`.
+#[must_use]
+pub fn fixed(value: &str) -> Token {
+    Some(Arc::new(RotatingSecret::new(value)))
+}
+
 /// Shows no value.
 impl std::fmt::Debug for RotatingSecret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

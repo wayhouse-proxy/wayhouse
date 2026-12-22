@@ -162,6 +162,24 @@ pub fn refuse_shared_secret_env(
     }
 }
 
+/// The Vault login credentials in systemd's `$CREDENTIALS_DIRECTORY`, as the `_FILE` variables
+/// that name them: this program hides that directory from the three it runs. A variable
+/// `is_set` already is left alone.
+#[must_use]
+pub fn vault_credential_env(
+    credentials: &Path,
+    is_set: impl Fn(&str) -> bool,
+) -> Vec<(String, PathBuf)> {
+    ["vault-token", "vault-role-id", "vault-secret-id"]
+        .into_iter()
+        .filter_map(|name| {
+            let var = format!("WAYHOUSE_{}_FILE", name.to_uppercase().replace('-', "_"));
+            let file = credentials.join(name);
+            (!is_set(&var) && file.is_file()).then_some((var, file))
+        })
+        .collect()
+}
+
 /// `credentials` is systemd's `$CREDENTIALS_DIRECTORY`: a file `<program>-<flag without -file>`
 /// in it (`controller-auth-token`, `aggregator-ingest-token`, `ui-ui-password`) stands in for
 /// that flag when the command line does not give it.
@@ -273,7 +291,7 @@ pub fn plan(
                     .iter()
                     .any(|w| n.contains(w))
             })
-            .filter(|n| !expected.contains(n))
+            .filter(|n| !expected.contains(n) && !n.starts_with("vault-"))
             .collect();
         stray.sort();
         if let Some(name) = stray.first() {
@@ -499,6 +517,26 @@ mod tests {
         assert!(e.contains("ui-ui-password"), "names what it expects: {e}");
         std::fs::remove_file(d.join("ui-password")).unwrap();
         plan(&argv, &Programs::linked(), Some(&d)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The Vault login belongs to the process, so its credential keeps its plain name.
+    #[test]
+    fn a_vault_login_credential_is_passed_on_by_path() {
+        let d = std::env::temp_dir().join(format!("wh-control-vault-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("vault-token"), "x").unwrap();
+        std::fs::write(d.join("vault-role-id"), "x").unwrap();
+        let argv: Vec<OsString> = ["wayhouse-control"].map(Into::into).into();
+        plan(&argv, &Programs::linked(), Some(&d)).unwrap();
+        let set = vault_credential_env(&d, |k| k == "WAYHOUSE_VAULT_ROLE_ID_FILE");
+        assert_eq!(
+            set,
+            [(
+                "WAYHOUSE_VAULT_TOKEN_FILE".to_string(),
+                d.join("vault-token")
+            )]
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

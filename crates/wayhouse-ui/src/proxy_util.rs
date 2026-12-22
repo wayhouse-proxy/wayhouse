@@ -182,7 +182,7 @@ mod header_contract {
     #[tokio::test]
     async fn every_proxied_route_forwards_status_and_response_headers() {
         let upstream = spawn_upstream().await;
-        let state = crate::api::AppState::new(Some("secret".into()))
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_aggregator(upstream.clone(), None)
             .with_controller(upstream, None);
         let session = state.sessions.create(crate::session::Session {

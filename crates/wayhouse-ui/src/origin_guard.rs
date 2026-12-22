@@ -262,7 +262,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_cross_origin_websocket_upgrade_is_refused_with_and_without_auth() {
-        for state in [open(), AppState::new(Some("secret".into()))] {
+        for state in [
+            open(),
+            AppState::new(wayhouse_http::rotating::fixed("secret")),
+        ] {
             let req = HttpRequest::get("/ws/fleet")
                 .header(header::HOST, "localhost:7000")
                 .header(header::ORIGIN, "https://evil.example")
@@ -288,7 +291,7 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_mode_also_refuses_a_cross_site_post() {
-        let state = AppState::new(Some("secret".into()));
+        let state = AppState::new(wayhouse_http::rotating::fixed("secret"));
         let id = state.sessions.create(crate::session::Session {
             role: crate::role::Role::Admin,
             username: None,

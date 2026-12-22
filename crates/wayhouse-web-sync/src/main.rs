@@ -4,6 +4,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use wayhouse_http::live_secret;
+use wayhouse_http::rotating::Token;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -32,7 +34,7 @@ struct Args {
     /// Resolved from `--admin-token-file`, `$CREDENTIALS_DIRECTORY/admin-token` or
     /// `$WAYHOUSE_ADMIN_TOKEN`; never a command-line value, so it stays out of `ps`.
     #[arg(skip)]
-    wayhouse_token: Option<String>,
+    wayhouse_token: Token,
 
     /// Caddy's admin API: a loopback `ip:port` or a unix socket (`/run/caddy/admin.sock`,
     /// or Caddy's `unix//run/caddy/admin.sock`). It is also written into the document as
@@ -66,7 +68,7 @@ struct Args {
     /// Resolved from `--metrics-token-file`, `$CREDENTIALS_DIRECTORY/web-sync-metrics-token` or
     /// `$WAYHOUSE_WEB_SYNC_METRICS_TOKEN`; never a command-line value.
     #[arg(skip)]
-    metrics_token: Option<String>,
+    metrics_token: Token,
 
     /// Controller nodes that answer ACME HTTP-01 challenges, comma-separated
     /// (`https://c1:7000,https://c2:7000`). When set, `/.well-known/acme-challenge/*` on the
@@ -91,20 +93,21 @@ struct Args {
 async fn main() -> anyhow::Result<()> {
     let mut args = Args::parse();
     args.wayhouse_token =
-        wayhouse_http::secret_arg::resolve("admin-token", args.admin_token_file.as_deref())
+        live_secret::watch("admin-token", args.admin_token_file.as_deref(), |_| Ok(()))
+            .await
             .map_err(anyhow::Error::msg)?;
-    args.metrics_token = wayhouse_http::secret_arg::resolve(
+    args.metrics_token = live_secret::watch(
         "web-sync-metrics-token",
         args.metrics_token_file.as_deref(),
+        |v| wayhouse_http::policy::check_secret("--metrics-token", v),
     )
+    .await
     .map_err(anyhow::Error::msg)?;
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_env("WAYHOUSE_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    wayhouse_http::policy::check_optional_secret("--metrics-token", args.metrics_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
     wayhouse_http::policy::check_exposure(
         "wayhouse-web-sync",
         args.metrics_listen,
@@ -123,7 +126,7 @@ async fn main() -> anyhow::Result<()> {
         wayhouse_http::metrics::install("wayhouse-web-sync", env!("CARGO_PKG_VERSION"))?;
     let app = wayhouse_http::metrics::router(
         prometheus,
-        wayhouse_http::server::BearerAuth::new(args.metrics_token.as_deref()),
+        wayhouse_http::server::BearerAuth::maybe_rotating(args.metrics_token),
     );
     let listener = tokio::net::TcpListener::bind(args.metrics_listen).await?;
     tokio::spawn(async move {

@@ -2,7 +2,7 @@
 //! process exits non-zero so the supervisor (systemd, compose) restarts all of them together.
 
 use tracing_subscriber::EnvFilter;
-use wayhouse_control::{plan, refuse_shared_secret_env, Programs};
+use wayhouse_control::{plan, refuse_shared_secret_env, vault_credential_env, Programs};
 
 const USAGE: &str = "\
 wayhouse-control: controller, aggregator and UI in one process (single node).
@@ -29,6 +29,11 @@ fn main() -> anyhow::Result<()> {
     // name, so it never applies here: per-program credential files were mapped by the plan. Done
     // before the runtime starts, while this is still the only thread.
     refuse_shared_secret_env(std::env::vars()).map_err(anyhow::Error::msg)?;
+    if let Some(dir) = &credentials {
+        for (var, file) in vault_credential_env(dir, |k| std::env::var_os(k).is_some()) {
+            std::env::set_var(var, file);
+        }
+    }
     std::env::remove_var("CREDENTIALS_DIRECTORY");
     let _ = tracing_subscriber::fmt()
         .with_env_filter(

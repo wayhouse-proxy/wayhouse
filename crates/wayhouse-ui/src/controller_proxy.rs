@@ -303,7 +303,7 @@ async fn sign_step_up(state: &AppState, body: Bytes) -> Result<Bytes, Response> 
         .http
         .get(format!("{}/enrollments/step-up", controller.base_url));
     if let Some(token) = &controller.token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     let answer = req.send().await.map_err(|e| {
         tracing::warn!(error = %wayhouse_http::error_chain(&e), "step-up salt: controller unreachable");
@@ -1255,7 +1255,7 @@ async fn send(
     let url = format!("{}{}", target.base_url, path_suffix);
     let mut req = state.http.request(method, &url);
     if let Some(token) = &target.token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     if let Some(actor) = actor {
         req = req.header("X-Actor", actor);
@@ -1289,7 +1289,7 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
-    fn app_with_controller(url: String, token: Option<String>) -> Router {
+    fn app_with_controller(url: String, token: wayhouse_http::rotating::Token) -> Router {
         let state = crate::api::AppState::new(None).with_controller(url, token);
         crate::api::router(state)
     }
@@ -1343,7 +1343,10 @@ mod tests {
             axum::serve(listener, mock).await.unwrap();
         });
 
-        let app = app_with_controller(format!("http://{addr}"), Some("ctl-token".into()));
+        let app = app_with_controller(
+            format!("http://{addr}"),
+            wayhouse_http::rotating::fixed("ctl-token"),
+        );
         let resp = app
             .oneshot(
                 Request::post("/api/config")
@@ -1562,7 +1565,10 @@ mod tests {
             axum::serve(listener, mock).await.unwrap();
         });
 
-        let app = app_with_controller(format!("http://{addr}"), Some("ctl-token".into()));
+        let app = app_with_controller(
+            format!("http://{addr}"),
+            wayhouse_http::rotating::fixed("ctl-token"),
+        );
         let resp = app
             .oneshot(
                 Request::get("/api/tunnel/addresses")
@@ -1602,7 +1608,10 @@ mod tests {
         tokio::spawn(async move {
             axum::serve(listener, mock).await.unwrap();
         });
-        let app = app_with_controller(format!("http://{addr}"), Some("ctl-token".into()));
+        let app = app_with_controller(
+            format!("http://{addr}"),
+            wayhouse_http::rotating::fixed("ctl-token"),
+        );
 
         let resp = app
             .clone()
@@ -1652,7 +1661,10 @@ mod tests {
         tokio::spawn(async move {
             axum::serve(listener, mock).await.unwrap();
         });
-        let app = app_with_controller(format!("http://{addr}"), Some("ctl-token".into()));
+        let app = app_with_controller(
+            format!("http://{addr}"),
+            wayhouse_http::rotating::fixed("ctl-token"),
+        );
         let resp = app
             .clone()
             .oneshot(
@@ -2595,7 +2607,8 @@ mod tests {
     #[tokio::test]
     async fn without_a_controller_the_config_editor_talks_to_the_file_config_proxy() {
         let (url, calls) = mock_proxy_admin().await;
-        let state = crate::api::AppState::new(None).with_proxy_admin(url, Some("ptok".into()));
+        let state = crate::api::AppState::new(None)
+            .with_proxy_admin(url, wayhouse_http::rotating::fixed("ptok"));
         let app = crate::api::router(state);
         for (method, uri, body) in [
             ("GET", "/api/config", ""),

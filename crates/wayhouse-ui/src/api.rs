@@ -25,6 +25,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use wayhouse_http::rotating::Token;
 
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
@@ -50,7 +51,7 @@ pub const SESSION_COOKIE: &str = "wayhouse_ui_session";
 #[derive(Clone)]
 pub struct AggregatorTarget {
     pub base_url: String,
-    pub token: Option<String>,
+    pub token: Token,
 }
 
 /// Where `crate::controller_proxy` sends its calls, and the bearer token it
@@ -59,14 +60,14 @@ pub struct AggregatorTarget {
 #[derive(Clone)]
 pub struct ControllerTarget {
     pub base_url: String,
-    pub token: Option<String>,
+    pub token: Token,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     /// Legacy single-shared-secret mode — see the module doc. Mutually
     /// exclusive with `users` (`main.rs` rejects both being set).
-    pub ui_password: Option<Arc<str>>,
+    pub ui_password: Token,
     /// `--users-file` mode, keyed by username. `None` means "not in
     /// multi-user mode" (either `ui_password` mode, or fully open).
     pub users: Option<Arc<HashMap<String, UserRecord>>>,
@@ -130,9 +131,9 @@ const MAX_USERNAME_BYTES: usize = 256;
 const MAX_CONCURRENT_VERIFIES: usize = 4;
 
 impl AppState {
-    pub fn new(ui_password: Option<String>) -> Self {
+    pub fn new(ui_password: Token) -> Self {
         AppState {
-            ui_password: ui_password.map(Arc::from),
+            ui_password,
             users: None,
             sessions: Arc::new(SessionStore::new()),
             // Deadlines on the proxied calls: a hung upstream must not pin a
@@ -273,22 +274,22 @@ impl AppState {
         self
     }
 
-    pub fn with_aggregator(mut self, base_url: String, token: Option<String>) -> Self {
+    pub fn with_aggregator(mut self, base_url: String, token: Token) -> Self {
         self.aggregator = Some(AggregatorTarget { base_url, token });
         self
     }
 
-    pub fn with_web_sync(mut self, base_url: String, token: Option<String>) -> Self {
+    pub fn with_web_sync(mut self, base_url: String, token: Token) -> Self {
         self.web_sync = Some(crate::web_sync_api::WebSyncTarget { base_url, token });
         self
     }
 
-    pub fn with_controller(mut self, base_url: String, token: Option<String>) -> Self {
+    pub fn with_controller(mut self, base_url: String, token: Token) -> Self {
         self.controller = Some(ControllerTarget { base_url, token });
         self
     }
 
-    pub fn with_proxy_admin(mut self, base_url: String, token: Option<String>) -> Self {
+    pub fn with_proxy_admin(mut self, base_url: String, token: Token) -> Self {
         self.proxy_admin = Some(ControllerTarget { base_url, token });
         self
     }
@@ -473,7 +474,8 @@ async fn login(
     }
 
     match state.ui_password.as_deref() {
-        Some(expected) if !wayhouse_http::token_eq(&req.password, expected) => bad_credentials(),
+        // Only the newest password: a person has no reload to wait for, as a program does.
+        Some(expected) if !expected.is_current(&req.password) => bad_credentials(),
         _ => {
             note_break_glass(&state, None);
             issue_session(
@@ -675,7 +677,7 @@ mod tests {
 
     #[tokio::test]
     async fn wrong_password_is_rejected() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
         let resp = app
             .oneshot(
                 HttpRequest::post("/ui/login")
@@ -690,7 +692,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_release_status_needs_a_session_and_reports_the_running_version() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
         let resp = app
             .clone()
             .oneshot(
@@ -734,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_right_password_grants_a_session_that_unlocks_gated_routes() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
 
         // Gated route rejects with no cookie at all.
         let resp = app
@@ -790,7 +792,7 @@ mod tests {
 
     #[tokio::test]
     async fn logout_revokes_the_session_so_it_no_longer_unlocks_gated_routes() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
 
         let resp = app
             .clone()
@@ -854,7 +856,8 @@ mod tests {
     /// cookie over plain HTTP, so both the cookie and its expiry carry `Secure`.
     #[tokio::test]
     async fn a_tls_ui_marks_the_session_cookie_secure() {
-        let state = AppState::new(Some("secret".into())).with_secure_cookie(true);
+        let state =
+            AppState::new(wayhouse_http::rotating::fixed("secret")).with_secure_cookie(true);
         let (login, logout) = login_and_logout_cookies(state).await;
         assert!(has_attr(&login, "Secure"), "{login}");
         assert!(has_attr(&login, "HttpOnly"), "{login}");
@@ -865,7 +868,8 @@ mod tests {
     /// would loop, so it stays unmarked.
     #[tokio::test]
     async fn a_plain_http_ui_does_not_mark_the_cookie_secure() {
-        let (login, logout) = login_and_logout_cookies(AppState::new(Some("secret".into()))).await;
+        let (login, logout) =
+            login_and_logout_cookies(AppState::new(wayhouse_http::rotating::fixed("secret"))).await;
         assert!(!has_attr(&login, "Secure"), "{login}");
         assert!(!has_attr(&logout, "Secure"), "{logout}");
     }
@@ -875,7 +879,7 @@ mod tests {
     /// session cookie behind another site's cookie on the same host must count.
     #[tokio::test]
     async fn the_session_cookie_is_found_in_any_cookie_header() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
         let resp = app
             .clone()
             .oneshot(
@@ -903,7 +907,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_garbage_cookie_is_rejected_not_a_panic() {
-        let app = router(AppState::new(Some("secret".into())));
+        let app = router(AppState::new(wayhouse_http::rotating::fixed("secret")));
         let resp = app
             .oneshot(
                 HttpRequest::get("/ui/session")
@@ -1209,10 +1213,12 @@ mod tests {
     #[tokio::test]
     async fn an_expired_session_is_rejected_like_no_session() {
         let app = router(
-            AppState::new(Some("secret".into())).with_session_limits(SessionLimits {
-                idle_timeout: std::time::Duration::from_millis(50),
-                ..SessionLimits::default()
-            }),
+            AppState::new(wayhouse_http::rotating::fixed("secret")).with_session_limits(
+                SessionLimits {
+                    idle_timeout: std::time::Duration::from_millis(50),
+                    ..SessionLimits::default()
+                },
+            ),
         );
         let resp = post_login(&app, r#"{"password":"secret"}"#).await;
         let cookie = cookie_header_from(&set_cookie_value(&resp));
@@ -1260,7 +1266,8 @@ mod tests {
     #[tokio::test]
     async fn login_attempts_beyond_the_per_ip_burst_get_429_with_retry_after() {
         let app = router(
-            AppState::new(Some("secret".into())).with_login_limits(tight_login_limits(2, false)),
+            AppState::new(wayhouse_http::rotating::fixed("secret"))
+                .with_login_limits(tight_login_limits(2, false)),
         );
         for _ in 0..2 {
             let resp = post_login(&app, r#"{"password":"wrong"}"#).await;
@@ -1317,7 +1324,8 @@ mod tests {
     #[tokio::test]
     async fn over_a_real_socket_the_limit_keys_on_the_peer_address() {
         let app = router(
-            AppState::new(Some("secret".into())).with_login_limits(tight_login_limits(1, false)),
+            AppState::new(wayhouse_http::rotating::fixed("secret"))
+                .with_login_limits(tight_login_limits(1, false)),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

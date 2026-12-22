@@ -92,7 +92,7 @@ struct Cached {
 struct Remote {
     http: reqwest::Client,
     base: String,
-    bearer: Option<String>,
+    bearer: wayhouse_http::rotating::Token,
     down_until: Arc<Mutex<Option<Instant>>>,
     fail_memory: Duration,
 }
@@ -170,7 +170,7 @@ impl Remote {
             .request(method, url)
             .timeout(Duration::from_secs(5));
         match &self.bearer {
-            Some(b) => req.bearer_auth(b),
+            Some(b) => req.bearer_auth(b.signing()),
             None => req,
         }
     }
@@ -208,7 +208,7 @@ impl SharedSessions {
     pub fn new(
         http: reqwest::Client,
         base: String,
-        bearer: Option<String>,
+        bearer: wayhouse_http::rotating::Token,
         cap: usize,
         idle: Duration,
         max_life: Duration,
