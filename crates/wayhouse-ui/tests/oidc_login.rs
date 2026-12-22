@@ -63,6 +63,10 @@ struct Idp {
     userinfo: Mutex<Option<(u16, &'static str, String)>>,
     userinfo_uri: Mutex<Option<String>>,
     userinfo_calls: Mutex<Vec<HeaderMap>>,
+    /// The `end_session_endpoint` the discovery document advertises, if any.
+    end_session: Mutex<Option<String>>,
+    /// The last ID token this provider issued.
+    last_id_token: Mutex<String>,
 }
 
 fn jwk_ed(kid: &str, kp: &Ed25519KeyPair) -> Value {
@@ -126,6 +130,7 @@ async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
         "jwks_uri": idp.jwks_uri.lock().unwrap().clone().unwrap_or(format!("{u}/jwks")),
         "response_types_supported": ["code"], "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA", "RS256"],
+        "end_session_endpoint": idp.end_session.lock().unwrap().clone(),
         "userinfo_endpoint": idp.userinfo.lock().unwrap().as_ref().map(|_| {
             idp.userinfo_uri.lock().unwrap().clone().unwrap_or(format!("{u}/userinfo"))
         }),
@@ -176,9 +181,11 @@ async fn token(
             Json(json!({"error":"invalid_grant"})),
         );
     }
+    let id_token = idp.sign(&spec);
+    idp.last_id_token.lock().unwrap().clone_from(&id_token);
     (
         StatusCode::OK,
-        Json(json!({"access_token":"at","token_type":"Bearer","id_token": idp.sign(&spec)})),
+        Json(json!({"access_token":"at","token_type":"Bearer","id_token": id_token})),
     )
 }
 
@@ -209,6 +216,8 @@ async fn start_idp() -> Arc<Idp> {
         userinfo: Mutex::default(),
         userinfo_uri: Mutex::default(),
         userinfo_calls: Mutex::default(),
+        end_session: Mutex::default(),
+        last_id_token: Mutex::default(),
     });
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
@@ -1582,4 +1591,122 @@ async fn unknown_names_and_the_unnamed_route_are_404_when_providers_are_named() 
             "{path}"
         );
     }
+}
+
+// ---- sign-out at the provider (RP-initiated logout) --------------------------------------
+
+async fn post_logout(app: &Router, cookie: &str, uri: &str) -> Response {
+    let req = Request::post(uri)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap()
+}
+
+#[tokio::test]
+async fn logout_sends_the_browser_to_the_providers_end_session_endpoint() {
+    let idp = start_idp().await;
+    let end = format!("{}/logout", idp.url.lock().unwrap());
+    *idp.end_session.lock().unwrap() = Some(end.clone());
+    let app = app(&idp);
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+
+    // A `redirect` in the request is ignored: the target is the provider's, built server-side.
+    let resp = post_logout(&app, &cookie, "/ui/logout?redirect=https://evil.example/").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(set_cookies(&resp)
+        .iter()
+        .any(|c| c.starts_with("wayhouse_ui_session=;")));
+    let v: Value = serde_json::from_str(&body_text(resp).await).unwrap();
+    let url = v["redirect"].as_str().expect("a redirect").to_owned();
+    assert!(url.starts_with(&format!("{end}?")), "{url}");
+    let q = query(&url);
+    assert_eq!(q["id_token_hint"], *idp.last_id_token.lock().unwrap());
+    assert_eq!(q["client_id"], CLIENT_ID);
+    assert_eq!(q["post_logout_redirect_uri"], format!("{PUBLIC_URL}/"));
+    assert!(!q["state"].is_empty());
+    assert_eq!(role_of(&app, &cookie).await, None, "the session is gone");
+}
+
+#[tokio::test]
+async fn logout_without_an_end_session_endpoint_is_local_only() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    let resp = post_logout(&app, &cookie, "/ui/logout").await;
+    assert_eq!(body_text(resp).await, "ok");
+    assert_eq!(role_of(&app, &cookie).await, None);
+}
+
+#[tokio::test]
+async fn a_password_session_logout_is_local_only() {
+    let idp = start_idp().await;
+    *idp.end_session.lock().unwrap() = Some(format!("{}/logout", idp.url.lock().unwrap()));
+    let app = app(&idp);
+    let req = Request::post("/ui/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"password":"local-break-glass"}"#))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "password login works");
+    let cookie = cookie_pair(
+        &set_cookies(&resp)
+            .into_iter()
+            .find(|c| c.starts_with("wayhouse_ui_session="))
+            .unwrap(),
+    );
+    assert_eq!(
+        body_text(post_logout(&app, &cookie, "/ui/logout").await).await,
+        "ok"
+    );
+}
+
+#[tokio::test]
+async fn each_provider_ends_its_own_session() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    let end_two = format!("{}/bye", two.url.lock().unwrap());
+    *two.end_session.lock().unwrap() = Some(end_two.clone());
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "wayhouse-admins"),
+    ]);
+    let c_two = assert_signed_in(&sign_in_at(&app, &two, "two", |_| {}).await);
+    let c_one = assert_signed_in(&sign_in_at(&app, &one, "one", |_| {}).await);
+    let v: Value =
+        serde_json::from_str(&body_text(post_logout(&app, &c_two, "/ui/logout").await).await)
+            .unwrap();
+    assert!(v["redirect"].as_str().unwrap().starts_with(&end_two));
+    // Provider one advertises none: plain local sign-out.
+    assert_eq!(
+        body_text(post_logout(&app, &c_one, "/ui/logout").await).await,
+        "ok"
+    );
+}
+
+#[tokio::test]
+async fn a_shared_session_ends_the_providers_session_from_another_replica() {
+    let idp = start_idp().await;
+    let end = format!("{}/logout", idp.url.lock().unwrap());
+    *idp.end_session.lock().unwrap() = Some(end.clone());
+    let (controller, records) = start_session_controller().await;
+    let (first, second) = (
+        app_sharing(&idp, &controller),
+        app_sharing(&idp, &controller),
+    );
+    let cookie = assert_signed_in(&sign_in(&first, &idp, Alg::Ed, "k1", |_| {}).await);
+    let jwt = idp.last_id_token.lock().unwrap().clone();
+    assert!(
+        !serde_json::to_string(&*records.lock().unwrap())
+            .unwrap()
+            .contains(&jwt),
+        "the ID token is stored sealed, never as issued"
+    );
+    let v: Value =
+        serde_json::from_str(&body_text(post_logout(&second, &cookie, "/ui/logout").await).await)
+            .unwrap();
+    assert_eq!(
+        query(v["redirect"].as_str().expect("a redirect"))["id_token_hint"],
+        jwt
+    );
+    assert_eq!(role_of(&second, &cookie).await, None);
 }

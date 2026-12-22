@@ -547,16 +547,35 @@ fn secure_attr(state: &AppState) -> &'static str {
 
 /// `POST /ui/logout` — revokes the session named by the request's cookie, if
 /// any, and tells the browser to drop it. Never gated: logging out an
-/// already-invalid/missing session is a no-op, not an error.
+/// already-invalid/missing session is a no-op, not an error. For an SSO session whose provider
+/// has an `end_session_endpoint` the answer is `{"redirect": <url>}`, where the page sends the
+/// browser to end the provider's session too (the target is built here, never from the request).
 async fn logout(State(state): State<AppState>, req: Request) -> Response {
+    let mut redirect = None;
     if let Some(id) = session_id_from(&req) {
+        // Read what the session remembers of its sign-in before it is gone.
+        let info = state.sessions.sso_info(&id).await;
         state.sessions.revoke_any(&id).await;
+        if let Some(info) = info {
+            let provider = (!info.provider.is_empty()).then_some(info.provider.as_str());
+            if let (Some(oidc), Some(sealed)) = (state.oidc_named(provider), &info.sealed) {
+                redirect = oidc.logout_url(sealed).await;
+            }
+        }
     }
     let expire_cookie = format!(
         "{SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}",
         secure_attr(&state)
     );
-    (StatusCode::OK, [(header::SET_COOKIE, expire_cookie)], "ok").into_response()
+    match redirect {
+        Some(url) => (
+            StatusCode::OK,
+            [(header::SET_COOKIE, expire_cookie)],
+            Json(serde_json::json!({ "redirect": url })),
+        )
+            .into_response(),
+        None => (StatusCode::OK, [(header::SET_COOKIE, expire_cookie)], "ok").into_response(),
+    }
 }
 
 /// `GET /ui/session` — gated at `Role::Viewer`; reaching the handler at all

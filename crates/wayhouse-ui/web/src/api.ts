@@ -130,8 +130,19 @@ export async function getSsoStatus(): Promise<SsoStatus> {
   }
 }
 
+// POST /ui/logout answers "ok", or for an SSO session whose provider can end its own session
+// a JSON {"redirect": url} the page then follows. Only an https URL is followed.
 export async function logout(): Promise<void> {
-  await requestText("/ui/logout", { method: "POST" });
+  const body = await requestText("/ui/logout", { method: "POST" });
+  if (!body.startsWith("{")) return;
+  try {
+    const { redirect } = JSON.parse(body) as { redirect?: unknown };
+    if (typeof redirect === "string" && /^https:\/\//.test(redirect)) {
+      window.location.assign(redirect);
+    }
+  } catch {
+    // not JSON: a plain local sign-out
+  }
 }
 
 export interface SessionInfo {

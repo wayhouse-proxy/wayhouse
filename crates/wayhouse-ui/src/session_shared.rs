@@ -279,6 +279,21 @@ impl SharedSessions {
 
     /// Starts a session that lives `max_age`; returns the cookie value.
     pub async fn create(&self, session: Session, max_age: Duration) -> Result<String, CreateError> {
+        let info = crate::session::SsoInfo {
+            provider: String::new(),
+            subject: String::new(),
+            sealed: None,
+        };
+        self.create_sso(session, max_age, info).await
+    }
+
+    /// Like [`create`](Self::create), with what the sign-in leaves behind (see `SsoInfo`).
+    pub async fn create_sso(
+        &self,
+        session: Session,
+        max_age: Duration,
+        info: crate::session::SsoInfo,
+    ) -> Result<String, CreateError> {
         use rand::RngCore;
         let mut bytes = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut bytes);
@@ -295,6 +310,9 @@ impl SharedSessions {
         if let Some(u) = &session.username {
             record["username"] = json!(u);
         }
+        // `iss|sub` for the audit trail; the sealed ID token rides along as opaque data.
+        record["subject"] = json!(info.subject.chars().take(512).collect::<String>());
+        record["data"] = json!(json!({"p": info.provider, "t": info.sealed}).to_string());
         let req = self
             .remote
             .request(reqwest::Method::PUT, &name, &format!("?cap={}", self.cap))
@@ -471,6 +489,29 @@ impl SharedSessions {
                 .send(remote.request(reqwest::Method::POST, &name, "/touch"))
                 .await;
         });
+    }
+
+    /// The SSO details kept with the record, read from the controller (a sign-out is rare enough
+    /// not to cache them). `None` when it cannot be read or is not an SSO session.
+    pub async fn sso_info(&self, id: &str) -> Option<crate::session::SsoInfo> {
+        if !plausible(id) {
+            return None;
+        }
+        let name = name_of(id);
+        let r = self
+            .remote
+            .send(self.remote.request(reqwest::Method::GET, &name, ""))
+            .await?;
+        if !r.status().is_success() {
+            return None;
+        }
+        let v: Value = r.json().await.ok()?;
+        let data: Value = serde_json::from_str(v["data"].as_str()?).ok()?;
+        Some(crate::session::SsoInfo {
+            provider: data["p"].as_str()?.to_owned(),
+            subject: v["subject"].as_str().unwrap_or_default().to_owned(),
+            sealed: data["t"].as_str().map(str::to_owned),
+        })
     }
 
     /// Ends the session now. This replica refuses the cookie from here on, even if the controller
