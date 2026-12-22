@@ -238,7 +238,7 @@ async fn main() -> anyhow::Result<()> {
     let outcome = register::register_with_retry(
         &client,
         &controller_url,
-        wayhouse_http::rotating::signing_of(&args.controller_token).as_deref(),
+        &args.controller_token,
         &reg,
         Duration::from_secs(30),
     )

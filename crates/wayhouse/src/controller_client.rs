@@ -304,6 +304,16 @@ where
     }
 }
 
+/// The current config, however long it takes to get it.
+async fn refetch(base_url: &str, token: &wayhouse_http::rotating::Token) -> (u64, String) {
+    // The token is taken on each try: it can change while the controller is away.
+    fetch_with_retry(|| async {
+        let signing = wayhouse_http::rotating::signing_of(token);
+        fetch_current(base_url, signing.as_deref()).await
+    })
+    .await
+}
+
 /// Watches [`RuntimeHandle::reload_requested`] and re-fetches + re-applies
 /// the controller's current config on every notification. **Fixes a real
 /// gap, not a hypothetical one**: `reload::run` is what normally listens on
@@ -343,9 +353,7 @@ pub async fn watch_admin_reloads(
         // coalescing `reload::run` does for its own triggers.
         let _ = tokio::time::timeout(Duration::ZERO, admin.notified()).await;
 
-        let signing = wayhouse_http::rotating::signing_of(&token);
-        let (revision, text) =
-            fetch_with_retry(|| fetch_current(&base_url, signing.as_deref())).await;
+        let (revision, text) = refetch(&base_url, &token).await;
         match wayhouse_config::parse_str(&crate::plugin_overlay::merge(&text)) {
             Ok(cfg) => {
                 let applied = crate::reload::apply_config(
@@ -412,6 +420,33 @@ async fn apply_sse_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_token_that_changes_between_tries_is_picked_up() {
+        use wayhouse_http::rotating::RotatingSecret;
+        let live = Arc::new(RotatingSecret::new("old-token"));
+        let rotate = live.clone();
+        // The controller only knows the new token, which arrives after the first refusal.
+        let app = axum::Router::new().route(
+            "/config",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let rotate = rotate.clone();
+                async move {
+                    if headers["authorization"] == "Bearer new-token" {
+                        return Ok(([("x-config-revision", "7")], "the-config"));
+                    }
+                    rotate.rotate("new-token", Duration::ZERO, Duration::ZERO);
+                    Err(axum::http::StatusCode::UNAUTHORIZED)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let token = Some(live);
+        let got = tokio::time::timeout(Duration::from_secs(20), refetch(&url, &token)).await;
+        assert_eq!(got.unwrap(), (7, "the-config".to_string()));
+    }
 
     #[test]
     fn the_retry_deadline_counts_down_whatever_arrives_meanwhile() {

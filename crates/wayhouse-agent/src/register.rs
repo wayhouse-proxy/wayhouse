@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wayhouse_http::rotating::{RotatingSecret, Token};
 
 use defguard_wireguard_rs::net::IpAddrMask;
 use serde::{Deserialize, Serialize};
@@ -109,19 +110,40 @@ fn client_with_timeouts(connect: Duration, request: Duration) -> reqwest::Client
         .expect("timeouts plus --ca-file roots (validated at startup) always build")
 }
 
+/// Sends a request with the token in use, and on a 401 once more with the newest. An origin's
+/// own token stops working the moment re-enrolment issues the next one, so the window that suits
+/// a shared token would leave this agent locked out.
+pub async fn send_with_token(
+    token: &Token,
+    request: impl Fn(Option<&str>) -> reqwest::RequestBuilder,
+) -> reqwest::Result<reqwest::Response> {
+    let signing = wayhouse_http::rotating::signing_of(token);
+    let response = request(signing.as_deref()).send().await?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let newest = token.as_deref().map(RotatingSecret::current);
+        if newest != signing {
+            return request(newest.as_deref()).send().await;
+        }
+    }
+    Ok(response)
+}
+
 /// One registration attempt.
 pub async fn register_once(
     client: &reqwest::Client,
     controller_url: &str,
-    token: Option<&str>,
+    token: &Token,
     reg: &Registration,
 ) -> Result<Registered, RegisterError> {
     let url = format!("{}/peers", controller_url.trim_end_matches('/'));
-    let mut req = client.post(&url).json(&body(reg));
-    if let Some(token) = token {
-        req = req.bearer_auth(token);
-    }
-    let resp = req.send().await.map_err(|e| {
+    let request = |token: Option<&str>| {
+        let req = client.post(&url).json(&body(reg));
+        match token {
+            Some(token) => req.bearer_auth(token),
+            None => req,
+        }
+    };
+    let resp = send_with_token(token, request).await.map_err(|e| {
         RegisterError::Transient(
             anyhow::Error::new(e).context(format!("registering with the controller at {url}")),
         )
@@ -151,7 +173,7 @@ pub async fn register_once(
 pub async fn register_with_retry(
     client: &reqwest::Client,
     controller_url: &str,
-    token: Option<&str>,
+    token: &Token,
     reg: &Registration,
     budget: Duration,
 ) -> Result<Registered, RegisterError> {
@@ -238,21 +260,14 @@ impl AddressSync {
 pub async fn run(
     client: reqwest::Client,
     controller_url: String,
-    token: wayhouse_http::rotating::Token,
+    token: Token,
     reg: Registration,
     interval: Duration,
     sync: AddressSync,
 ) {
     let sync = Arc::new(sync);
     loop {
-        match register_once(
-            &client,
-            &controller_url,
-            wayhouse_http::rotating::signing_of(&token).as_deref(),
-            &reg,
-        )
-        .await
-        {
+        match register_once(&client, &controller_url, &token, &reg).await {
             Ok(r) => {
                 tracing::info!(revision = r.revision, "registered with the controller");
                 // Moving the interface makes blocking netlink calls: keep it
@@ -486,6 +501,33 @@ mod tests {
         format!("http://{addr}")
     }
 
+    /// Re-enrolment revokes an origin's old token at once, inside the window a shared one gets.
+    #[tokio::test]
+    async fn a_refused_token_is_followed_by_the_newest_one() {
+        use wayhouse_http::rotating::RotatingSecret;
+        let app = axum::Router::new().route(
+            "/x",
+            axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                if headers["authorization"] == "Bearer new-token" {
+                    axum::http::StatusCode::OK
+                } else {
+                    axum::http::StatusCode::UNAUTHORIZED
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let live = std::sync::Arc::new(RotatingSecret::new("old-token"));
+        let hour = Duration::from_secs(3600);
+        live.rotate("new-token", hour, hour);
+        let client = reqwest::Client::new();
+        let got = send_with_token(&Some(live), |t| client.get(&url).bearer_auth(t.unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(got.status(), 200);
+    }
+
     #[tokio::test]
     async fn a_successful_registration_parses_the_assigned_address_and_network() {
         let url = canned(
@@ -493,7 +535,7 @@ mod tests {
             r#"{"revision":4,"tunnel_address":"10.60.0.5","tunnel_network":"10.60.0.0/16"}"#,
         )
         .await;
-        let got = register_once(&reqwest::Client::new(), &url, None, &reg())
+        let got = register_once(&reqwest::Client::new(), &url, &None, &reg())
             .await
             .unwrap();
         assert_eq!(got.tunnel_address, "10.60.0.5");
@@ -507,7 +549,7 @@ mod tests {
             r#"{"error":"address 10.60.0.2 is already held by origin \"x\""}"#,
         )
         .await;
-        match register_once(&reqwest::Client::new(), &url, None, &reg()).await {
+        match register_once(&reqwest::Client::new(), &url, &None, &reg()).await {
             Err(RegisterError::Rejected(m)) => assert!(m.contains("already held"), "{m}"),
             other => panic!("expected Rejected, got {other:?}"),
         }
@@ -517,11 +559,11 @@ mod tests {
     async fn a_5xx_or_a_refused_connection_is_transient() {
         let url = canned("503 Service Unavailable", r#"{"error":"exhausted"}"#).await;
         assert!(matches!(
-            register_once(&reqwest::Client::new(), &url, None, &reg()).await,
+            register_once(&reqwest::Client::new(), &url, &None, &reg()).await,
             Err(RegisterError::Transient(_))
         ));
         assert!(matches!(
-            register_once(&reqwest::Client::new(), "http://127.0.0.1:1", None, &reg()).await,
+            register_once(&reqwest::Client::new(), "http://127.0.0.1:1", &None, &reg()).await,
             Err(RegisterError::Transient(_))
         ));
     }
@@ -530,7 +572,7 @@ mod tests {
     async fn a_408_or_429_is_transient_not_a_rejection() {
         for status in ["408 Request Timeout", "429 Too Many Requests"] {
             let url = canned(status, r#"{"error":"slow down"}"#).await;
-            match register_once(&reqwest::Client::new(), &url, None, &reg()).await {
+            match register_once(&reqwest::Client::new(), &url, &None, &reg()).await {
                 Err(RegisterError::Transient(e)) => {
                     assert!(format!("{e:#}").contains("slow down"), "{e:#}")
                 }
@@ -546,7 +588,7 @@ mod tests {
         let err = register_with_retry(
             &reqwest::Client::new(),
             &url,
-            None,
+            &None,
             &reg(),
             Duration::from_secs(30),
         )
@@ -578,7 +620,7 @@ mod tests {
         let started = std::time::Instant::now();
         let got = tokio::time::timeout(
             Duration::from_secs(10),
-            register_with_retry(&client, &url, None, &reg(), Duration::from_secs(1)),
+            register_with_retry(&client, &url, &None, &reg(), Duration::from_secs(1)),
         )
         .await
         .expect("registration hung past the retry budget");
@@ -604,7 +646,7 @@ mod tests {
         let client = client_with_timeouts(CONNECT_TIMEOUT, Duration::from_millis(300));
         let got = tokio::time::timeout(
             Duration::from_secs(5),
-            register_once(&client, &url, None, &reg()),
+            register_once(&client, &url, &None, &reg()),
         )
         .await
         .expect("the client has no request timeout");
