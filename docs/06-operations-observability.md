@@ -135,6 +135,9 @@
   ahead of this node's clock (the origin's clock runs fast; keep NTP running) or their
   origin is not a current member. Each origin also gets a `warn` log line at most once
   a minute.
+- `wayhouse_secret_refresh_failures_total{name}` (counter) — a token file could not be read,
+  or held a value that would be refused at start, so the last good value stays in use. Emitted by
+  the aggregator; the name lives in `wayhouse_http::live_secret`.
 - `wayhouse_protocol_mismatch_total{route_group="controller"|"aggregator"|"raft"|"proxy"}`
   (counter, #185) — component requests refused with `426` because the caller's
   `X-Wayhouse-Protocol` major differs, is not `<major>.<minor>`, or (on component

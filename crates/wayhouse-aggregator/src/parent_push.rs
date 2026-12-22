@@ -34,7 +34,7 @@ pub struct PushConfig {
     /// the parent's flat `IngestStore`.
     pub tier_name: String,
     pub interval: Duration,
-    pub token: Option<String>,
+    pub token: Option<std::sync::Arc<wayhouse_http::rotating::RotatingSecret>>,
 }
 
 /// Runs forever, pushing one round of namespaced instance summaries per
@@ -59,7 +59,7 @@ pub async fn run(cfg: PushConfig, store: Arc<IngestStore>) {
             let payload = namespaced(&tier_name, state.payload);
             let mut req = client.post(&url).json(&payload);
             if let Some(token) = &token {
-                req = req.bearer_auth(token);
+                req = req.bearer_auth(token.signing());
             }
             match req.send().await {
                 Ok(resp) if resp.status().is_success() => tracing::debug!(

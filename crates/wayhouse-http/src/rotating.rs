@@ -47,6 +47,13 @@ impl RotatingSecret {
         true
     }
 
+    /// Whether `value` is the newest one, whatever is still accepted.
+    #[must_use]
+    pub fn is_current(&self, value: &str) -> bool {
+        let s = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        token_eq(value, &s.current)
+    }
+
     /// The value to present or sign with: the old one while the window is open, so a peer that
     /// has not reloaded yet still accepts it, and the new one after.
     #[must_use]

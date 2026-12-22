@@ -525,7 +525,7 @@ async fn proxy_to_instance(
     };
     let mut req = state.http.request(method, url.clone());
     if let Some(token) = &state.instance_token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     if let Some(actor) = actor {
         req = req.header("X-Actor", actor);
@@ -680,7 +680,7 @@ async fn broadcast_with_content_type(
             };
             let mut req = client.request(method, url);
             if let Some(token) = &instance_token {
-                req = req.bearer_auth(token);
+                req = req.bearer_auth(token.signing());
             }
             if let Some(actor) = &actor {
                 req = req.header("X-Actor", actor.as_str());

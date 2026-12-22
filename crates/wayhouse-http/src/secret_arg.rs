@@ -10,40 +10,73 @@
 //! A file's trailing newline is dropped; an empty secret is an error, never "no secret", so a
 //! mis-mounted file cannot silently turn authentication off.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The secret `name`, or `None` when no source provides one.
 pub fn resolve(name: &str, file: Option<&Path>) -> Result<Option<String>, String> {
-    resolve_with(
-        name,
-        file,
-        std::env::var_os("CREDENTIALS_DIRECTORY")
-            .as_deref()
-            .map(Path::new),
-        |k| std::env::var(k).ok(),
-    )
+    locate(name, file).map(|s| s.read(name)).transpose()
 }
 
+/// Where a secret comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Source {
+    /// `--<name>-file` or the systemd credential: it can change while the process runs.
+    File(PathBuf),
+    /// The environment variable, read once: `(variable, value)`.
+    Env(String, String),
+}
+
+impl Source {
+    /// The value as it is now, cleaned as at start.
+    pub fn read(&self, name: &str) -> Result<String, String> {
+        match self {
+            Self::File(path) => read(name, path),
+            Self::Env(var, value) => clean(name, var, value.clone()),
+        }
+    }
+}
+
+/// The source that provides `name`, or `None` when none does.
+#[must_use]
+pub fn locate(name: &str, file: Option<&Path>) -> Option<Source> {
+    locate_with(name, file, credentials_dir().as_deref(), |k| {
+        std::env::var(k).ok()
+    })
+}
+
+fn credentials_dir() -> Option<PathBuf> {
+    std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from)
+}
+
+fn locate_with(
+    name: &str,
+    file: Option<&Path>,
+    creds_dir: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<Source> {
+    if let Some(path) = file {
+        return Some(Source::File(path.to_owned()));
+    }
+    if let Some(dir) = creds_dir {
+        let path = dir.join(name);
+        if path.is_file() {
+            return Some(Source::File(path));
+        }
+    }
+    let var = format!("WAYHOUSE_{}", name.to_uppercase().replace('-', "_"));
+    env(&var).map(|v| Source::Env(var, v))
+}
+
+#[cfg(test)]
 fn resolve_with(
     name: &str,
     file: Option<&Path>,
     creds_dir: Option<&Path>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<String>, String> {
-    if let Some(path) = file {
-        return read(name, path).map(Some);
-    }
-    if let Some(dir) = creds_dir {
-        let path = dir.join(name);
-        if path.is_file() {
-            return read(name, &path).map(Some);
-        }
-    }
-    let var = format!("WAYHOUSE_{}", name.to_uppercase().replace('-', "_"));
-    match env(&var) {
-        Some(v) => clean(name, &var, v).map(Some),
-        None => Ok(None),
-    }
+    locate_with(name, file, creds_dir, env)
+        .map(|s| s.read(name))
+        .transpose()
 }
 
 fn read(name: &str, path: &Path) -> Result<String, String> {

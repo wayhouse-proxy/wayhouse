@@ -19,7 +19,7 @@ default = ["server"]
 # Lets `WAYHOUSE_TEST_PROTOCOL_MAJOR`/`_MINOR` override the announced protocol
 # version. Only `wayhouse-fleet-tests` builds with it; no image does.
 test-protocol-override = []
-server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tower", "dep:tokio", "dep:tokio-rustls", "dep:arc-swap", "dep:clap", "dep:metrics", "dep:metrics-exporter-prometheus", "dep:socket2"]
+server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tower", "tokio/net", "dep:tokio-rustls", "dep:arc-swap", "dep:clap", "dep:metrics-exporter-prometheus", "dep:socket2"]
 
 [lints]
 workspace = true
@@ -40,7 +40,7 @@ axum = { workspace = true, features = ["http2"], optional = true }
 hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service", "http1", "http2"], optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true }
 # TCP keepalive and a user timeout on accepted streams, so a half-open or stalled peer lets go of its slot.
 socket2 = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
@@ -48,8 +48,8 @@ arc-swap = { workspace = true, optional = true }
 tracing.workspace = true
 # `TlsArgs`: the shared `--tls-cert`/`--tls-key` flags.
 clap = { workspace = true, optional = true }
-# Handshake counters; a no-op unless the binary installs a recorder (see `metrics`).
-metrics = { workspace = true, optional = true }
+# Counters; a no-op unless the binary installs a recorder (see `metrics`).
+metrics = { workspace = true }
 # The `/metrics` recorder and route every fleet binary shares.
 metrics-exporter-prometheus = { workspace = true, optional = true }
 

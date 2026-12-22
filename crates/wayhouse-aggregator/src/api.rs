@@ -33,6 +33,7 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
+use wayhouse_http::rotating::RotatingSecret;
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, RawQuery, State};
@@ -78,19 +79,19 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Bearer token every request except `GET /healthz` must present
     /// (`--auth-token`); `None` leaves this aggregator's own API open.
-    pub auth_token: Option<String>,
+    pub auth_token: Option<Arc<RotatingSecret>>,
     /// Bearer token `POST /ingest` requires (`--ingest-token`), so the proxies
     /// that push telemetry do not hold a credential that also unlocks
     /// `/fleet/*`. `main` insists it is set whenever `auth_token` is; `None`
     /// leaves `/ingest` open (the all-open, loopback case).
-    pub ingest_token: Option<String>,
+    pub ingest_token: Option<Arc<RotatingSecret>>,
     /// Which `admin_url`s an ingested payload may carry (see [`crate::trust`]).
     pub admin_url_policy: AdminUrlPolicy,
     /// Bearer token `crate::fanout` presents to every instance's admin API
     /// (`--instance-token`) — a separate secret from `auth_token`: one gates
     /// calls *into* this aggregator, the other is what this aggregator
     /// presents *out* to instances that require `settings.admin.auth_token`.
-    pub instance_token: Option<String>,
+    pub instance_token: Option<Arc<RotatingSecret>>,
     /// Most bytes of one instance's reply the fan-out buffers; more is a 502.
     pub max_instance_response_bytes: usize,
     /// Fires (with no payload — subscribers rebuild the view themselves from
@@ -132,12 +133,12 @@ impl AppState {
         self
     }
 
-    pub fn with_auth_token(mut self, auth_token: Option<String>) -> Self {
+    pub fn with_auth_token(mut self, auth_token: Option<Arc<RotatingSecret>>) -> Self {
         self.auth_token = auth_token;
         self
     }
 
-    pub fn with_ingest_token(mut self, ingest_token: Option<String>) -> Self {
+    pub fn with_ingest_token(mut self, ingest_token: Option<Arc<RotatingSecret>>) -> Self {
         self.ingest_token = ingest_token;
         self
     }
@@ -147,7 +148,7 @@ impl AppState {
         self
     }
 
-    pub fn with_instance_token(mut self, instance_token: Option<String>) -> Self {
+    pub fn with_instance_token(mut self, instance_token: Option<Arc<RotatingSecret>>) -> Self {
         self.instance_token = instance_token;
         self
     }
@@ -194,7 +195,7 @@ pub fn router(state: AppState) -> Router {
     let ingest =
         wayhouse_http::protocol::gate(Router::new().route("/ingest", post(ingest)), "aggregator")
             .route_layer(axum::middleware::from_fn_with_state(
-                wayhouse_http::server::BearerAuth::new(state.ingest_token.as_deref()),
+                wayhouse_http::server::BearerAuth::maybe_rotating(state.ingest_token.clone()),
                 wayhouse_http::server::require_bearer,
             ));
     let fleet = Router::new()
@@ -217,7 +218,7 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(openapi_spec))
         .merge(crate::fanout::router())
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     ingest.merge(fleet).with_state(state)
@@ -810,6 +811,10 @@ async fn subscribe_fleet_worker(
 
 #[cfg(test)]
 mod tests {
+    fn live(token: &str) -> Arc<wayhouse_http::rotating::RotatingSecret> {
+        Arc::new(wayhouse_http::rotating::RotatingSecret::new(token))
+    }
+
     use super::*;
     use crate::ingest::InstanceState;
     use axum::body::Body;
@@ -1198,7 +1203,7 @@ mod tests {
         // The protocol gate counts a mismatch (and the fleet view then turns this
         // node red), so it must only ever see requests that passed the token.
         let state =
-            AppState::new(Arc::new(IngestStore::new())).with_ingest_token(Some("ingest".into()));
+            AppState::new(Arc::new(IngestStore::new())).with_ingest_token(Some(live("ingest")));
         let resp = router(state)
             .oneshot(
                 Request::post("/ingest")
@@ -1218,8 +1223,8 @@ mod tests {
         // part of what's under test here — only confirming everything
         // *inside* this router is gated when a token is set.
         let state = AppState::new(Arc::new(IngestStore::new()))
-            .with_auth_token(Some("secret".into()))
-            .with_ingest_token(Some("ingest".into()));
+            .with_auth_token(Some(live("secret")))
+            .with_ingest_token(Some(live("ingest")));
         let app = router(state);
 
         let resp = app
@@ -1286,8 +1291,8 @@ mod tests {
     async fn the_ingest_token_unlocks_only_ingest() {
         let app = router(
             test_state()
-                .with_auth_token(Some("admin".into()))
-                .with_ingest_token(Some("ingest".into())),
+                .with_auth_token(Some(live("admin")))
+                .with_ingest_token(Some(live("ingest"))),
         );
 
         assert_eq!(

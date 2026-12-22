@@ -33,6 +33,7 @@ pub mod bearer;
 pub mod conn;
 pub mod json;
 pub mod labels;
+pub mod live_secret;
 #[cfg(feature = "server")]
 pub mod metrics;
 pub mod peers;
