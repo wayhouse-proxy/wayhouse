@@ -46,6 +46,7 @@ pub mod secret_arg;
 pub mod sse;
 #[cfg(feature = "server")]
 pub mod tls;
+pub mod vault;
 
 #[cfg(feature = "server")]
 pub mod server;

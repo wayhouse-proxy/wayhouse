@@ -22,6 +22,8 @@ pub fn resolve(name: &str, file: Option<&Path>) -> Result<Option<String>, String
 pub enum Source {
     /// `--<name>-file` or the systemd credential: it can change while the process runs.
     File(PathBuf),
+    /// A `vault://` reference given as `--<name>-file`, resolved by [`crate::live_secret`].
+    Vault(String),
     /// The environment variable, read once: `(variable, value)`.
     Env(String, String),
 }
@@ -32,6 +34,9 @@ impl Source {
         match self {
             Self::File(path) => read(name, path),
             Self::Env(var, value) => clean(name, var, value.clone()),
+            Self::Vault(_) => Err(format!(
+                "--{name}-file: this program cannot read vault:// references yet"
+            )),
         }
     }
 }
@@ -48,14 +53,17 @@ fn credentials_dir() -> Option<PathBuf> {
     std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from)
 }
 
-fn locate_with(
+pub(crate) fn locate_with(
     name: &str,
     file: Option<&Path>,
     creds_dir: Option<&Path>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Option<Source> {
     if let Some(path) = file {
-        return Some(Source::File(path.to_owned()));
+        return Some(match path.to_str() {
+            Some(r) if r.starts_with(crate::vault::PREFIX) => Source::Vault(r.to_owned()),
+            _ => Source::File(path.to_owned()),
+        });
     }
     if let Some(dir) = creds_dir {
         let path = dir.join(name);
@@ -85,7 +93,7 @@ fn read(name: &str, path: &Path) -> Result<String, String> {
     clean(name, &path.display().to_string(), raw)
 }
 
-fn clean(name: &str, source: &str, mut v: String) -> Result<String, String> {
+pub(crate) fn clean(name: &str, source: &str, mut v: String) -> Result<String, String> {
     while v.ends_with('\n') || v.ends_with('\r') {
         v.pop();
     }
@@ -101,6 +109,13 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn a_vault_reference_is_not_read_as_a_file() {
+        let r = Path::new("vault://kv/a#token");
+        let e = resolve_with("auth-token", Some(r), None, no_env).unwrap_err();
+        assert!(e.contains("vault://") && !e.contains("No such file"), "{e}");
     }
 
     #[test]

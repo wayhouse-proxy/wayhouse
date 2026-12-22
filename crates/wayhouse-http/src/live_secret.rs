@@ -1,5 +1,5 @@
 //! A token that follows its source: the file behind `--<name>-file` (or the systemd
-//! credential) is read again every refresh interval, and a new value takes over through
+//! credential), or the `vault://` reference given there, is read again every refresh interval, and a new value takes over through
 //! [`RotatingSecret`], so nothing has to restart. An environment variable is read once.
 //!
 //! The old value is still sent for [`WINDOW`] intervals and accepted for twice that, so the
@@ -13,6 +13,21 @@ use std::time::Duration;
 
 use crate::rotating::RotatingSecret;
 use crate::secret_arg::{self, Source};
+use crate::vault::{Vault, VaultRef};
+
+/// One login for every reference of the process: a `SecretID` or login per token would leave as
+/// many tokens on the server.
+type SharedVault = Arc<tokio::sync::Mutex<Vault>>;
+
+async fn shared_vault() -> Result<SharedVault, String> {
+    static VAULT: tokio::sync::OnceCell<SharedVault> = tokio::sync::OnceCell::const_new();
+    let vault = VAULT
+        .get_or_try_init(|| async {
+            Vault::from_env().map(|v| Arc::new(tokio::sync::Mutex::new(v)))
+        })
+        .await?;
+    Ok(vault.clone())
+}
 
 /// How often a file is read again, unless `WAYHOUSE_SECRET_REFRESH_SEC` says otherwise.
 const INTERVAL: Duration = Duration::from_secs(60);
@@ -30,7 +45,7 @@ pub const REFRESH_FAILURES: &str = "wayhouse_secret_refresh_failures_total";
 /// The secret `name` from the same sources as [`secret_arg::resolve`], refused by `check` at
 /// start as later, and followed while the process runs. `None` when no source provides one.
 /// Needs a tokio runtime.
-pub fn watch(
+pub async fn watch(
     name: &'static str,
     file: Option<&Path>,
     check: impl Fn(&str) -> Result<(), String> + Send + 'static,
@@ -50,35 +65,59 @@ pub fn watch(
     if interval > INTERVAL {
         return Err("WAYHOUSE_SECRET_REFRESH_SEC must be at most 60".to_string());
     }
-    start(name, source, interval, check).map(Some)
+    let vault = match source {
+        Source::Vault(_) => Some(shared_vault().await?),
+        _ => None,
+    };
+    start(name, source, vault, interval, check).await.map(Some)
 }
 
-fn start(
+async fn start(
     name: &'static str,
     source: Source,
+    vault: Option<SharedVault>,
     interval: Duration,
     check: impl Fn(&str) -> Result<(), String> + Send + 'static,
 ) -> Result<Arc<RotatingSecret>, String> {
-    let value = source.read(name)?;
+    let value = read(name, &source, vault.as_ref()).await?;
     check(&value)?;
     // A pipe or device can be read once; reading it again would block a worker for good.
-    let follow = matches!(&source, Source::File(path) if path.is_file());
-    let mut watcher = Watcher::new(name, source, &value, interval, check);
+    let follow = match &source {
+        Source::File(path) => path.is_file(),
+        Source::Vault(_) => true,
+        Source::Env(..) => false,
+    };
+    let mut watcher = Watcher::new(name, source, vault, &value, interval, check);
     let secret = watcher.secret.clone();
     if follow {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(interval).await;
-                watcher.poll();
+                watcher.poll().await;
             }
         });
     }
     Ok(secret)
 }
 
+/// The value of `source` now; `vault` is `Some` for a Vault source.
+async fn read(name: &str, source: &Source, vault: Option<&SharedVault>) -> Result<String, String> {
+    match (source, vault) {
+        (Source::Vault(reference), Some(vault)) => {
+            vault
+                .lock()
+                .await
+                .read(name, &VaultRef::parse(reference)?)
+                .await
+        }
+        _ => source.read(name),
+    }
+}
+
 struct Watcher<C> {
     name: &'static str,
     source: Source,
+    vault: Option<SharedVault>,
     check: C,
     secret: Arc<RotatingSecret>,
     interval: Duration,
@@ -89,10 +128,18 @@ struct Watcher<C> {
 }
 
 impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
-    fn new(name: &'static str, source: Source, value: &str, interval: Duration, check: C) -> Self {
+    fn new(
+        name: &'static str,
+        source: Source,
+        vault: Option<SharedVault>,
+        value: &str,
+        interval: Duration,
+        check: C,
+    ) -> Self {
         Self {
             name,
             source,
+            vault,
             check,
             secret: Arc::new(RotatingSecret::new(value)),
             interval,
@@ -101,11 +148,11 @@ impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
         }
     }
 
-    fn poll(&mut self) {
+    async fn poll(&mut self) {
         if matches!(&self.source, Source::File(path) if !path.is_file()) {
             return self.fail("not a regular file");
         }
-        let value = match self.source.read(self.name) {
+        let value = match read(self.name, &self.source, self.vault.as_ref()).await {
             Ok(v) => v,
             Err(e) => return self.fail(&e),
         };
@@ -156,57 +203,58 @@ mod tests {
         Watcher::new(
             "auth-token",
             Source::File(path.to_owned()),
+            None,
             OLD,
             Duration::from_secs(60),
             |v| crate::policy::check_secret("--auth-token", v),
         )
     }
 
-    #[test]
-    fn a_new_value_takes_over_once_two_reads_agree_and_the_old_one_is_still_accepted() {
+    #[tokio::test]
+    async fn a_new_value_takes_over_once_two_reads_agree_and_the_old_one_is_still_accepted() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("t");
         let mut w = watcher(&f);
         std::fs::write(&f, format!("{NEW}\n")).unwrap();
-        w.poll();
+        w.poll().await;
         // One read may have caught a half-written file.
         assert!(!w.secret.accepts(NEW));
-        w.poll();
+        w.poll().await;
         assert!(w.secret.accepts(NEW));
         assert!(w.secret.accepts(OLD));
         assert_eq!(&*w.secret.signing(), OLD);
     }
 
-    #[test]
-    fn a_value_that_changes_between_the_two_reads_is_not_taken() {
+    #[tokio::test]
+    async fn a_value_that_changes_between_the_two_reads_is_not_taken() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("t");
         let mut w = watcher(&f);
         std::fs::write(&f, &NEW[..17]).unwrap();
-        w.poll();
+        w.poll().await;
         std::fs::write(&f, NEW).unwrap();
-        w.poll();
+        w.poll().await;
         assert!(!w.secret.accepts(&NEW[..17]));
         assert!(!w.secret.accepts(NEW));
-        w.poll();
+        w.poll().await;
         assert!(w.secret.accepts(NEW));
     }
 
-    #[test]
-    fn an_empty_short_or_missing_source_keeps_the_last_value() {
+    #[tokio::test]
+    async fn an_empty_short_or_missing_source_keeps_the_last_value() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("t");
         let mut w = watcher(&f);
         for bad in ["", "short"] {
             std::fs::write(&f, bad).unwrap();
-            w.poll();
-            w.poll();
+            w.poll().await;
+            w.poll().await;
             assert_eq!(w.secret.accepted().len(), 1, "{bad:?}");
             assert!(w.secret.accepts(OLD));
         }
         std::fs::remove_file(&f).unwrap();
-        w.poll();
-        w.poll();
+        w.poll().await;
+        w.poll().await;
         assert!(w.secret.accepts(OLD));
     }
 
@@ -218,9 +266,11 @@ mod tests {
         let live = start(
             "auth-token",
             Source::File(f.clone()),
+            None,
             Duration::from_millis(5),
             |_| Ok(()),
         )
+        .await
         .unwrap();
         std::fs::write(&f, NEW).unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -247,9 +297,11 @@ mod tests {
         let live = start(
             "auth-token",
             Source::File(f),
+            None,
             Duration::from_millis(5),
             |_| Ok(()),
         )
+        .await
         .unwrap();
         // A second read would block this single-threaded runtime for good.
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -257,8 +309,8 @@ mod tests {
     }
 
     /// Two tokens that must differ, both changed to the same value at once.
-    #[test]
-    fn two_watchers_cannot_both_take_a_value_the_other_refuses() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_watchers_cannot_both_take_a_value_the_other_refuses() {
         let d = tempfile::tempdir().unwrap();
         for round in 0..500 {
             let files = [d.path().join("a"), d.path().join("b")];
@@ -270,14 +322,17 @@ mod tests {
                 ))
             });
             let barrier = std::sync::Barrier::new(2);
+            let handle = tokio::runtime::Handle::current();
             std::thread::scope(|scope| {
                 for i in 0..2 {
                     let (files, secrets, barrier) = (&files, &secrets, &barrier);
+                    let handle = handle.clone();
                     scope.spawn(move || {
                         let other = secrets[1 - i].clone();
                         let mut w = Watcher::new(
                             "t",
                             Source::File(files[i].clone()),
+                            None,
                             &secrets[i].signing(),
                             Duration::from_secs(60),
                             move |v| {
@@ -292,7 +347,7 @@ mod tests {
                         w.pending = Some(NEW.to_owned());
                         std::fs::write(&files[i], NEW).unwrap();
                         barrier.wait();
-                        w.poll();
+                        handle.block_on(w.poll());
                     });
                 }
             });
@@ -303,17 +358,62 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_weak_value_at_start_is_refused() {
+    #[tokio::test]
+    async fn watching_a_vault_reference_picks_up_a_new_version() {
+        let value = Arc::new(std::sync::Mutex::new(OLD));
+        let served = value.clone();
+        let app = axum::Router::new().route(
+            "/v1/kv/data/a",
+            axum::routing::get(move || async move {
+                let v = *served.lock().unwrap();
+                format!(r#"{{"data":{{"data":{{"token":"{v}"}}}}}}"#)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let vault = Vault::new(
+            move |k| match k {
+                "WAYHOUSE_VAULT_ADDR" => Some(addr.clone()),
+                "WAYHOUSE_VAULT_TOKEN" => Some("the-token".into()),
+                _ => None,
+            },
+            None,
+        )
+        .unwrap();
+        let live = start(
+            "auth-token",
+            Source::Vault("vault://kv/a#token".into()),
+            Some(Arc::new(tokio::sync::Mutex::new(vault))),
+            Duration::from_millis(5),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(live.accepts(OLD));
+        *value.lock().unwrap() = NEW;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !live.accepts(NEW) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_weak_value_at_start_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("t");
         std::fs::write(&f, "short").unwrap();
         let e = start(
             "auth-token",
             Source::File(f),
+            None,
             Duration::from_secs(60),
             |v| crate::policy::check_secret("--auth-token", v),
         )
+        .await
         .err()
         .unwrap();
         assert!(e.contains("too short") && !e.contains("\"short\""), "{e}");

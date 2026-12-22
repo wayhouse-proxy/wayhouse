@@ -181,14 +181,15 @@ struct Tokens {
 
 impl Tokens {
     /// Reads them all; a rotation is held to the same rules as the start.
-    fn watch(args: &Args) -> Result<Self, String> {
+    async fn watch(args: &Args) -> Result<Self, String> {
         // The auth check needs the ingest token, which is read after it.
         let ingest_slot = Arc::new(OnceLock::<Arc<RotatingSecret>>::new());
         let other = ingest_slot.clone();
         let auth = live_secret::watch("auth-token", args.auth_token_file.as_deref(), move |v| {
             check_secret("--auth-token", v)?;
             differs(v, other.get().map(|i| &**i))
-        })?;
+        })
+        .await?;
         let admin = auth.clone();
         let ingest = live_secret::watch(
             "ingest-token",
@@ -197,7 +198,8 @@ impl Tokens {
                 check_secret("--ingest-token", v)?;
                 differs(v, admin.as_deref())
             },
-        )?;
+        )
+        .await?;
         check_ingest_token(
             auth.as_deref().map(RotatingSecret::signing).as_deref(),
             ingest.as_deref().map(RotatingSecret::signing).as_deref(),
@@ -210,17 +212,18 @@ impl Tokens {
             ingest,
             parent: live_secret::watch("parent-token", args.parent_token_file.as_deref(), |_| {
                 Ok(())
-            })?,
-            metrics: live_secret::watch(
-                "metrics-token",
-                args.metrics_token_file.as_deref(),
-                |v| check_secret("--metrics-token", v),
-            )?,
+            })
+            .await?,
+            metrics: live_secret::watch("metrics-token", args.metrics_token_file.as_deref(), |v| {
+                check_secret("--metrics-token", v)
+            })
+            .await?,
             instance: live_secret::watch(
                 "instance-token",
                 args.instance_token_file.as_deref(),
                 |_| Ok(()),
-            )?,
+            )
+            .await?,
         })
     }
 }
@@ -235,7 +238,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     if args.parent_url.is_some() && args.tier_name.is_none() {
         anyhow::bail!("--parent-url requires --tier-name");
     }
-    let tokens = Tokens::watch(&args).map_err(anyhow::Error::msg)?;
+    let tokens = Tokens::watch(&args).await.map_err(anyhow::Error::msg)?;
     let admin_url_policy = crate::trust::AdminUrlPolicy::new(&args.instance_url_allow)
         .map_err(|e| anyhow::anyhow!("--instance-url-allow: {e}"))?
         .refuse_plain_http(tokens.instance.is_some() && !args.allow_insecure_controller);

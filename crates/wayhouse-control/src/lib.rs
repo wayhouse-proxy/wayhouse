@@ -148,6 +148,8 @@ pub fn refuse_shared_secret_env(
 ) -> Result<(), String> {
     match env.find(|(k, _)| {
         k.starts_with("WAYHOUSE_")
+            // The Vault login is one for the whole process, not a program's token.
+            && !k.starts_with("WAYHOUSE_VAULT_")
             && ["TOKEN", "PASSWORD", "STEP_UP", "PROOF"]
                 .iter()
                 .any(|w| k.contains(w))
@@ -565,6 +567,7 @@ mod tests {
         );
         let e = refuse_shared_secret_env(env(&[("WAYHOUSE_AUTH_TOKEN", "x")])).unwrap_err();
         assert!(e.contains("WAYHOUSE_AUTH_TOKEN"), "{e}");
+        assert!(refuse_shared_secret_env(env(&[("WAYHOUSE_VAULT_TOKEN_FILE", "/x")])).is_ok());
         assert!(refuse_shared_secret_env(env(&[("WAYHOUSE_UI_PASSWORD", "x")])).is_err());
     }
 
