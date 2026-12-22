@@ -1125,7 +1125,19 @@ async fn a_reload_picks_up_changes_and_a_broken_file_keeps_the_old_list() {
 
 /// A controller that only knows `/ui/sessions/{name}`: the records, nothing else.
 async fn start_session_controller() -> (String, Arc<Mutex<HashMap<String, Value>>>) {
+    let (url, records, _) = start_slow_controller().await;
+    (url, records)
+}
+
+/// A session controller whose reads wait as many milliseconds as the returned cell says.
+async fn start_slow_controller() -> (
+    String,
+    Arc<Mutex<HashMap<String, Value>>>,
+    Arc<std::sync::atomic::AtomicU64>,
+) {
     use axum::extract::Path;
+    let delay = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let d = delay.clone();
     type Records = Arc<Mutex<HashMap<String, Value>>>;
     let records = Records::default();
     let app = Router::new()
@@ -1152,11 +1164,22 @@ async fn start_session_controller() -> (String, Arc<Mutex<HashMap<String, Value>
                 },
             ),
         )
-        .with_state(records.clone());
+        .with_state(records.clone())
+        .layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let wait = d.load(Ordering::SeqCst);
+                async move {
+                    if req.method() == axum::http::Method::GET {
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
+                    }
+                    next.run(req).await
+                }
+            },
+        ));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    (format!("http://{addr}"), records)
+    (format!("http://{addr}"), records, delay)
 }
 
 fn app_sharing(idp: &Idp, controller: &str) -> Router {
@@ -1709,4 +1732,62 @@ async fn a_shared_session_ends_the_providers_session_from_another_replica() {
         jwt
     );
     assert_eq!(role_of(&second, &cookie).await, None);
+}
+
+#[tokio::test]
+async fn a_browser_that_disconnects_during_logout_still_ends_the_session() {
+    let idp = start_idp().await;
+    *idp.end_session.lock().unwrap() = Some(format!("{}/logout", idp.url.lock().unwrap()));
+    let (controller, records, delay) = start_slow_controller().await;
+    let app = app_sharing(&idp, &controller);
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert_eq!(records.lock().unwrap().len(), 1);
+    delay.store(400, Ordering::SeqCst);
+    // The browser gives up after 100 ms, while the controller is still answering the read.
+    let gone = tokio::time::timeout(
+        Duration::from_millis(100),
+        post_logout(&app, &cookie, "/ui/logout"),
+    )
+    .await;
+    assert!(gone.is_err(), "the request was still running");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        records.lock().unwrap().is_empty(),
+        "the session was revoked anyway"
+    );
+}
+
+#[tokio::test]
+async fn a_private_end_session_endpoint_is_ignored_not_fatal() {
+    let idp = start_idp().await;
+    *idp.end_session.lock().unwrap() = Some("http://10.0.0.5/logout".into());
+    let app = app(&idp);
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert_eq!(
+        body_text(post_logout(&app, &cookie, "/ui/logout").await).await,
+        "ok",
+        "signing out of the console still works"
+    );
+    assert_eq!(role_of(&app, &cookie).await, None);
+    // And the provider is still usable for the next sign-in.
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+}
+
+#[tokio::test]
+async fn a_large_id_token_is_not_sent_as_a_hint() {
+    let idp = start_idp().await;
+    *idp.end_session.lock().unwrap() = Some(format!("{}/logout", idp.url.lock().unwrap()));
+    let app = app(&idp);
+    let cookie = assert_signed_in(
+        &sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+            c["pad"] = json!("x".repeat(6000));
+        })
+        .await,
+    );
+    let v: Value =
+        serde_json::from_str(&body_text(post_logout(&app, &cookie, "/ui/logout").await).await)
+            .unwrap();
+    let q = query(v["redirect"].as_str().expect("still a redirect"));
+    assert!(!q.contains_key("id_token_hint"));
+    assert_eq!(q["client_id"], CLIENT_ID);
 }

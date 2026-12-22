@@ -35,7 +35,8 @@ pub struct Session {
 
 /// What an SSO session remembers about its sign-in (#923): who it is at which provider, and the
 /// ID token sealed with the login cookie's key (`Oidc::seal_id_token`), kept only to end the
-/// provider's own session at sign-out (RP-initiated logout). Never sent to the browser.
+/// provider's own session at sign-out (RP-initiated logout). At rest it is sealed; at sign-out it
+/// is opened and sent to the browser once, as `id_token_hint` in the provider's end-session URL.
 #[derive(Debug, Clone)]
 pub struct SsoInfo {
     /// The provider's name; empty for the one set with the plain flags.

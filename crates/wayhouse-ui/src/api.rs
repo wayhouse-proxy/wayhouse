@@ -553,15 +553,23 @@ fn secure_attr(state: &AppState) -> &'static str {
 async fn logout(State(state): State<AppState>, req: Request) -> Response {
     let mut redirect = None;
     if let Some(id) = session_id_from(&req) {
-        // Read what the session remembers of its sign-in before it is gone.
-        let info = state.sessions.sso_info(&id).await;
-        state.sessions.revoke_any(&id).await;
-        if let Some(info) = info {
+        // One task, so a browser that disconnects mid-way cannot leave the session alive: it
+        // reads what the session remembers (bounded, so a slow controller cannot hold the
+        // revoke back), revokes, then builds the provider address.
+        let st = state.clone();
+        let done = tokio::spawn(async move {
+            let info = tokio::time::timeout(Duration::from_secs(3), st.sessions.sso_info(&id))
+                .await
+                .ok()
+                .flatten();
+            st.sessions.revoke_any(&id).await;
+            let info = info?;
             let provider = (!info.provider.is_empty()).then_some(info.provider.as_str());
-            if let (Some(oidc), Some(sealed)) = (state.oidc_named(provider), &info.sealed) {
-                redirect = oidc.logout_url(sealed).await;
-            }
-        }
+            st.oidc_named(provider)?
+                .logout_url(info.sealed.as_deref())
+                .await
+        });
+        redirect = done.await.ok().flatten();
     }
     let expire_cookie = format!(
         "{SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}",

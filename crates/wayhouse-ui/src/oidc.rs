@@ -68,8 +68,9 @@ const STALE_LIMIT: Duration = Duration::from_secs(24 * 3600);
 const EXCHANGES_PER_MINUTE: u32 = 60;
 /// Longest `return_to` kept.
 const MAX_RETURN_TO: usize = 512;
-/// Largest sealed ID token kept in a session record (the controller caps a record at 16 KiB).
-const MAX_SEALED_ID_TOKEN: usize = 8 * 1024;
+/// Largest ID token kept for sign-out at the provider. It travels in the end-session URL
+/// (`id_token_hint`), so a bigger one is left out and only `client_id` is sent.
+const MAX_SEALED_ID_TOKEN: usize = 4 * 1024;
 /// What the sealed ID token is bound to, so it never opens as a login cookie or the reverse.
 const ID_TOKEN_AAD: &[u8] = b"wayhouse-oidc-id-token";
 /// Longest display name put into the session (it travels as `X-Actor`).
@@ -423,10 +424,6 @@ impl Oidc {
             .map_err(|e| e.to_string())?;
         // Every endpoint the document names is fetched later, so each gets the same URL checks.
         let endpoints = [
-            meta.additional_metadata()
-                .end_session_endpoint
-                .as_ref()
-                .map(openidconnect::EndSessionUrl::url),
             Some(meta.authorization_endpoint().url()),
             meta.token_endpoint().map(openidconnect::TokenUrl::url),
             Some(meta.jwks_uri().url()),
@@ -503,17 +500,31 @@ impl Oidc {
     }
 
     /// Where the browser goes to end the provider's own session, or `None` when the provider has
-    /// no `end_session_endpoint` (or is unreachable, or the token cannot be read). Nothing in it
-    /// comes from the request: the endpoint is the provider's own, the return address is this
-    /// console's front page (T22).
-    pub async fn logout_url(&self, sealed_id_token: &str) -> Option<String> {
-        let jwt = String::from_utf8(self.open_bytes(ID_TOKEN_AAD, sealed_id_token)?).ok()?;
-        let id_token: CoreIdToken = serde_json::from_value(serde_json::Value::String(jwt)).ok()?;
+    /// no usable `end_session_endpoint` (none, unreachable, or not https/public: then only the
+    /// console session ends). The ID token is the hint when it was kept and still opens, else
+    /// only `client_id` identifies the client. Nothing in it comes from the request: the endpoint
+    /// is the provider's own, the return address is this console's front page (T22).
+    pub async fn logout_url(&self, sealed_id_token: Option<&str>) -> Option<String> {
+        let id_token: Option<CoreIdToken> = sealed_id_token
+            .and_then(|s| self.open_bytes(ID_TOKEN_AAD, s))
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|jwt| serde_json::from_value(serde_json::Value::String(jwt)).ok());
         let meta = self.metadata(false).await.ok()?;
         let endpoint = meta.additional_metadata().end_session_endpoint.clone()?;
+        if let Some(why) = endpoint_refusal(endpoint.url(), self.cfg.allow_insecure_loopback) {
+            tracing::warn!(
+                provider = self.cfg.name.as_deref().unwrap_or(""),
+                why,
+                "ignoring the provider's end_session_endpoint; signing out of the console only"
+            );
+            return None;
+        }
         let back = PostLogoutRedirectUrl::new(format!("{}/", self.cfg.public_url)).ok()?;
-        let url = LogoutRequest::from(endpoint)
-            .set_id_token_hint(&id_token)
+        let mut req = LogoutRequest::from(endpoint);
+        if let Some(t) = &id_token {
+            req = req.set_id_token_hint(t);
+        }
+        let url = req
             .set_client_id(ClientId::new(self.cfg.client_id.clone()))
             .set_post_logout_redirect_uri(back)
             .set_state(CsrfToken::new_random())
