@@ -29,11 +29,15 @@ An enrolled node is given the newest value the controller holds. The controller'
 
 A file that is empty, missing or too short leaves the last good value in place. It is logged, and counted in `wayhouse_secret_refresh_failures_total`.
 
-To revoke a leaked token at once, change it and restart: a restarted program accepts only the new value.
+To revoke a leaked token at once, change it and restart: a restarted program accepts only the new value. With several HA replicas, restart them all together.
+
+A stream that is already open, such as `/config/subscribe`, was checked when it began. It keeps running after its token is revoked, until the controller restarts.
+
+For an ordinary change, do not restart replicas one by one until five intervals after the last one took the new token: a restarted replica refuses the old value, which the others still send until then.
 
 ## Read a token from Vault or OpenBao
 
-`wayhouse-controller` and `wayhouse-aggregator` also take a reference where it takes a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
+`wayhouse-controller` and `wayhouse-aggregator` also take a reference where they take a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
 
 ```sh
 export WAYHOUSE_VAULT_ADDR=https://vault.example:8200

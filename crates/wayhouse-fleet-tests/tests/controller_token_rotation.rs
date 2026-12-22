@@ -13,6 +13,16 @@ fn value(role: &str, generation: u8) -> String {
     format!("{role}-{generation}-0123456789abcdef")
 }
 
+/// How often a change to the token `name` was refused, from the metrics text.
+fn refusals(metrics: &str, name: &str) -> u64 {
+    let series = format!("wayhouse_secret_refresh_failures_total{{name=\"{name}\"");
+    metrics
+        .lines()
+        .find(|l| l.starts_with(&series))
+        .and_then(|l| l.rsplit(' ').next()?.parse().ok())
+        .unwrap_or(0)
+}
+
 #[tokio::test]
 async fn rotated_admin_and_scoped_tokens_take_over() -> Result<()> {
     build_fleet_bins()?;
@@ -73,6 +83,21 @@ async fn rotated_admin_and_scoped_tokens_take_over() -> Result<()> {
         .await?;
         assert_eq!(status(path, value(role, 2)).await?, 200, "new {role}");
     }
+    // The agent may not be given the admin token: the change is refused for as long as it is
+    // there, past the window that would have ended the old agent token.
+    std::fs::write(file("agent"), value("auth", 2))?;
+    wait_until(
+        || async {
+            let request = client.get(format!("{url}/metrics"));
+            let text = request.bearer_auth(value("metrics", 2)).send().await?;
+            Ok(refusals(&text.text().await?, "agent-token") >= 12)
+        },
+        Duration::from_secs(60),
+        "the refused agent token to be counted",
+    )
+    .await?;
+    let agent_route = "/proxy-peers/subscribe";
+    assert_eq!(status(agent_route, value("agent", 2)).await?, 200);
     // A scoped token still reaches only its own list.
     assert_eq!(status("/config/revisions", value("proxy", 2)).await?, 401);
     Ok(())
