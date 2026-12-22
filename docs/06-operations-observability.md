@@ -588,6 +588,15 @@ un-namespaced names.
   most 64 characters). An invalid label stops the proxy at startup, and the
   aggregator refuses a push that carries one. The aggregator keeps nothing of its
   own, so a replica swap loses nothing that the next push does not bring back.
+- Public addresses: `--public-addr <ip>` (repeatable, at most 8) declares the IP addresses players
+  reach this instance on. A node behind NAT cannot discover them, so they are declared, never
+  guessed. With `--controller` (or `--plugin-overlay-url`) the proxy also reports itself to the
+  controller as a **node**: its instance name (`--aggregator-instance`, else the host name),
+  region, tags, public addresses and whether it is ready or drained, at least every 15 seconds in
+  the `node` part of `POST /backend-health`. The leader keeps those reports in memory (256 nodes
+  at most, a silent node for 10 minutes) and counts a node down after 45 seconds without a report,
+  or when it is not ready or drained. This is the feed a DNS steering plugin reads; nothing else
+  changes for a proxy without `--public-addr`.
 - Operator tags: an operator can add tags to any node in the UI (`PUT` and `DELETE
   /api/fleet/nodes/{instance}/tags`, body `{"tags": {"rack": "r12"}}`, operator role). They are
   kept in the controller, replicated under HA (see [stored UI data](ui-data.md)), so the

@@ -203,6 +203,32 @@ struct HealthReport {
     full: bool,
     /// The backends.
     backends: Vec<HealthItem>,
+    /// What the proxy says about itself, so plugins with the `fleet_nodes` capability can
+    /// see the node. Sent with every full report; an older proxy leaves it out.
+    #[serde(default)]
+    node: Option<NodeItem>,
+}
+
+/// A proxy's account of itself.
+#[derive(Deserialize, utoipa::ToSchema)]
+struct NodeItem {
+    /// The node's instance name; operator tags are keyed by it.
+    #[schema(example = "fra-1")]
+    instance: String,
+    /// Its region label.
+    #[schema(example = "eu")]
+    region: Option<String>,
+    /// Its `key=value` labels.
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, String>,
+    /// The public IP addresses players reach it on (at most 8), as the operator declared them.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>, example = json!(["203.0.113.10"]))]
+    public_addrs: Vec<std::net::IpAddr>,
+    /// Whether it is ready to take traffic.
+    ready: bool,
+    /// Whether it has been drained.
+    draining: bool,
 }
 
 /// One backend's health.
@@ -250,9 +276,20 @@ async fn backend_health(
         .into_iter()
         .map(|i| (i.addr, i.up))
         .collect();
-    match st.runner.report_health(&report.proxy, report.full, &items) {
+    let node = report.node.map(|n| super::node_board::NodeReport {
+        instance: n.instance,
+        region: n.region,
+        tags: n.tags,
+        public_addrs: n.public_addrs,
+        ready: n.ready,
+        draining: n.draining,
+    });
+    match st
+        .runner
+        .report_health(&report.proxy, report.full, &items, node)
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(why) => err(StatusCode::BAD_REQUEST, why.to_string()),
+        Err(why) => err(StatusCode::BAD_REQUEST, why),
     }
 }
 
@@ -2563,6 +2600,13 @@ mod tests {
         let ok = br#"{"proxy":"p1","full":true,"backends":[{"addr":"10.0.0.5:25565","up":false}]}"#;
         assert_eq!(post(ok).await, StatusCode::NO_CONTENT);
         assert_eq!(post(b"nope").await, StatusCode::BAD_REQUEST);
+        // With a node, and with a bad one.
+        let with_node = br#"{"proxy":"p1","full":true,"backends":[],"node":{"instance":"fra-1","region":"eu","tags":{"tier":"edge"},"public_addrs":["203.0.113.10","2001:db8::10"],"ready":true,"draining":false}}"#;
+        assert_eq!(post(with_node).await, StatusCode::NO_CONTENT);
+        let bad_addr = br#"{"proxy":"p1","backends":[],"node":{"instance":"x","public_addrs":["nope"],"ready":true,"draining":false}}"#;
+        assert_eq!(post(bad_addr).await, StatusCode::BAD_REQUEST);
+        let bad_label = br#"{"proxy":"p1","backends":[],"node":{"instance":"x","region":"a b","ready":true,"draining":false}}"#;
+        assert_eq!(post(bad_label).await, StatusCode::BAD_REQUEST);
         assert_eq!(
             post(br#"{"proxy":"","backends":[]}"#).await,
             StatusCode::BAD_REQUEST

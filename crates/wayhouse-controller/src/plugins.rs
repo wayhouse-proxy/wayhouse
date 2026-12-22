@@ -15,6 +15,7 @@ pub mod declared;
 pub mod events;
 pub mod hooks;
 pub mod net;
+pub mod node_board;
 pub mod peer;
 pub mod ports;
 pub mod routes;
