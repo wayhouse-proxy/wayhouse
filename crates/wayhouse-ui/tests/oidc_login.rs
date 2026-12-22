@@ -219,6 +219,7 @@ fn config(issuer: &str) -> OidcConfig {
         clock_skew: Duration::from_secs(60),
         allow_insecure_loopback: true,
         state_keys: vec![[7u8; 32]],
+        allow_file: None,
     }
 }
 
@@ -979,4 +980,84 @@ async fn a_malformed_callback_query_gets_the_generic_page_and_drops_the_cookie()
         .iter()
         .any(|c| c.starts_with("wayhouse_oidc=;")));
     assert!(body_text(resp).await.contains("Sign-in failed"));
+}
+
+fn app_with_allow(idp: &Idp, yaml: &str) -> (Router, tempfile::TempDir, Arc<Oidc>) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("allow.yaml");
+    std::fs::write(&file, yaml).unwrap();
+    let issuer = idp.url.lock().unwrap().clone();
+    let mut cfg = config(&issuer);
+    cfg.allow_file = Some(file);
+    let oidc = Oidc::new(cfg);
+    oidc.reload_allow().unwrap();
+    let state = AppState::new(Some("x".into())).with_oidc(oidc, false);
+    let oidc = state.oidc.clone().unwrap();
+    (router(state), dir, oidc)
+}
+
+#[tokio::test]
+async fn with_an_allow_file_only_listed_users_get_in() {
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let (app, _d, _o) = app_with_allow(&idp, &format!("users:\n  - {{iss: {issuer}, sub: u-1}}\n"));
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| c["sub"] = json!("u-2")).await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_allow_file_lowers_the_role_and_a_group_is_still_needed() {
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let (app, _d, _o) = app_with_allow(
+        &idp,
+        &format!("users:\n  - {{iss: {issuer}, sub: u-1, role: viewer}}\n"),
+    );
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(me["role"], "viewer");
+    // Listed but in no mapped group: still refused.
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["groups"] = json!(["other"])
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_email_entry_needs_a_verified_email_in_the_token() {
+    let idp = start_idp().await;
+    let (app, _d, _o) = app_with_allow(&idp, "users:\n  - {email: alice@example.com}\n");
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["email"] = json!("alice@example.com")
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["email"] = json!("alice@example.com");
+        c["email_verified"] = json!(true);
+    })
+    .await;
+    assert_signed_in(&resp);
+}
+
+#[tokio::test]
+async fn a_reload_picks_up_changes_and_a_broken_file_keeps_the_old_list() {
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let (app, dir, oidc) = app_with_allow(&idp, "users: []\n");
+    assert_refused(
+        &sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await,
+        StatusCode::FORBIDDEN,
+    );
+    let file = dir.path().join("allow.yaml");
+    std::fs::write(&file, format!("users:\n  - {{iss: {issuer}, sub: u-1}}\n")).unwrap();
+    oidc.reload_allow().unwrap();
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    std::fs::write(&file, "not: [valid").unwrap();
+    assert!(oidc.reload_allow().is_err());
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
 }

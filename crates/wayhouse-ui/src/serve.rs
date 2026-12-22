@@ -252,6 +252,11 @@ struct Args {
     #[arg(long, default_value_t = 60)]
     oidc_clock_skew_secs: u64,
 
+    /// YAML allow-list (`users:` of `{iss, sub}` or `{email}` entries, optionally with a lower
+    /// `role`). With it, a user must be listed as well as be in a mapped group. Re-read on SIGHUP.
+    #[arg(long, value_name = "PATH")]
+    oidc_allow_file: Option<PathBuf>,
+
     /// Run with SSO as the only login. Without it, a configured SSO requires `--users-file` or
     /// `--ui-password-file` too, so a broken identity provider cannot lock everyone out.
     #[arg(long)]
@@ -265,6 +270,25 @@ struct Args {
     tls: wayhouse_http::tls::TlsArgs,
 }
 
+/// Re-reads the allow-file on `SIGHUP`. A file that no longer parses keeps the old list.
+#[cfg(unix)]
+fn spawn_allow_reload(oidc: std::sync::Arc<crate::oidc::Oidc>) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let Ok(mut hup) = signal(SignalKind::hangup()) else {
+        return;
+    };
+    tokio::spawn(async move {
+        while hup.recv().await.is_some() {
+            if let Err(e) = oidc.reload_allow() {
+                tracing::error!(error = %e, "SIGHUP: the SSO allow-file was not reloaded, the old list stays");
+            }
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_allow_reload(_oidc: std::sync::Arc<crate::oidc::Oidc>) {}
+
 /// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
 fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
     let Some(issuer) = args.oidc_issuer.clone() else {
@@ -273,6 +297,7 @@ fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oi
             || args.oidc_public_url.is_some()
             || args.oidc_client_secret_file.is_some()
             || !args.oidc_state_key_file.is_empty()
+            || args.oidc_allow_file.is_some()
             || !args.oidc_role_map.is_empty()
         {
             anyhow::bail!("--oidc-* flags are set but --oidc-issuer is not");
@@ -296,10 +321,13 @@ fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oi
         clock_skew: std::time::Duration::from_secs(args.oidc_clock_skew_secs),
         allow_insecure_loopback: args.oidc_allow_insecure_loopback,
         state_keys: crate::oidc::load_state_keys(&args.oidc_state_key_file)?,
+        allow_file: args.oidc_allow_file.clone(),
     };
     cfg.validate(local_login, args.oidc_only)
         .map_err(anyhow::Error::msg)?;
-    Ok(Some(crate::oidc::Oidc::new(cfg)))
+    let oidc = crate::oidc::Oidc::new(cfg);
+    oidc.reload_allow()?;
+    Ok(Some(oidc))
 }
 
 /// The flags this program takes, for `wayhouse-control` to route its own flags by.
@@ -432,6 +460,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     if let Some(oidc) = oidc {
         tracing::info!(oidc_only = args.oidc_only, "SSO (OIDC) is configured");
         state = state.with_oidc(oidc, args.oidc_only);
+        if args.oidc_allow_file.is_some() {
+            spawn_allow_reload(state.oidc.clone().expect("just set"));
+        }
     }
     if let Some(users_file) = &args.users_file {
         let users = crate::users::load(users_file)?;
