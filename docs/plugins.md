@@ -385,7 +385,7 @@ cannot learn the rest of the topology. Declaring the event needs the capability.
 
 **Where it comes from.** Each proxy that talks to the controller (`--controller`, or
 `--plugin-overlay-url`) posts its view of its backends to `POST /backend-health` (a full snapshot
-when something changed and at least once a minute). The leader keeps `(proxy, backend) -> up` in
+when something changed and at least every 15 seconds). The leader keeps `(proxy, backend) -> up` in
 memory; a backend is **down when a majority of the proxies that reported it say down**, and a proxy
 not heard from for 3 minutes is forgotten. At most 256 proxy names can report at a time. A report names its proxy and the name is not verified: every holder of the proxy token is trusted like any fleet member, so a compromised proxy could skew a verdict, bounded by that cap. A change of verdict becomes one `backend_health` event
 through the bounded hook queue. Nothing is stored or replicated: after a failover the new leader

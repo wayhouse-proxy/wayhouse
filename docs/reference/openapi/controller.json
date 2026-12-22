@@ -557,6 +557,17 @@
             "description": "`true`: this is the complete list. `false` (default): only the backends that changed.",
             "type": "boolean"
           },
+          "node": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeItem",
+                "description": "What the proxy says about itself, so plugins with the `fleet_nodes` capability can\nsee the node. Sent with every full report; an older proxy leaves it out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proxy": {
             "description": "The proxy's name.",
             "example": "edge-1",
@@ -1139,6 +1150,58 @@
           "name",
           "expires_at",
           "uses"
+        ],
+        "type": "object"
+      },
+      "NodeItem": {
+        "description": "A proxy's account of itself.",
+        "properties": {
+          "draining": {
+            "description": "Whether it has been drained.",
+            "type": "boolean"
+          },
+          "instance": {
+            "description": "The node's instance name; operator tags are keyed by it.",
+            "example": "fra-1",
+            "type": "string"
+          },
+          "public_addrs": {
+            "description": "The public IP addresses players reach it on (at most 8), as the operator declared them.",
+            "example": [
+              "203.0.113.10"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "description": "Whether it is ready to take traffic.",
+            "type": "boolean"
+          },
+          "region": {
+            "description": "Its region label.",
+            "example": "eu",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its `key=value` labels.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "instance",
+          "ready",
+          "draining"
         ],
         "type": "object"
       },

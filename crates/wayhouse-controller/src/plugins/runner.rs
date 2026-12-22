@@ -167,6 +167,8 @@ pub struct Runner {
     listed: Mutex<Option<(u64, Arc<Vec<InstallRecord>>)>>,
     /// Backend health as the proxies report it (leader only; see `backend_health`).
     board: super::backend_health::HealthBoard,
+    /// What each proxy says about itself (leader only; see `node_board`).
+    nodes: super::node_board::NodeBoard,
 }
 
 /// Releases a place in an install's hook queue.
@@ -256,6 +258,7 @@ impl Runner {
             pending: Mutex::new(HashMap::new()),
             listed: Mutex::new(None),
             board: super::backend_health::HealthBoard::default(),
+            nodes: super::node_board::NodeBoard::default(),
         })
     }
 
@@ -298,6 +301,8 @@ impl Runner {
                 every.tick().await;
                 while running.try_join_next().is_some() {}
                 self.announce(&self.board.sweep(Instant::now(), unix_now()));
+                self.nodes.lead(self.lead().is_some(), Instant::now());
+                self.nodes.sweep(Instant::now());
                 self.scan(Instant::now(), &mut running).await;
             }
         })
@@ -309,10 +314,20 @@ impl Runner {
         proxy: &str,
         full: bool,
         items: &[(String, bool)],
-    ) -> Result<(), super::backend_health::Refused> {
+        node: Option<super::node_board::NodeReport>,
+    ) -> Result<(), String> {
+        // A refused report is a 400 and the proxy sends it again whole, so a node kept before
+        // the backends were refused is harmless.
+        let now = Instant::now();
+        if let Some(n) = node {
+            self.nodes
+                .report(n, now, unix_now())
+                .map_err(|e| e.to_string())?;
+        }
         let changed = self
             .board
-            .report(proxy, full, items, Instant::now(), unix_now())?;
+            .report(proxy, full, items, now, unix_now())
+            .map_err(|e| e.to_string())?;
         self.announce(&changed);
         Ok(())
     }
@@ -1803,10 +1818,10 @@ mod tests {
             })
             .unwrap();
         // Outside the plugin's networks: it hears nothing.
-        r.report_health("p1", true, &[("192.168.0.9:25565".into(), false)])
+        r.report_health("p1", true, &[("192.168.0.9:25565".into(), false)], None)
             .unwrap();
         // Inside: one event.
-        r.report_health("p1", false, &[("10.0.0.5:25565".into(), false)])
+        r.report_health("p1", false, &[("10.0.0.5:25565".into(), false)], None)
             .unwrap();
         for _ in 0..200 {
             if counter_value(&store, HID).is_some() {
@@ -1816,7 +1831,7 @@ mod tests {
         }
         assert_eq!(counter_value(&store, HID), Some(1));
         // The same word again is not news.
-        r.report_health("p1", false, &[("10.0.0.5:25565".into(), false)])
+        r.report_health("p1", false, &[("10.0.0.5:25565".into(), false)], None)
             .unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(counter_value(&store, HID), Some(1));

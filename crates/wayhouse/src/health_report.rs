@@ -2,18 +2,23 @@
 //! behind the plugin `backend_health` event (ABI 0.3, `docs/plugins.md`).
 //!
 //! Every [`CHECK_EVERY`] the proxy reads its backends' health; a changed picture is sent at
-//! once and an unchanged one every [`REFRESH_EVERY`], so the controller (which forgets a
-//! proxy after three minutes of silence) keeps it. Each report is a full snapshot. A
-//! controller without plugins answers 501 or 404 and is left alone for a while.
+//! once and an unchanged one every [`HEARTBEAT`], so the controller (which forgets a proxy
+//! after three minutes of silence) keeps it. Each report is a full snapshot and also
+//! carries a `node` object (who this proxy is, where players reach it, ready/draining),
+//! which the controller's edge-node board reads; it counts a node down after three missed
+//! heartbeats. A controller without
+//! plugins answers 501 or 404 and is left alone for a while.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use serde::Serialize;
 use wayhouse_core::RuntimeHandle;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
-const REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// How often an unchanged report is sent: three misses make the controller call the node down.
+const HEARTBEAT: Duration = Duration::from_secs(15);
 const NOT_SUPPORTED_BACKOFF: Duration = Duration::from_secs(300);
 /// The controller's per-report cap; more backends than this are left out of the report.
 const MAX_REPORT: usize = 4096;
@@ -23,6 +28,26 @@ struct Report<'a> {
     proxy: &'a str,
     full: bool,
     backends: Vec<Item>,
+    node: Node<'a>,
+}
+
+/// Who this proxy is, fixed at start (`--region`, `--tag`, `--public-addr`).
+pub struct NodeInfo {
+    /// `--aggregator-instance`, else the proxy's name.
+    pub instance: Option<String>,
+    pub region: Option<String>,
+    pub tags: BTreeMap<String, String>,
+    pub public_addrs: Vec<IpAddr>,
+}
+
+#[derive(Serialize, PartialEq, Eq)]
+struct Node<'a> {
+    instance: &'a str,
+    region: Option<&'a str>,
+    tags: &'a BTreeMap<String, String>,
+    public_addrs: &'a [IpAddr],
+    ready: bool,
+    draining: bool,
 }
 
 #[derive(Serialize, PartialEq, Eq, Clone)]
@@ -63,24 +88,33 @@ fn picture(handle: &RuntimeHandle) -> Vec<Item> {
 }
 
 /// Runs forever.
-pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle) {
+pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle, info: NodeInfo) {
     let name = proxy_name();
+    let instance = info.instance.clone().unwrap_or_else(|| name.clone());
     let url = format!("{base_url}/backend-health");
-    let mut last: Option<Vec<Item>> = None;
-    let mut since_sent = REFRESH_EVERY;
+    let mut last: Option<(Vec<Item>, bool)> = None;
+    let mut since_sent = HEARTBEAT;
     // The last refusal logged, so a standing 403 is one line, not one per retry.
     let mut refused: Option<u16> = None;
     loop {
         tokio::time::sleep(CHECK_EVERY).await;
         since_sent += CHECK_EVERY;
-        let now = picture(&handle);
-        if last.as_ref() == Some(&now) && since_sent < REFRESH_EVERY {
+        let now = (picture(&handle), handle.ready());
+        if last.as_ref() == Some(&now) && since_sent < HEARTBEAT {
             continue;
         }
         let body = Report {
             proxy: &name,
             full: true,
-            backends: now.clone(),
+            backends: now.0.clone(),
+            node: Node {
+                instance: &instance,
+                region: info.region.as_deref(),
+                tags: &info.tags,
+                public_addrs: &info.public_addrs,
+                ready: now.1,
+                draining: handle.is_draining(),
+            },
         };
         let Ok(json) = serde_json::to_vec(&body) else {
             continue;
@@ -113,5 +147,41 @@ pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle)
                 tracing::debug!(error = %wayhouse_http::error_chain(&e), "backend health report failed")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_report_carries_the_node_in_the_shape_the_controller_reads() {
+        let tags = BTreeMap::from([("tier".to_string(), "edge".to_string())]);
+        let addrs: Vec<IpAddr> = vec![
+            "203.0.113.10".parse().unwrap(),
+            "2001:db8::10".parse().unwrap(),
+        ];
+        let report = Report {
+            proxy: "h1",
+            full: true,
+            backends: vec![],
+            node: Node {
+                instance: "fra-1",
+                region: Some("eu"),
+                tags: &tags,
+                public_addrs: &addrs,
+                ready: true,
+                draining: false,
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "proxy": "h1", "full": true, "backends": [],
+                "node": {"instance": "fra-1", "region": "eu", "tags": {"tier": "edge"},
+                         "public_addrs": ["203.0.113.10", "2001:db8::10"],
+                         "ready": true, "draining": false}
+            })
+        );
     }
 }

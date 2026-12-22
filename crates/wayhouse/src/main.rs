@@ -205,6 +205,12 @@ struct Args {
     #[arg(long = "tag", value_name = "KEY=VALUE")]
     tags: Vec<String>,
 
+    /// A public IP address players reach this instance on (repeatable, at most 8). Sent to the
+    /// controller with the node report so a DNS steering plugin can publish it; a node behind
+    /// NAT cannot discover it, so it is declared, never guessed.
+    #[arg(long = "public-addr", value_name = "IP")]
+    public_addrs: Vec<std::net::IpAddr>,
+
     /// Seconds between pushes to `--aggregator`.
     #[arg(long, default_value = "10")]
     aggregator_interval_sec: u64,
@@ -578,8 +584,29 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if args.public_addrs.len() > 8 {
+        anyhow::bail!("--public-addr: at most 8 addresses");
+    }
+    if let Some(a) = args
+        .public_addrs
+        .iter()
+        .find(|a| a.is_unspecified() || a.is_loopback())
+    {
+        anyhow::bail!("--public-addr {a} is not a public address");
+    }
+    if let Some(i) = &args.aggregator_instance {
+        if i.is_empty() || i.len() > 128 {
+            anyhow::bail!("--aggregator-instance must be 1 to 128 bytes");
+        }
+    }
     let labels = aggregator_client::Labels::from_args(args.region, &args.tags)
         .map_err(|e| anyhow::anyhow!(e))?;
+    let node_info = health_report::NodeInfo {
+        instance: args.aggregator_instance.clone(),
+        region: labels.region.clone(),
+        tags: labels.tags.clone(),
+        public_addrs: args.public_addrs.clone(),
+    };
     let aggregator_push = args
         .aggregator
         .map(|base_url| aggregator_client::PushConfig {
@@ -601,6 +628,7 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
         sniffer_loader,
         sniffers,
         aggregator_push,
+        node_info,
         tunnel_config,
         tunnel_registry,
         resolvers,
@@ -631,6 +659,7 @@ async fn run(
     sniffer_loader: Option<Arc<sniffer_loader::SnifferLoader>>,
     sniffers: Arc<wayhouse_core::sniff::Sniffers>,
     aggregator_push: Option<aggregator_client::PushConfig>,
+    node_info: health_report::NodeInfo,
     tunnel_config: Option<tunnel_boot::TunnelConfig>,
     tunnel_registry: Option<tunnel_source::TunnelRegistry>,
     resolvers: Arc<wayhouse_core::Resolvers>,
@@ -811,9 +840,9 @@ async fn run(
         ConfigSource::Controller(url, token) => Some((url.clone(), token.clone())),
         ConfigSource::File(_) => file_mode_overlay,
     };
-    let health_report = overlay_source
-        .clone()
-        .map(|(url, token)| tokio::spawn(health_report::run(url, token, handle.clone())));
+    let health_report = overlay_source.clone().map(|(url, token)| {
+        tokio::spawn(health_report::run(url, token, handle.clone(), node_info))
+    });
     let plugin_overlay = match (overlay_source, overlay_file) {
         (Some((url, token)), _) => Some(tokio::spawn(plugin_overlay::run(
             url,
