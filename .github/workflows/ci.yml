@@ -60,6 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Self-test the change detection and the report renderer
         run: |
           python3 .github/scripts/changes_test.py
@@ -98,6 +99,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -122,6 +125,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -153,6 +158,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -183,6 +190,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc and musl-gcc
         uses: ./.github/actions/apt-install
         with: { packages: "protobuf-compiler musl-tools" }
@@ -215,6 +224,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -259,6 +270,8 @@ jobs:
     timeout-minutes: 45   # a stuck step must not hold the gate for the 6 h default (#243)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -397,6 +410,8 @@ jobs:
         working-directory: crates/wayhouse-ui/web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 22
@@ -456,6 +471,8 @@ jobs:
       TUNNEL_BACKEND: ${{ matrix.backend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install protoc
         uses: ./.github/actions/apt-install
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -496,6 +513,8 @@ jobs:
       BIN_SOURCE: ${{ github.event_name == 'schedule' && 'builder' || 'prebuilt' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Fetch the shared release binaries
         if: env.BIN_SOURCE == 'prebuilt'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -549,6 +568,8 @@ jobs:
       BIN_SOURCE: ${{ github.event_name == 'schedule' && 'builder' || 'prebuilt' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Fetch the arm64 release binaries
         if: env.BIN_SOURCE == 'prebuilt'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -601,6 +622,8 @@ jobs:
       security-events: write   # the SARIF upload
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         continue-on-error: true   # missing images show up as "not scanned"
         with:
@@ -693,6 +716,8 @@ jobs:
       security-events: write   # the SARIF upload
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         continue-on-error: true   # missing images show up as "not scanned"
         with:
@@ -776,6 +801,8 @@ jobs:
     timeout-minutes: 30   # a stuck step must not hold the gate for the 6 h default (#254)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@0e28dd9a7764e5f83064112bb1f24025a14c313c # nightly
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -820,6 +847,8 @@ jobs:
     timeout-minutes: 15   # a stuck step must not hold the gate for the 6 h default (#254)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Version policy script and its tests
         run: |
           python3 .github/scripts/check_version_policy_test.py

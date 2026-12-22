@@ -208,6 +208,15 @@ yet (planned for Go 1.27), so ML-DSA certificates would leave the pods not ready
 from an older `init` (ECDSA P-256) keep working: renew the CA by running `init` again in a fresh
 directory and re-enrolling with the new `--pin`.
 
+
+**Chrome and P-256 CA keys.** Chrome has announced that from 2027-03-15 it intends to stop trusting CA
+keys that use ECDSA P-256 (Chrome Security blog, 2026-12-03).
+The announcement is about the public web PKI, and it does not say whether a private root you install
+yourself is exempt. A CA from the current `init` (ML-DSA-65, or P-384 on `--target k8s-secret`) is not
+affected. If a CA from an older `init` (ECDSA P-256) has to be trusted by Chrome, replace it as
+described above, with `--key-algorithm p384` when the browsers cannot verify ML-DSA yet. The wayhouse
+components do not depend on Chrome's trust decision.
+
 **Renewing a certificate.** `wayhouse-controller cert <controller|aggregator|control>... [--tls-dir DIR] [--san NAME]...`
 issues a new leaf certificate under the CA that `init` left in the TLS directory (`ca.pem` and
 `ca.key`; default `/etc/wayhouse/tls`). A certificate that already exists keeps its names, and each
