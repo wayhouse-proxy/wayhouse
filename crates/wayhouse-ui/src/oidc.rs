@@ -825,7 +825,8 @@ async fn callback(
     };
     let Some(id) = state
         .sessions
-        .try_create_for(session, oidc.session_max_age())
+        .start_sso(session, oidc.session_max_age())
+        .await
     else {
         return fail(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -70,9 +70,19 @@ If the provider is down or the group map is wrong, nobody could sign in. So the 
 
 The first request after start asks the provider for its configuration. The console starts either way. Until the provider answers, **Sign in with SSO** answers `503` and password login keeps working. The provider's signing keys are fetched again every hour, and once when a token names a key the console does not know (at most every five minutes), so a key rotation at the provider needs no restart.
 
+## Run several UI instances
+
+By default an SSO session lives in the memory of the UI instance that signed you in, so a restart signs everyone out and a request that lands on another instance asks you to sign in again. With `--session-store controller` (needs `--controller-url` and `--oidc-issuer`) SSO sessions are kept in the controller instead, so every instance accepts the cookie and a restart signs nobody out. Only a hash of the session id is stored; the cookie value never leaves the instance that received it.
+
+- A session is trusted for 30 seconds after the controller last confirmed it. A sign-out or revoke done on one instance therefore reaches the others within about 30 seconds; on the instance that handled it, it is immediate.
+- The time of last use is written back to the controller at most every five minutes, so the idle timeout is exact on the instance you use and up to five minutes late on the others.
+- If the controller cannot be reached, a session it confirmed in the last five minutes keeps working **read-only** (as a viewer). Older sessions are refused, and new SSO sign-ins answer `503` until the controller is back.
+- `--max-sessions` also caps the controller's store: at the cap the oldest session of the lowest role goes first, and a sign-in is refused if every stored session has a higher role.
+- Password and users-file logins stay in the instance that issued them, so the break-glass login works with the controller down. Revoking every session of one person at once is not possible yet; end one by signing out, or let it expire.
+
 ## Limits to know about
 
 - Signing out of the console does not sign you out of the provider, so **Sign in with SSO** may log you straight back in.
-- Sessions are held in the memory of one UI instance. A request that lands on another instance is not signed in; the browser signs in again through the provider, which is usually silent.
+- Without `--session-store controller`, sessions are held in the memory of one UI instance: a request that lands on another instance is not signed in (the browser signs in again through the provider, which is usually silent) and a restart signs everyone out.
 - A provider that sends groups only through its UserInfo endpoint, or leaves them out of the token for users with very many groups (Entra "overage"), gives those users no role, so they are refused.
 - Every configured provider is trusted to say who is an admin if the role map allows it.

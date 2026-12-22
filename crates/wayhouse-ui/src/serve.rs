@@ -93,6 +93,12 @@ struct Args {
     #[arg(long, default_value_t = 1000)]
     max_sessions: usize,
 
+    /// Where SSO sessions are kept: `memory` (this process; a restart signs everyone out and each
+    /// replica has its own) or `controller` (shared by every replica, survives a restart; needs
+    /// `--controller-url` and `--oidc-issuer`). Password and users-file logins stay in memory.
+    #[arg(long, value_enum, default_value_t = SessionStoreKind::Memory)]
+    session_store: SessionStoreKind,
+
     /// Print an argon2 hash for a password read from stdin, then exit —
     /// does not start the server. The intended way to populate a
     /// `--users-file` entry's `password_hash`; never handle a plaintext
@@ -290,6 +296,12 @@ fn spawn_allow_reload(oidc: std::sync::Arc<crate::oidc::Oidc>) {
 fn spawn_allow_reload(_oidc: std::sync::Arc<crate::oidc::Oidc>) {}
 
 /// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum SessionStoreKind {
+    Memory,
+    Controller,
+}
+
 fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
     let Some(issuer) = args.oidc_issuer.clone() else {
         if args.oidc_only
@@ -444,6 +456,11 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     }
     let local_login = args.ui_password.is_some() || args.users_file.is_some();
     let oidc = build_oidc(&args, local_login)?;
+    if args.session_store == SessionStoreKind::Controller
+        && (args.controller_url.is_none() || oidc.is_none())
+    {
+        anyhow::bail!("--session-store controller needs --controller-url and --oidc-issuer");
+    }
     let login_required = local_login || oidc.is_some();
     let mut state = AppState::new(args.ui_password)
         // Open mode on a loopback bind is the DNS-rebinding setting: only answer
@@ -505,6 +522,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     }
     if let Some(controller_url) = args.controller_url {
         state = state.with_controller(controller_url, args.controller_token);
+    }
+    if args.session_store == SessionStoreKind::Controller {
+        state = state.with_shared_sessions();
     }
     if let Some(proxy_url) = args.proxy_url {
         state = state.with_proxy_admin(proxy_url, args.proxy_token);

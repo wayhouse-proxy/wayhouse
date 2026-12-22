@@ -233,6 +233,24 @@ impl AppState {
         self
     }
 
+    /// Keeps SSO sessions in the controller (`--session-store controller`). Needs
+    /// [`with_controller`](Self::with_controller) and the session limits set first; sessions
+    /// already held here are dropped, so call it at start-up.
+    #[must_use]
+    pub fn with_shared_sessions(mut self) -> Self {
+        let c = self.controller.clone().expect("a controller is configured");
+        let limits = self.sessions.limits();
+        let shared = crate::session_shared::SharedSessions::new(
+            self.http.clone(),
+            c.base_url,
+            c.token,
+            limits.max_sessions,
+            limits.idle_timeout,
+        );
+        self.sessions = Arc::new(SessionStore::with_limits(limits).with_shared(shared));
+        self
+    }
+
     pub fn with_login_limits(mut self, limits: LoginLimits) -> Self {
         self.login_limiter = Arc::new(LoginLimiter::new(limits));
         self
@@ -525,7 +543,7 @@ fn secure_attr(state: &AppState) -> &'static str {
 /// already-invalid/missing session is a no-op, not an error.
 async fn logout(State(state): State<AppState>, req: Request) -> Response {
     if let Some(id) = session_id_from(&req) {
-        state.sessions.revoke(&id);
+        state.sessions.revoke_any(&id).await;
     }
     let expire_cookie = format!(
         "{SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}",

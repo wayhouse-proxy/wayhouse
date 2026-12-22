@@ -50,6 +50,7 @@ pub mod release_watch;
 pub mod role;
 pub mod serve;
 pub mod session;
+pub mod session_shared;
 pub mod static_files;
 pub mod ui_data_proxy;
 pub mod users;

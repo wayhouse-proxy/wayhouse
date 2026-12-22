@@ -66,6 +66,8 @@ struct Entry {
 pub struct SessionStore {
     limits: SessionLimits,
     sessions: Mutex<HashMap<String, Entry>>,
+    /// SSO sessions kept in the controller (`--session-store controller`); `None` keeps them here.
+    shared: Option<crate::session_shared::SharedSessions>,
 }
 
 impl Default for SessionStore {
@@ -83,6 +85,59 @@ impl SessionStore {
         SessionStore {
             limits,
             sessions: Mutex::new(HashMap::new()),
+            shared: None,
+        }
+    }
+
+    /// Keeps SSO sessions in the controller; local logins stay in this process.
+    #[must_use]
+    pub fn with_shared(mut self, shared: crate::session_shared::SharedSessions) -> Self {
+        self.shared = Some(shared);
+        self
+    }
+
+    /// Whether SSO sessions live in the controller.
+    pub fn is_shared(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    /// Starts an SSO session: in the controller when it is the store, else here. `None` when the
+    /// store is full of higher roles (or the controller is down), so the sign-in is refused.
+    pub async fn start_sso(&self, session: Session, max_age: Duration) -> Option<String> {
+        match &self.shared {
+            Some(s) => s
+                .create(session, max_age.min(self.limits.max_age))
+                .await
+                .ok(),
+            None => self.try_create_for(session, max_age),
+        }
+    }
+
+    /// The live session for a cookie value, from this process or else the controller. Counts as
+    /// activity.
+    pub async fn lookup(&self, id: &str) -> Option<Session> {
+        if let Some(s) = self.get(id) {
+            return Some(s);
+        }
+        self.shared.as_ref()?.lookup(id, true).await
+    }
+
+    /// Like [`lookup`](Self::lookup) but never counts as activity (`/ws/fleet` re-checks).
+    pub async fn is_live_any(&self, id: &str) -> bool {
+        if self.is_live(id) {
+            return true;
+        }
+        match &self.shared {
+            Some(s) => s.lookup(id, false).await.is_some(),
+            None => false,
+        }
+    }
+
+    /// Ends a session wherever it lives.
+    pub async fn revoke_any(&self, id: &str) {
+        self.revoke(id);
+        if let Some(s) = &self.shared {
+            s.revoke(id).await;
         }
     }
 
