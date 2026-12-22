@@ -65,7 +65,7 @@ A reference is followed like a file: a new version of the secret takes over as d
 
 The environment variables follow the rule above: `WAYHOUSE_AGGREGATOR_TOKEN`, `WAYHOUSE_CONTROLLER_TOKEN` (the token a UI or node uses to reach the controller) and `WAYHOUSE_INGEST_TOKEN` (the telemetry token the controller hands to an enrolled aggregator or proxy, the same secret as the aggregator's `--ingest-token`) all name a secret the same way.
 
-Bearer tokens are only sent over `https://`. Plain `http://` to a host that is not loopback is refused unless you pass `--allow-insecure-controller`, which is meant for a network that is private by construction. HA replicas have their own flag, `--allow-insecure-ha`.
+Bearer tokens are only sent over `https://`. Plain `http://` to a host that is not loopback is refused unless you pass `--allow-insecure-controller`, which is meant for a network that is private by construction. HA replicas have their own flag, `--allow-insecure-ha`. A request to the same machine (`localhost`, `127.0.0.0/8`, `::1`) never goes through `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, so a token sent over plain `http://` does not leave it.
 
 ## Generate a first set of secrets
 

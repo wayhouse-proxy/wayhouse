@@ -27,7 +27,7 @@ SCHEME=${CA:+https}
 SCHEME=${SCHEME:-http}
 # shellcheck disable=SC1091
 . "$(dirname "$0")/docker-curl.sh"
-curl() { if [ -n "$CA" ]; then dcurl --cacert /tls/ca.pem "$@"; else command curl "$@"; fi; }
+curl() { if [ -n "$CA" ]; then dcurl --cacert /tls/ca.pem "$@"; else command curl --noproxy '*' "$@"; fi; }
 CTRL=$SCHEME://127.0.0.1:9901
 AGG=$SCHEME://127.0.0.1:9902
 # The all-in-one solo overlay serves the UI over https too (UI_URL says so).
