@@ -35,9 +35,15 @@ async fn requests_with_a_proxy_in_the_environment() {
         wayhouse_http::client(),
         wayhouse_http::external_builder().build().unwrap(),
     ] {
-        for url in [&target, "http://somewhere.invalid/elsewhere"] {
-            client.get(url).bearer_auth("token").send().await.unwrap();
-        }
+        client
+            .get(&target)
+            .bearer_auth("token")
+            .send()
+            .await
+            .unwrap();
+        // Elsewhere still goes to the proxy, which only has to see the tunnel asked for.
+        let elsewhere = client.get("https://somewhere.invalid/elsewhere").send();
+        assert!(elsewhere.await.is_err());
     }
 }
 
@@ -53,7 +59,9 @@ fn only_requests_that_leave_the_machine_use_the_proxy() {
         ])
         .env("TEST_TARGET", format!("{target}/direct"))
         .env("HTTP_PROXY", &proxy)
+        .env("HTTPS_PROXY", &proxy)
         .env_remove("http_proxy")
+        .env_remove("https_proxy")
         .env_remove("ALL_PROXY")
         .env_remove("all_proxy")
         .env_remove("NO_PROXY")
@@ -65,9 +73,6 @@ fn only_requests_that_leave_the_machine_use_the_proxy() {
     assert!(child.status.success() && out.contains("1 passed"), "{out}");
     let proxied: Vec<String> = at_proxy.try_iter().collect();
     let direct: Vec<String> = at_target.try_iter().collect();
-    assert_eq!(
-        proxied,
-        ["GET http://somewhere.invalid/elsewhere HTTP/1.1"; 2]
-    );
+    assert_eq!(proxied, ["CONNECT somewhere.invalid:443 HTTP/1.1"; 2]);
     assert_eq!(direct, ["GET /direct HTTP/1.1"; 2]);
 }
