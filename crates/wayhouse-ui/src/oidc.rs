@@ -24,12 +24,12 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use openidconnect::core::{
-    CoreAuthenticationFlow, CoreClient, CoreIdTokenVerifier, CoreJwsSigningAlgorithm,
-    CoreProviderMetadata,
+    CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreIdTokenVerifier, CoreJwsSigningAlgorithm,
 };
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest, HttpResponse, IssuerUrl,
-    Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
+    LogoutRequest, Nonce, PkceCodeChallenge, PkceCodeVerifier, PostLogoutRedirectUrl,
+    ProviderMetadataWithLogout as CoreProviderMetadata, RedirectUrl, Scope,
 };
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,11 @@ const STALE_LIMIT: Duration = Duration::from_secs(24 * 3600);
 const EXCHANGES_PER_MINUTE: u32 = 60;
 /// Longest `return_to` kept.
 const MAX_RETURN_TO: usize = 512;
+/// Largest ID token kept for sign-out at the provider. It travels in the end-session URL
+/// (`id_token_hint`), so a bigger one is left out and only `client_id` is sent.
+const MAX_SEALED_ID_TOKEN: usize = 4 * 1024;
+/// What the sealed ID token is bound to, so it never opens as a login cookie or the reverse.
+const ID_TOKEN_AAD: &[u8] = b"wayhouse-oidc-id-token";
 /// Longest display name put into the session (it travels as `X-Actor`).
 const MAX_DISPLAY: usize = 64;
 
@@ -435,14 +440,16 @@ impl Oidc {
 
     // ---- the sealed login cookie ------------------------------------------------------------
 
-    fn seal(&self, p: &Pending) -> String {
-        let mut buf = serde_json::to_vec(p).expect("plain struct");
+    /// AES-256-GCM under the first key, a random nonce in front, `aad` bound in so a value sealed
+    /// for one purpose never opens for another.
+    fn seal_bytes(&self, aad: &[u8], plain: &[u8]) -> String {
+        let mut buf = plain.to_vec();
         let mut nonce = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce);
         self.keys[0]
             .seal_in_place_append_tag(
                 AeadNonce::assume_unique_for_key(nonce),
-                Aad::from(self.cookie_name.as_bytes()),
+                Aad::from(aad),
                 &mut buf,
             )
             .expect("sealing in memory cannot fail");
@@ -451,7 +458,8 @@ impl Oidc {
         URL_SAFE_NO_PAD.encode(out)
     }
 
-    fn open(&self, value: &str) -> Option<Pending> {
+    /// The reverse of [`seal_bytes`](Self::seal_bytes), trying every key (rotation).
+    fn open_bytes(&self, aad: &[u8], value: &str) -> Option<Vec<u8>> {
         let raw = URL_SAFE_NO_PAD.decode(value).ok()?;
         if raw.len() < 12 + 16 {
             return None;
@@ -460,14 +468,68 @@ impl Oidc {
         for key in &self.keys {
             let mut buf = sealed.to_vec();
             let nonce = AeadNonce::try_assume_unique_for_key(nonce).ok()?;
-            if let Ok(plain) =
-                key.open_in_place(nonce, Aad::from(self.cookie_name.as_bytes()), &mut buf)
-            {
-                let p: Pending = serde_json::from_slice(plain).ok()?;
-                return (p.exp > unix_now()).then_some(p);
+            if let Ok(plain) = key.open_in_place(nonce, Aad::from(aad), &mut buf) {
+                return Some(plain.to_vec());
             }
         }
         None
+    }
+
+    fn seal(&self, p: &Pending) -> String {
+        let buf = serde_json::to_vec(p).expect("plain struct");
+        self.seal_bytes(self.cookie_name.as_bytes(), &buf)
+    }
+
+    fn open(&self, value: &str) -> Option<Pending> {
+        let plain = self.open_bytes(self.cookie_name.as_bytes(), value)?;
+        let p: Pending = serde_json::from_slice(&plain).ok()?;
+        (p.exp > unix_now()).then_some(p)
+    }
+
+    // ---- sign-out at the provider (RP-initiated logout, D2B) ---------------------------------
+
+    /// The ID token sealed for the session record, or `None` when it is too large to keep (the
+    /// sign-out then ends the console session only). A different AAD than the login cookie's, so
+    /// one can never be passed off as the other.
+    pub fn seal_id_token(&self, jwt: &str) -> Option<String> {
+        if jwt.len() > MAX_SEALED_ID_TOKEN {
+            tracing::warn!("the ID token is too large to keep for sign-out at the provider");
+            return None;
+        }
+        Some(self.seal_bytes(ID_TOKEN_AAD, jwt.as_bytes()))
+    }
+
+    /// Where the browser goes to end the provider's own session, or `None` when the provider has
+    /// no usable `end_session_endpoint` (none, unreachable, or not https/public: then only the
+    /// console session ends). The ID token is the hint when it was kept and still opens, else
+    /// only `client_id` identifies the client. Nothing in it comes from the request: the endpoint
+    /// is the provider's own, the return address is this console's front page (T22).
+    pub async fn logout_url(&self, sealed_id_token: Option<&str>) -> Option<String> {
+        let id_token: Option<CoreIdToken> = sealed_id_token
+            .and_then(|s| self.open_bytes(ID_TOKEN_AAD, s))
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|jwt| serde_json::from_value(serde_json::Value::String(jwt)).ok());
+        let meta = self.metadata(false).await.ok()?;
+        let endpoint = meta.additional_metadata().end_session_endpoint.clone()?;
+        if let Some(why) = endpoint_refusal(endpoint.url(), self.cfg.allow_insecure_loopback) {
+            tracing::warn!(
+                provider = self.cfg.name.as_deref().unwrap_or(""),
+                why,
+                "ignoring the provider's end_session_endpoint; signing out of the console only"
+            );
+            return None;
+        }
+        let back = PostLogoutRedirectUrl::new(format!("{}/", self.cfg.public_url)).ok()?;
+        let mut req = LogoutRequest::from(endpoint);
+        if let Some(t) = &id_token {
+            req = req.set_id_token_hint(t);
+        }
+        let url = req
+            .set_client_id(ClientId::new(self.cfg.client_id.clone()))
+            .set_post_logout_redirect_uri(back)
+            .set_state(CsrfToken::new_random())
+            .http_get_url();
+        Some(url.to_string())
     }
 
     fn cookie(&self, value: &str, max_age: u64) -> String {
@@ -981,9 +1043,11 @@ async fn callback(
         Err(e) => return fail(StatusCode::UNAUTHORIZED, "token", &e.to_string()),
     };
     // The signature covers the payload, so reading the (already verified) JWT's own claims is safe.
-    let payload = serde_json::to_value(id_token)
+    let raw_jwt = serde_json::to_value(id_token)
         .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
+        .and_then(|v| v.as_str().map(str::to_string));
+    let payload = raw_jwt
+        .as_deref()
         .and_then(|jwt| jwt.split('.').nth(1).map(str::to_string))
         .and_then(|p| URL_SAFE_NO_PAD.decode(p).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
@@ -1028,9 +1092,14 @@ async fn callback(
         role,
         username: Some(username.clone()),
     };
+    let info = crate::session::SsoInfo {
+        provider: oidc.cfg.name.clone().unwrap_or_default(),
+        subject: format!("{}|{subject}", oidc.cfg.issuer),
+        sealed: raw_jwt.as_deref().and_then(|j| oidc.seal_id_token(j)),
+    };
     let id = match state
         .sessions
-        .start_sso(session, oidc.session_max_age())
+        .start_sso(session, oidc.session_max_age(), info)
         .await
     {
         Ok(id) => id,

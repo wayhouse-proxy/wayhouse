@@ -33,6 +33,20 @@ pub struct Session {
     pub username: Option<String>,
 }
 
+/// What an SSO session remembers about its sign-in (#923): who it is at which provider, and the
+/// ID token sealed with the login cookie's key (`Oidc::seal_id_token`), kept only to end the
+/// provider's own session at sign-out (RP-initiated logout). At rest it is sealed; at sign-out it
+/// is opened and sent to the browser once, as `id_token_hint` in the provider's end-session URL.
+#[derive(Debug, Clone)]
+pub struct SsoInfo {
+    /// The provider's name; empty for the one set with the plain flags.
+    pub provider: String,
+    /// `iss|sub`, for the audit trail.
+    pub subject: String,
+    /// The sealed ID token, absent when it was too large to keep.
+    pub sealed: Option<String>,
+}
+
 /// How long a session lives; see [`SessionStore::with_limits`].
 #[derive(Debug, Clone, Copy)]
 pub struct SessionLimits {
@@ -61,6 +75,7 @@ struct Entry {
     last_seen: Instant,
     /// This session's own absolute lifetime (never above the store's `max_age`).
     max_age: Duration,
+    sso: Option<SsoInfo>,
 }
 
 pub struct SessionStore {
@@ -107,11 +122,15 @@ impl SessionStore {
         &self,
         session: Session,
         max_age: Duration,
+        info: SsoInfo,
     ) -> Result<String, crate::session_shared::CreateError> {
         match &self.shared {
-            Some(s) => s.create(session, max_age.min(self.limits.max_age)).await,
+            Some(s) => {
+                s.create_sso(session, max_age.min(self.limits.max_age), info)
+                    .await
+            }
             None => self
-                .try_create_for(session, max_age)
+                .create_with(session, Instant::now(), Some(max_age), Some(info))
                 .ok_or(crate::session_shared::CreateError::Full),
         }
     }
@@ -123,6 +142,18 @@ impl SessionStore {
             return Some(s);
         }
         self.shared.as_ref()?.lookup(id, true).await
+    }
+
+    /// What the session `id` remembers of its SSO sign-in, if it is one. Not activity.
+    pub async fn sso_info(&self, id: &str) -> Option<SsoInfo> {
+        let local = {
+            let map = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            map.get(id).map(|e| e.sso.clone())
+        };
+        match local {
+            Some(info) => info,
+            None => self.shared.as_ref()?.sso_info(id).await,
+        }
     }
 
     /// Like [`lookup`](Self::lookup) but never counts as activity (`/ws/fleet` re-checks).
@@ -173,11 +204,11 @@ impl SessionStore {
     /// Like [`try_create`](Self::try_create) with a shorter absolute lifetime (SSO logins,
     /// `--oidc-session-max-age-secs`); a value above the store's `max_age` is clamped to it.
     pub fn try_create_for(&self, session: Session, max_age: Duration) -> Option<String> {
-        self.create_with(session, Instant::now(), Some(max_age))
+        self.create_with(session, Instant::now(), Some(max_age), None)
     }
 
     fn create_at(&self, session: Session, now: Instant) -> Option<String> {
-        self.create_with(session, now, None)
+        self.create_with(session, now, None, None)
     }
 
     fn create_with(
@@ -185,6 +216,7 @@ impl SessionStore {
         session: Session,
         now: Instant,
         max_age: Option<Duration>,
+        sso: Option<SsoInfo>,
     ) -> Option<String> {
         let max_age = max_age.map_or(self.limits.max_age, |m| m.min(self.limits.max_age));
         let mut bytes = [0u8; SESSION_ID_BYTES];
@@ -214,6 +246,7 @@ impl SessionStore {
                 created: now,
                 last_seen: now,
                 max_age,
+                sso,
             },
         );
         Some(id)
@@ -427,10 +460,10 @@ mod tests {
         let store = SessionStore::with_limits(limits(3600, 100, 10));
         let t0 = Instant::now();
         let short = store
-            .create_with(admin(), t0, Some(Duration::from_secs(10)))
+            .create_with(admin(), t0, Some(Duration::from_secs(10)), None)
             .unwrap();
         let capped = store
-            .create_with(admin(), t0, Some(Duration::from_secs(9999)))
+            .create_with(admin(), t0, Some(Duration::from_secs(9999)), None)
             .unwrap();
         let at = t0 + Duration::from_secs(11);
         assert!(store.get_at(&short, at).is_none(), "own lifetime applies");

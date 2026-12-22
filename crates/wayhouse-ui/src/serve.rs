@@ -528,6 +528,11 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     {
         anyhow::bail!("--session-store controller needs --controller-url and single sign-on");
     }
+    if args.session_store == SessionStoreKind::Controller && args.oidc_state_key_file.is_empty() {
+        tracing::warn!(
+            "--session-store controller without --oidc-state-key-file: sign-out at the provider only works on the instance (and run) that signed the user in; give every instance the same key file"
+        );
+    }
     let login_required = local_login || !oidc.is_empty();
     let mut state = AppState::new(args.ui_password)
         // Open mode on a loopback bind is the DNS-rebinding setting: only answer

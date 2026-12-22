@@ -7,6 +7,7 @@ import {
   getCurrentConfig,
   installFromRegistry,
   login,
+  logout,
   releaseTunnelAddress,
   rollbackTo,
 } from "./api";
@@ -103,5 +104,20 @@ describe("api", () => {
     expect(fn.mock.calls[0][0]).toBe("/api/fleet/nodes/a%20b/tags");
     expect(fn.mock.calls[0][1].method).toBe("PUT");
     expect(JSON.parse(fn.mock.calls[0][1].body)).toEqual({ tags: { rack: "r1" } });
+  });
+
+  it("logout follows a provider redirect only when it is https", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { assign } });
+    mockFetch(new Response("ok", { status: 200 }));
+    await logout();
+    expect(assign).not.toHaveBeenCalled();
+    mockFetch(new Response(JSON.stringify({ redirect: "https://idp.example/logout?x=1" }), { status: 200 }));
+    await logout();
+    expect(assign).toHaveBeenCalledWith("https://idp.example/logout?x=1");
+    assign.mockClear();
+    mockFetch(new Response(JSON.stringify({ redirect: "javascript:alert(1)" }), { status: 200 }));
+    await logout();
+    expect(assign).not.toHaveBeenCalled();
   });
 });
