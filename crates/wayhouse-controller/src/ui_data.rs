@@ -37,10 +37,29 @@ pub enum Kind {
     /// The token one enrolled origin presents, named by the SHA-256 of the token (hex) so a
     /// request finds its record in one read; holds only the origin's name.
     OriginToken,
+    /// A browser session of the console (#924), named by the SHA-256 of the session id (hex), so
+    /// a read of the store does not yield a usable cookie.
+    UiSession,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UiOp {
+    /// Starts a console session. `now` is the proposer's clock, so every replica judges expiry
+    /// alike. At `cap` live sessions the expired ones go first, then the oldest of the lowest
+    /// role; a new session that every stored one outranks is refused (`Full`), so a flood of
+    /// viewer logins cannot push an admin out.
+    SessionCreate {
+        name: String,
+        value: Value,
+        cap: u32,
+        now: u64,
+    },
+    /// Raises `last_seen` of a session that is still live at `now`; never backwards.
+    SessionTouch {
+        name: String,
+        last_seen: u64,
+        now: u64,
+    },
     Put {
         kind: Kind,
         name: String,
@@ -234,6 +253,8 @@ const THEME_TOKENS: [&str; 23] = [
 /// Theme names the UI reserves for its built-ins (also valid as a default theme).
 const BUILTIN_THEMES: [&str; 3] = ["light", "dark", "system"];
 const MAX_NAME: usize = 64;
+/// Most console sessions the store holds, whatever cap a UI asks for.
+pub const MAX_SESSIONS: usize = 10_000;
 /// Longest region label of a saved filter.
 const MAX_REGION: usize = 64;
 const MAX_WIDGETS: usize = 100;
@@ -241,7 +262,7 @@ const MAX_WIDGETS: usize = 100;
 impl Kind {
     /// Every kind, for the HA snapshot: a kind missing here is lost to a replica that catches up
     /// from a snapshot (the test below fails to compile when a variant is added).
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Dashboard,
         Kind::Theme,
         Kind::SavedFilter,
@@ -252,6 +273,7 @@ impl Kind {
         Kind::ClusterSecret,
         Kind::Enrollment,
         Kind::OriginToken,
+        Kind::UiSession,
     ];
 
     fn tag(self) -> &'static str {
@@ -266,6 +288,7 @@ impl Kind {
             Kind::ClusterSecret => "cluster_secrets",
             Kind::Enrollment => "enrollments",
             Kind::OriginToken => "origin_tokens",
+            Kind::UiSession => "ui_sessions",
         }
     }
 
@@ -278,6 +301,7 @@ impl Kind {
             Kind::Defaults | Kind::FeatureOverride => 1 << 10,
             Kind::ClusterSecret => 8 << 10,
             Kind::Enrollment | Kind::OriginToken => 1 << 10,
+            Kind::UiSession => 16 << 10,
         }
     }
 
@@ -304,6 +328,8 @@ impl Kind {
             Kind::ClusterSecret => Some(2048),
             Kind::Enrollment => Some(200),
             Kind::OriginToken => Some(2048),
+            // A hard backstop; the UI's own cap (`SessionCreate::cap`) is what bites.
+            Kind::UiSession => Some(MAX_SESSIONS),
             Kind::FormLayout | Kind::Defaults => None,
         }
     }
@@ -325,6 +351,9 @@ fn check_name(kind: Kind, name: &str) -> Result<(), String> {
         return Err(
             "a secret name is 1 to 63 of a-z, 0-9 and '-', not starting or ending with '-'".into(),
         );
+    }
+    if kind == Kind::UiSession && !is_token_hash(name) {
+        return Err("a session is named by 64 lowercase hex digits".into());
     }
     if kind == Kind::OriginToken && !is_token_hash(name) {
         return Err("an origin token is named by 64 lowercase hex digits".into());
@@ -670,6 +699,38 @@ pub fn validate(kind: Kind, name: &str, value: &Value) -> Result<(), String> {
             }
             if let Some(a) = obj.get("created_by") {
                 string_max(a, "created_by", 128)?;
+            }
+            Ok(())
+        }
+        Kind::UiSession => {
+            only_keys(
+                obj,
+                "",
+                &[
+                    "role",
+                    "username",
+                    "subject",
+                    "created",
+                    "expires",
+                    "last_seen",
+                    "data",
+                ],
+            )?;
+            if !matches!(
+                obj.get("role").and_then(Value::as_str),
+                Some("viewer" | "operator" | "admin")
+            ) {
+                return Err("role must be viewer, operator or admin".into());
+            }
+            for k in ["created", "expires", "last_seen"] {
+                if !obj.get(k).is_some_and(Value::is_u64) {
+                    return Err(format!("{k} must be a unix time"));
+                }
+            }
+            for (k, max) in [("username", 128), ("subject", 512), ("data", 12 << 10)] {
+                if let Some(v) = obj.get(k) {
+                    string_max(v, k, max)?;
+                }
             }
             Ok(())
         }
@@ -1059,6 +1120,65 @@ impl UiStore {
                 }
                 Ok(Ok(writes))
             }
+            UiOp::SessionCreate {
+                name,
+                value,
+                cap,
+                now,
+            } => {
+                if let Err(why) = validate(Kind::UiSession, name, value) {
+                    return Ok(Err(Applied::Invalid(why)));
+                }
+                let rank = |v: &Value| match v["role"].as_str() {
+                    Some("admin") => 2,
+                    Some("operator") => 1,
+                    _ => 0,
+                };
+                let mut writes = Vec::new();
+                let mut live = Vec::new();
+                for (other, rec) in self.list(Kind::UiSession)? {
+                    if rec["expires"].as_u64().is_none_or(|e| e <= *now) {
+                        writes.push(Write::Remove(key(Kind::UiSession, &other)));
+                    } else if other != *name {
+                        live.push((rank(&rec), rec["created"].as_u64().unwrap_or(0), other));
+                    }
+                }
+                let cap = (*cap as usize).clamp(1, MAX_SESSIONS);
+                let new_rank = rank(value);
+                while live.len() >= cap {
+                    let at = (0..live.len())
+                        .min_by(|a, b| live[*a].cmp(&live[*b]))
+                        .expect("cap is at least 1, so live is not empty");
+                    if live[at].0 > new_rank {
+                        return Ok(Err(Applied::Full(cap)));
+                    }
+                    let (_, _, victim) = live.swap_remove(at);
+                    writes.push(Write::Remove(key(Kind::UiSession, &victim)));
+                }
+                writes.push(Write::Insert(
+                    key(Kind::UiSession, name),
+                    serde_json::to_vec(value)?,
+                ));
+                Ok(Ok(writes))
+            }
+            UiOp::SessionTouch {
+                name,
+                last_seen,
+                now,
+            } => {
+                let k = key(Kind::UiSession, name);
+                let Some(cur) = self.records.get(&k)? else {
+                    return Ok(Err(Applied::NotFound));
+                };
+                let mut rec: Value = serde_json::from_slice(&cur)?;
+                if rec["expires"].as_u64().is_none_or(|e| e <= *now) {
+                    return Ok(Err(Applied::NotFound));
+                }
+                if rec["last_seen"].as_u64().is_none_or(|l| l < *last_seen) {
+                    rec["last_seen"] = (*last_seen).into();
+                }
+                Ok(Ok(vec![Write::Insert(k, serde_json::to_vec(&rec)?)]))
+            }
             UiOp::Delete { kind, name } => {
                 let k = key(*kind, name);
                 if self.records.get(&k)?.is_none() {
@@ -1280,6 +1400,7 @@ mod tests {
             Kind::ClusterSecret,
             Kind::Enrollment,
             Kind::OriginToken,
+            Kind::UiSession,
         ];
         let (store, _d) = store();
         for kind in literal {
@@ -1293,7 +1414,8 @@ mod tests {
                 | Kind::NodeTags
                 | Kind::ClusterSecret
                 | Kind::Enrollment
-                | Kind::OriginToken => json!({}),
+                | Kind::OriginToken
+                | Kind::UiSession => json!({}),
             };
             // Validation may refuse a bare `{}`; write the record directly.
             store
@@ -2344,5 +2466,191 @@ mod tests {
         assert_eq!(b.snapshot().unwrap(), a.snapshot().unwrap());
         assert!(b.get(Kind::Dashboard, "stale").unwrap().is_none());
         assert_eq!(b.applied_index().unwrap(), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn store() -> (UiStore, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::kv::Db::open(dir.path()).unwrap();
+        (UiStore::open(&db).unwrap(), dir)
+    }
+
+    /// A session-id hash: 64 hex digits, `n` makes it unique.
+    fn id(n: u32) -> String {
+        format!("{n:064x}")
+    }
+
+    fn rec(role: &str, created: u64, expires: u64) -> Value {
+        json!({"role": role, "username": "sso:alice", "created": created,
+               "expires": expires, "last_seen": created})
+    }
+
+    fn create(n: u32, role: &str, created: u64, cap: u32, now: u64) -> UiOp {
+        UiOp::SessionCreate {
+            name: id(n),
+            value: rec(role, created, now + 1000),
+            cap,
+            now,
+        }
+    }
+
+    #[test]
+    fn a_session_is_stored_by_its_hash_and_read_back() {
+        let (s, _d) = store();
+        assert_eq!(
+            s.apply_local(&create(1, "admin", 10, 5, 10)).unwrap(),
+            Applied::Done
+        );
+        let got = s.get(Kind::UiSession, &id(1)).unwrap().unwrap();
+        assert_eq!(got["role"], "admin");
+        // A cookie value is not a record name.
+        let op = UiOp::SessionCreate {
+            name: "not-a-hash".into(),
+            value: rec("admin", 1, 2),
+            cap: 5,
+            now: 1,
+        };
+        assert!(matches!(s.apply_local(&op).unwrap(), Applied::Invalid(_)));
+    }
+
+    #[test]
+    fn a_malformed_session_is_refused() {
+        let (s, _d) = store();
+        for bad in [
+            json!({"role": "root", "created": 1, "expires": 2, "last_seen": 1}),
+            json!({"role": "admin", "created": 1, "expires": 2}),
+            json!({"role": "admin", "created": 1, "expires": 2, "last_seen": 1, "extra": 1}),
+            json!({"role": "admin", "created": 1, "expires": 2, "last_seen": 1, "data": "x".repeat(20_000)}),
+        ] {
+            let op = UiOp::SessionCreate {
+                name: id(1),
+                value: bad,
+                cap: 5,
+                now: 1,
+            };
+            assert!(matches!(s.apply_local(&op).unwrap(), Applied::Invalid(_)));
+        }
+    }
+
+    #[test]
+    fn at_the_cap_the_oldest_of_the_lowest_role_goes() {
+        let (s, _d) = store();
+        s.apply_local(&create(1, "admin", 1, 3, 1)).unwrap();
+        s.apply_local(&create(2, "viewer", 2, 3, 2)).unwrap();
+        s.apply_local(&create(3, "viewer", 3, 3, 3)).unwrap();
+        assert_eq!(
+            s.apply_local(&create(4, "operator", 4, 3, 4)).unwrap(),
+            Applied::Done
+        );
+        assert!(
+            s.get(Kind::UiSession, &id(2)).unwrap().is_none(),
+            "oldest viewer evicted"
+        );
+        for kept in [1, 3, 4] {
+            assert!(
+                s.get(Kind::UiSession, &id(kept)).unwrap().is_some(),
+                "{kept}"
+            );
+        }
+        assert_eq!(s.list(Kind::UiSession).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_lower_role_never_evicts_a_higher_one() {
+        let (s, _d) = store();
+        s.apply_local(&create(1, "admin", 1, 2, 1)).unwrap();
+        s.apply_local(&create(2, "admin", 2, 2, 2)).unwrap();
+        assert_eq!(
+            s.apply_local(&create(3, "viewer", 3, 2, 3)).unwrap(),
+            Applied::Full(2)
+        );
+        assert_eq!(s.list(Kind::UiSession).unwrap().len(), 2);
+        // An equal role may replace the oldest.
+        assert_eq!(
+            s.apply_local(&create(4, "admin", 4, 2, 4)).unwrap(),
+            Applied::Done
+        );
+        assert!(s.get(Kind::UiSession, &id(1)).unwrap().is_none());
+    }
+
+    #[test]
+    fn expired_sessions_go_before_a_live_one_is_evicted() {
+        let (s, _d) = store();
+        // Session 1 expires at 1001; session 2 is still live at now = 2000.
+        let op = UiOp::SessionCreate {
+            name: id(1),
+            value: rec("viewer", 1, 1001),
+            cap: 2,
+            now: 1,
+        };
+        s.apply_local(&op).unwrap();
+        let op = UiOp::SessionCreate {
+            name: id(2),
+            value: rec("viewer", 2, 9000),
+            cap: 2,
+            now: 2,
+        };
+        s.apply_local(&op).unwrap();
+        let op = UiOp::SessionCreate {
+            name: id(3),
+            value: rec("viewer", 2000, 9000),
+            cap: 2,
+            now: 2000,
+        };
+        assert_eq!(s.apply_local(&op).unwrap(), Applied::Done);
+        assert!(s.get(Kind::UiSession, &id(1)).unwrap().is_none());
+        assert!(
+            s.get(Kind::UiSession, &id(2)).unwrap().is_some(),
+            "the live one stayed"
+        );
+    }
+
+    #[test]
+    fn touch_raises_last_seen_of_a_live_session_only() {
+        let (s, _d) = store();
+        s.apply_local(&create(1, "admin", 10, 5, 10)).unwrap();
+        let touch = |n: u32, last_seen, now| UiOp::SessionTouch {
+            name: id(n),
+            last_seen,
+            now,
+        };
+        assert_eq!(s.apply_local(&touch(1, 50, 50)).unwrap(), Applied::Done);
+        assert_eq!(
+            s.get(Kind::UiSession, &id(1)).unwrap().unwrap()["last_seen"],
+            50
+        );
+        // Never backwards.
+        s.apply_local(&touch(1, 20, 50)).unwrap();
+        assert_eq!(
+            s.get(Kind::UiSession, &id(1)).unwrap().unwrap()["last_seen"],
+            50
+        );
+        assert_eq!(s.apply_local(&touch(9, 50, 50)).unwrap(), Applied::NotFound);
+        // Past its expiry (10 + 1000) a touch does not revive it.
+        assert_eq!(
+            s.apply_local(&touch(1, 5000, 5000)).unwrap(),
+            Applied::NotFound
+        );
+    }
+
+    #[test]
+    fn a_session_can_be_deleted_and_survives_a_snapshot() {
+        let (s, _d) = store();
+        s.apply_local(&create(1, "admin", 10, 5, 10)).unwrap();
+        let snap = s.snapshot().unwrap();
+        let (other, _d2) = store();
+        other.replace(&snap).unwrap();
+        assert!(other.get(Kind::UiSession, &id(1)).unwrap().is_some());
+        let del = UiOp::Delete {
+            kind: Kind::UiSession,
+            name: id(1),
+        };
+        assert_eq!(s.apply_local(&del).unwrap(), Applied::Done);
+        assert!(s.get(Kind::UiSession, &id(1)).unwrap().is_none());
     }
 }

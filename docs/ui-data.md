@@ -71,3 +71,7 @@ Every key inside a field is optional; an unknown key or a wrong type is a `422` 
 ## Upgrading under HA
 
 Like plugin installs, a write is refused until every replica runs a build that decodes UI data entries (`409` naming the node). Upgrade every controller before the first save. Reads are always served.
+
+## Console sessions
+
+With `wayhouse-ui --session-store controller` (a later release of the UI side), browser sessions live in the controller, so every UI instance sees the same sessions and a sign-out or revoke takes effect everywhere. A record is named by the SHA-256 of the session id (never the id itself) and holds the role, the user name, the identity provider's subject, the times, and an opaque `data` string the UI seals itself. The routes are `PUT`, `GET` and `DELETE /ui/sessions/{hash}` and `POST /ui/sessions/{hash}/touch`; the UI token may call them. `PUT` takes `?cap=N`: at N live sessions the expired ones go first, then the oldest of the lowest role, and a lower role never evicts a higher one (`409`). Replicas judge expiry by the clock of the controller that took the write. This is UI data level 11, so upgrade every controller before the first session is stored.

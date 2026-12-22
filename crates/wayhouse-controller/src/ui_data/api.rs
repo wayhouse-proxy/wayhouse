@@ -125,6 +125,68 @@ pub fn router(state: UiState) -> Router {
     }
     r = r
         .route(
+            "/ui/sessions/{name}",
+            get(
+                |State(st): State<UiState>, Path(name): Path<String>| async move {
+                    read_session(&st, &name)
+                },
+            )
+            .put(
+                |State(st): State<UiState>,
+                 OriginalUri(uri): OriginalUri,
+                 headers: HeaderMap,
+                 Path(name): Path<String>,
+                 axum::extract::Query(q): axum::extract::Query<
+                    std::collections::HashMap<String, String>,
+                >,
+                 body: Bytes| async move {
+                    create_session(
+                        &st,
+                        name,
+                        q.get("cap").map(String::as_str),
+                        uri.path(),
+                        &headers,
+                        body,
+                    )
+                    .await
+                },
+            )
+            .delete(
+                |State(st): State<UiState>,
+                 OriginalUri(uri): OriginalUri,
+                 headers: HeaderMap,
+                 Path(name): Path<String>| async move {
+                    delete_one(&st, Kind::UiSession, name, uri.path(), &headers).await
+                },
+            ),
+        )
+        .route(
+            "/ui/sessions/{name}/touch",
+            axum::routing::post(
+                |State(st): State<UiState>,
+                 OriginalUri(uri): OriginalUri,
+                 headers: HeaderMap,
+                 Path(name): Path<String>| async move {
+                    let now = unix_now();
+                    let op = UiOp::SessionTouch {
+                        name,
+                        last_seen: now,
+                        now,
+                    };
+                    write(
+                        &st,
+                        op,
+                        Method::POST,
+                        uri.path(),
+                        &headers,
+                        Bytes::new(),
+                        || StatusCode::NO_CONTENT.into_response(),
+                    )
+                    .await
+                },
+            ),
+        )
+        .route(
             "/secrets",
             get(|State(st): State<UiState>| async move { list_secrets(&st) }),
         )
@@ -701,6 +763,63 @@ async fn delete_one(
     .await
 }
 
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `GET /ui/sessions/{id hash}`: the session, unless it has expired (an expired one reads as
+/// absent; it is removed when a later login needs the room).
+fn read_session(st: &UiState, name: &str) -> Response {
+    match st.store.get(Kind::UiSession, name) {
+        Ok(Some(v)) if v["expires"].as_u64().is_some_and(|e| e > unix_now()) => {
+            crate::enroll::no_store(Json(v).into_response())
+        }
+        Ok(_) => err(StatusCode::NOT_FOUND, "no such record"),
+        Err(e) => internal(e),
+    }
+}
+
+/// `PUT /ui/sessions/{id hash}?cap=N`: starts a session. The body is the record; the controller
+/// stamps nothing, but judges expiry by its own clock.
+async fn create_session(
+    st: &UiState,
+    name: String,
+    cap: Option<&str>,
+    path: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the body is not valid JSON",
+        );
+    };
+    let cap = match cap.map(str::parse::<u32>) {
+        None => 1000,
+        Some(Ok(c)) if c >= 1 => c,
+        Some(_) => {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "cap must be a whole number of 1 or more",
+            )
+        }
+    };
+    let op = UiOp::SessionCreate {
+        name,
+        value,
+        cap,
+        now: unix_now(),
+    };
+    // The body holds a session's data: it is not forwarded for a log line, only the op travels.
+    write(st, op, Method::PUT, path, headers, body, || {
+        StatusCode::NO_CONTENT.into_response()
+    })
+    .await
+}
+
 fn answer(applied: &Applied, ok: impl FnOnce() -> Response) -> Response {
     match applied {
         Applied::Done => ok(),
@@ -1076,6 +1195,64 @@ async fn defaults_put() {}
 async fn defaults_delete() {}
 
 #[utoipa::path(
+    get, path = "/ui/sessions/{name}", tag = "Console records",
+    summary = "Read a console session",
+    description = "A browser session of the console, named by the SHA-256 of its id in lowercase hex. Expired sessions read as absent. Used by `wayhouse-ui` with `--session-store controller`.",
+    params(("name" = String, Path, description = "SHA-256 of the session id, 64 lowercase hex digits.")),
+    responses(
+        (status = 200, description = "The session: `role`, `username`, `subject`, `created`, `expires`, `last_seen` and opaque `data`.", body = Object),
+        (status = 404, description = "No such live session.", body = crate::openapi::ErrorBody),
+    )
+)]
+#[allow(dead_code)]
+async fn sessions_get() {}
+
+#[utoipa::path(
+    put, path = "/ui/sessions/{name}", tag = "Console records",
+    summary = "Start a console session",
+    description = "Stores a session. `cap` (query, default 1000) is the most live sessions to hold: at the cap, expired ones go first, then the oldest of the lowest role; a session that every stored one outranks is refused with `409`.",
+    params(
+        ("name" = String, Path, description = "SHA-256 of the session id, 64 lowercase hex digits."),
+        ("cap" = Option<u32>, Query, description = "Most live sessions to hold.")
+    ),
+    request_body = Object,
+    responses(
+        (status = 204, description = "Stored."),
+        (status = 409, description = "The store is full of sessions of a higher role, or a cluster member runs an older build.", body = crate::openapi::ErrorBody),
+        (status = 422, description = "A malformed body, name or `cap`.", body = crate::openapi::ErrorBody),
+        (status = 503, description = "The cluster could not take the write.", body = crate::openapi::ErrorBody),
+    )
+)]
+#[allow(dead_code)]
+async fn sessions_put() {}
+
+#[utoipa::path(
+    delete, path = "/ui/sessions/{name}", tag = "Console records",
+    summary = "End a console session",
+    description = "Removes the session (sign-out or revoke).",
+    params(("name" = String, Path, description = "SHA-256 of the session id.")),
+    responses(
+        (status = 204, description = "Removed."),
+        (status = 404, description = "No such session.", body = crate::openapi::ErrorBody),
+    )
+)]
+#[allow(dead_code)]
+async fn sessions_delete() {}
+
+#[utoipa::path(
+    post, path = "/ui/sessions/{name}/touch", tag = "Console records",
+    summary = "Record activity on a console session",
+    description = "Sets `last_seen` to now on a live session; never backwards, and an expired session is not revived (`404`).",
+    params(("name" = String, Path, description = "SHA-256 of the session id.")),
+    responses(
+        (status = 204, description = "Recorded."),
+        (status = 404, description = "No such live session.", body = crate::openapi::ErrorBody),
+    )
+)]
+#[allow(dead_code)]
+async fn sessions_touch() {}
+
+#[utoipa::path(
     post, path = "/ui/dashboards/{name}/rename", tag = "Console records",
     summary = "Rename a dashboard",
     description = "Renames the dashboard. With `revision` the rename fails with `409` (`code: stale`) when the dashboard was saved since you read it.",
@@ -1337,6 +1514,10 @@ struct FlagsAnswer {
         defaults_put,
         defaults_delete,
         dashboards_rename,
+        sessions_get,
+        sessions_put,
+        sessions_delete,
+        sessions_touch,
         secrets_list,
         secrets_put,
         secrets_delete,
@@ -1431,6 +1612,111 @@ mod tests {
             .iter()
             .find(|f| f["name"] == name)
             .unwrap()
+    }
+
+    fn hash(n: u32) -> String {
+        format!("{n:064x}")
+    }
+
+    fn session(role: &str, ttl: i64) -> Value {
+        let now = super::unix_now() as i64;
+        json!({"role": role, "username": "sso:alice", "created": now,
+               "expires": now + ttl, "last_seen": now})
+    }
+
+    #[tokio::test]
+    async fn a_session_is_created_read_touched_and_deleted() {
+        let (app, _s, _d) = app(Some("t"));
+        let path = format!("/ui/sessions/{}", hash(1));
+        let (st, _) = call(&app, "PUT", &path, session("admin", 600), Some("t")).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, v) = call(&app, "GET", &path, Value::Null, Some("t")).await;
+        assert_eq!((st, v["role"].clone()), (StatusCode::OK, json!("admin")));
+        let (st, _) = call(
+            &app,
+            "POST",
+            &format!("{path}/touch"),
+            Value::Null,
+            Some("t"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = call(&app, "DELETE", &path, Value::Null, Some("t")).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = call(&app, "GET", &path, Value::Null, Some("t")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = call(
+            &app,
+            "POST",
+            &format!("{path}/touch"),
+            Value::Null,
+            Some("t"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn an_expired_session_reads_as_absent_and_a_bad_one_is_refused() {
+        let (app, _s, _d) = app(Some("t"));
+        let path = format!("/ui/sessions/{}", hash(2));
+        call(&app, "PUT", &path, session("viewer", 600), Some("t")).await;
+        // Same name again, already expired: the stored one is replaced and now reads as absent.
+        call(&app, "PUT", &path, session("viewer", -5), Some("t")).await;
+        let (st, _) = call(&app, "GET", &path, Value::Null, Some("t")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = call(
+            &app,
+            "PUT",
+            "/ui/sessions/not-a-hash",
+            session("viewer", 60),
+            Some("t"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        let (st, _) = call(
+            &app,
+            "PUT",
+            &format!("/ui/sessions/{}?cap=0", hash(3)),
+            session("viewer", 60),
+            Some("t"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn the_cap_in_the_query_keeps_a_lower_role_from_evicting_an_admin() {
+        let (app, _s, _d) = app(Some("t"));
+        let put = |n: u32, role: &'static str| {
+            let app = app.clone();
+            async move {
+                call(
+                    &app,
+                    "PUT",
+                    &format!("/ui/sessions/{}?cap=1", hash(n)),
+                    session(role, 600),
+                    Some("t"),
+                )
+                .await
+                .0
+            }
+        };
+        assert_eq!(put(1, "admin").await, StatusCode::NO_CONTENT);
+        assert_eq!(put(2, "viewer").await, StatusCode::CONFLICT);
+        assert_eq!(
+            put(3, "admin").await,
+            StatusCode::NO_CONTENT,
+            "an equal role takes the place"
+        );
+    }
+
+    #[tokio::test]
+    async fn sessions_need_the_bearer_token() {
+        let (app, _s, _d) = app(Some("t"));
+        let path = format!("/ui/sessions/{}", hash(1));
+        let (st, _) = call(&app, "PUT", &path, session("admin", 600), None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
