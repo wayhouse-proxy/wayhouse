@@ -536,11 +536,11 @@ struct PlanAnswer {
 #[openapi(paths(show))]
 pub(crate) struct PlanDoc;
 
-pub fn router(reconciler: Reconciler, auth_token: Option<&str>) -> Router {
+pub fn router(reconciler: Reconciler, auth_token: &crate::Token) -> Router {
     Router::new()
         .route("/plugins/file/plan", get(show))
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(auth_token),
+            wayhouse_http::server::BearerAuth::maybe_rotating(auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(reconciler)

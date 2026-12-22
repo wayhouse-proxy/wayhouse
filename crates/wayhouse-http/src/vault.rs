@@ -156,7 +156,7 @@ impl Vault {
         )?;
         let mut retried = false;
         let response = loop {
-            let token = self.token().await?;
+            let token = self.token(retried).await?;
             let response = self
                 .send(self.client.get(url.clone()), Some(&token))
                 .await?;
@@ -164,15 +164,12 @@ impl Vault {
             // policy that forbids the read answers 403 too, and each login leaves a token
             // behind on the server, so a 403 that survives one pauses further logins.
             match &mut self.login {
-                Login::AppRole {
-                    session,
-                    paused_until,
-                    ..
-                } if response.status() == StatusCode::FORBIDDEN => {
+                Login::AppRole { paused_until, .. }
+                    if response.status() == StatusCode::FORBIDDEN =>
+                {
                     if retried {
                         *paused_until = Some(Instant::now() + LOGIN_PAUSE);
                     } else if paused_until.is_none_or(|until| Instant::now() >= until) {
-                        *session = None;
                         retried = true;
                         continue;
                     }
@@ -189,13 +186,15 @@ impl Vault {
         secret_arg::clean(name, &secret.to_string(), value.to_owned())
     }
 
-    async fn token(&mut self) -> Result<String, String> {
+    /// The token to read with; `renew` logs in even though the session has not run out. The
+    /// session is only replaced by a login that worked: the other secrets still read with it.
+    async fn token(&mut self, renew: bool) -> Result<String, String> {
         let (role_id, secret_id) = match &self.login {
             Login::Token(source) => return source.read("vault-token"),
             Login::AppRole {
                 session: Some((token, until)),
                 ..
-            } if Instant::now() < *until => return Ok(token.clone()),
+            } if !renew && Instant::now() < *until => return Ok(token.clone()),
             Login::AppRole {
                 role_id, secret_id, ..
             } => (
@@ -203,6 +202,20 @@ impl Vault {
                 secret_id.read("vault-secret-id")?,
             ),
         };
+        match self.log_in(&role_id, &secret_id).await {
+            Ok(token) => Ok(token),
+            Err(e) => {
+                if let Login::AppRole { paused_until, .. } = &mut self.login {
+                    *paused_until = renew
+                        .then(|| Instant::now() + LOGIN_PAUSE)
+                        .or(*paused_until);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn log_in(&mut self, role_id: &str, secret_id: &str) -> Result<String, String> {
         let url = self.url(["v1", "auth", "approle", "login"])?;
         let body = serde_json::json!({ "role_id": role_id, "secret_id": secret_id }).to_string();
         let response = self.send(self.client.post(url).body(body), None).await?;
@@ -280,6 +293,8 @@ mod tests {
         revoke_once: bool,
         /// Every read is refused, as for a policy that does not allow it.
         forbid: bool,
+        /// The `SecretID` works for one login only.
+        single_use: bool,
         reads: AtomicUsize,
     }
 
@@ -288,6 +303,9 @@ mod tests {
             return (StatusCode::BAD_REQUEST, String::new());
         }
         let n = f.logins.fetch_add(1, Ordering::SeqCst);
+        if f.single_use && n > 0 {
+            return (StatusCode::BAD_REQUEST, String::new());
+        }
         (
             StatusCode::OK,
             format!(r#"{{"auth":{{"client_token":"login-{n}","lease_duration":3600}}}}"#),
@@ -315,6 +333,10 @@ mod tests {
         let app = axum::Router::new()
             .route("/v1/auth/approle/login", post(login))
             .route("/v1/kv/data/wayhouse/proxy", get(read))
+            .route(
+                "/v1/kv/data/closed",
+                get(|| async { StatusCode::FORBIDDEN }),
+            )
             .route(
                 "/v1/kv/data/moved",
                 get(|| async { (StatusCode::TEMPORARY_REDIRECT, [("location", "/x")]) }),
@@ -419,6 +441,31 @@ mod tests {
         let r = secret("vault://kv/wayhouse/proxy#token");
         assert_eq!(v.read("auth-token", &r).await.unwrap(), "value-for-none");
         assert_eq!(v.read("auth-token", &r).await.unwrap(), "value-for-none");
+        assert_eq!(fake.logins.load(Ordering::SeqCst), 2);
+    }
+
+    /// One login serves every token, so a new one that fails must not take the old one along.
+    #[tokio::test]
+    async fn a_403_keeps_the_login_until_a_new_one_succeeds() {
+        let fake = Arc::new(Fake {
+            single_use: true,
+            ..Fake::default()
+        });
+        let addr = serve(fake.clone()).await;
+        let mut v = client(&[
+            ("WAYHOUSE_VAULT_ADDR", &addr),
+            ("WAYHOUSE_VAULT_ROLE_ID", "the-role"),
+            ("WAYHOUSE_VAULT_SECRET_ID", "the-secret"),
+        ])
+        .unwrap();
+        let open = secret("vault://kv/wayhouse/proxy#token");
+        let closed = secret("vault://kv/closed#token");
+        v.read("auth-token", &open).await.unwrap();
+        for _ in 0..5 {
+            assert!(v.read("ha-token", &closed).await.is_err());
+        }
+        v.read("auth-token", &open).await.unwrap();
+        // The failed login pauses the next one.
         assert_eq!(fake.logins.load(Ordering::SeqCst), 2);
     }
 

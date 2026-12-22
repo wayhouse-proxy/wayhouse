@@ -50,7 +50,7 @@ pub struct AdoptState {
     /// Same posture as every other `/…*` surface in this crate: `None`
     /// leaves it open, a token gates it. Reuses the controller's own
     /// `--auth-token` rather than inventing a fourth secret.
-    pub auth_token: Option<Arc<str>>,
+    pub auth_token: crate::Token,
 }
 
 /// The OpenAPI path of the adoption route.
@@ -62,7 +62,7 @@ pub fn router(state: AdoptState) -> Router {
     Router::new()
         .route("/admin/adopt", post(adopt))
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(state)
@@ -160,14 +160,15 @@ async fn adopt(State(state): State<AdoptState>, Json(req): Json<AdoptRequest>) -
 
     tracing::info!(parent = %req.parent_url, "adopted: this tier is now a slave");
 
+    let parent_token = req.parent_token.as_deref().and_then(crate::fixed_token);
     tokio::spawn(crate::parent_client::run(
         req.parent_url.clone(),
-        req.parent_token.clone(),
+        parent_token.clone(),
         state.config.clone(),
     ));
     tokio::spawn(crate::intent::relay::run(
         req.parent_url,
-        req.parent_token,
+        parent_token,
         state.intent.clone(),
     ));
 

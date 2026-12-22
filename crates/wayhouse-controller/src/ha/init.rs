@@ -16,6 +16,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
+use wayhouse_http::rotating::RotatingSecret;
 
 use super::cluster_state::ClusterState;
 use super::import::{ImportContent, PreHaSummary};
@@ -195,13 +196,21 @@ fn voters(ha: &HaHandle) -> Vec<(NodeId, String)> {
 
 fn authorized(ha: &HaHandle, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     match &ha.ha_token {
-        Some(token) => req.bearer_auth(token),
+        Some(token) => req.bearer_auth(token.signing()),
         None => req,
     }
 }
 
 async fn whoami(ha: &HaHandle, addr: &str) -> Result<Whoami, super::members::WhoamiError> {
-    super::members::fetch_whoami(&ha.forward, ha.ha_token.as_deref(), addr).await
+    super::members::fetch_whoami(
+        &ha.forward,
+        ha.ha_token
+            .as_deref()
+            .map(RotatingSecret::signing)
+            .as_deref(),
+        addr,
+    )
+    .await
 }
 
 /// The source's set-aside data: read locally when it is this node, fetched

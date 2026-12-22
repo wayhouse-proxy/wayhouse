@@ -303,7 +303,7 @@ pub fn router(ui: UiState, peers: PeersState) -> Router {
         .route("/peers/{name}/psk/rotate", post(rotate))
         // Scoped tokens arrive here already exchanged for the admin token by `promote`.
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(ui.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(ui.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(PskState { ui, peers })
@@ -520,7 +520,7 @@ mod tests {
         let db = crate::kv::Db::open(dir.path().join("ui")).unwrap();
         let ui = UiState {
             store: UiStore::open(&db).unwrap(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: None,
             keyring: wayhouse_secrets::KeyringHandle::new(
                 wayhouse_secrets::Keyring::parse(KEY).unwrap(),

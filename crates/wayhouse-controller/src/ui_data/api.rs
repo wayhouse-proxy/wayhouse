@@ -19,7 +19,7 @@ use crate::ha::{HaHandle, WriteRequest, WriteResponse};
 #[derive(Clone)]
 pub struct UiState {
     pub store: UiStore,
-    pub auth_token: Option<Arc<str>>,
+    pub auth_token: crate::Token,
     /// `Some` under HA: writes go through Raft and `store` is the state machine's.
     pub ha: Option<Arc<HaHandle>>,
     /// Seals cluster secrets (the same key file as plugin secrets); empty without a key.
@@ -252,7 +252,7 @@ pub fn router(state: UiState) -> Router {
             ),
         );
     r.route_layer(middleware::from_fn_with_state(
-        wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+        wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
         wayhouse_http::server::require_bearer,
     ))
     .with_state(state)
@@ -1596,7 +1596,7 @@ mod tests {
         let store = UiStore::open(&db).unwrap();
         let state = UiState {
             store: store.clone(),
-            auth_token: token.map(Arc::from),
+            auth_token: token.and_then(crate::fixed_token),
             ha: None,
             keyring: wayhouse_secrets::KeyringHandle::new(keyring),
         };

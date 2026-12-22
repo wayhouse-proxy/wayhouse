@@ -478,7 +478,7 @@ pub fn peer_router(ha: &Arc<HaHandle>, runner: Arc<Runner>) -> Router {
             post(run_forwarded).layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY * 2)),
         )
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(ha.ha_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(ha.ha_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "raft").with_state(runner)
@@ -535,7 +535,7 @@ async fn forward(ha: &HaHandle, id: &str, request: &WebhookRequest) -> Response 
             request: request.clone(),
         });
     if let Some(token) = &ha.ha_token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     let resp = match req.send().await {
         Ok(r) => r,

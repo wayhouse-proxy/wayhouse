@@ -129,7 +129,7 @@ async fn single_node_all(
     let handle = Arc::new(HaHandle {
         raft,
         node_id,
-        ha_token: ha_token.map(Arc::from),
+        ha_token: ha_token.and_then(crate::fixed_token),
         forward: client::forward_client(client::FORWARD_TIMEOUT),
         pre_ha: crate::ha::import::LocalPreHa::default(),
         secret_keys: crate::plugins::secrets::KeyringHandle::default(),

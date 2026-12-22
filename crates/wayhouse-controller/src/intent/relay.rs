@@ -30,7 +30,7 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 /// resumes from the relay cursor stored with the log, so a restart does not
 /// replay the parent's whole history, and with HA only the Raft leader runs
 /// it (see [`crate::relay`]).
-pub async fn run(base_url: String, token: Option<String>, state: Arc<IntentState>) {
+pub async fn run(base_url: String, token: crate::Token, state: Arc<IntentState>) {
     let mut backoff = RECONNECT_MIN;
     loop {
         crate::relay::wait_until_leader(|| state.is_relay_leader()).await;
@@ -42,7 +42,10 @@ pub async fn run(base_url: String, token: Option<String>, state: Arc<IntentState
                 continue;
             }
         };
-        match subscribe_once(&base_url, token.as_deref(), &mut cursor, &state).await {
+        let signing = token
+            .as_deref()
+            .map(wayhouse_http::rotating::RotatingSecret::signing);
+        match subscribe_once(&base_url, signing.as_deref(), &mut cursor, &state).await {
             Ok(()) => {
                 backoff = RECONNECT_MIN;
                 tracing::warn!(

@@ -19,11 +19,13 @@ A trailing newline in a file is dropped. An empty secret is an **error**, never 
 
 ## Change a token without a restart
 
-`wayhouse-aggregator` reads its token files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). The other programs still read them once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart.
+`wayhouse-controller` and `wayhouse-aggregator` read their token files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). The other programs still read them once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart. Keys, certificates and one-time values such as `--ha-join-proof-file` are not tokens, and this section is not about them.
 
-A new value takes over after two reads in a row agree. For five more intervals the aggregator still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. Everyone who shares a token therefore has to get the new one within five intervals. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
+A new value takes over after two reads in a row agree. For five more intervals the program still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. Everyone who shares a token therefore has to get the new one within five intervals. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
 
 A proxy takes a new `settings.admin.auth_token` on a reload and accepts the old one for 600 seconds.
+
+An enrolled node is given the newest value the controller holds. The controller's admin, proxy, agent and UI tokens must still differ after a change, or the change is refused. HA replicas must all get a new `--auth-token` or `--ha-token` within five intervals of each other.
 
 A file that is empty, missing or too short leaves the last good value in place. It is logged, and counted in `wayhouse_secret_refresh_failures_total`.
 
@@ -31,7 +33,7 @@ To revoke a leaked token at once, change it and restart: a restarted program acc
 
 ## Read a token from Vault or OpenBao
 
-`wayhouse-aggregator` also takes a reference where it takes a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
+`wayhouse-controller` and `wayhouse-aggregator` also take a reference where it takes a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
 
 ```sh
 export WAYHOUSE_VAULT_ADDR=https://vault.example:8200

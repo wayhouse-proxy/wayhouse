@@ -136,7 +136,7 @@ pub struct AppState {
     pub updates: broadcast::Sender<u64>,
     /// Bearer token every `/config*` request must present, or `None` to
     /// leave the API open (`wayhouse_http::server`).
-    pub auth_token: Option<Arc<str>>,
+    pub auth_token: crate::Token,
     /// `standalone` (default) accepts writes directly; `slave` (phase 12
     /// slice 1) never does — every revision it holds arrived via
     /// [`crate::parent_client`], which writes the store directly and is the
@@ -182,7 +182,7 @@ pub type SchemaFloor = Arc<dyn Fn() -> Result<Option<u32>, String> + Send + Sync
 impl AppState {
     pub fn try_new(
         store: Arc<Store>,
-        auth_token: Option<String>,
+        auth_token: crate::Token,
         role: RoleHandle,
     ) -> Result<Self, StoreError> {
         let (updates, _rx) = broadcast::channel(UPDATES_CAPACITY);
@@ -196,7 +196,7 @@ impl AppState {
             store,
             stage,
             updates,
-            auth_token: auth_token.map(Arc::from),
+            auth_token,
             role,
             actors,
             pending,
@@ -213,7 +213,7 @@ impl AppState {
 
     /// Test convenience: [`Self::try_new`] on a store that is known to open.
     #[cfg(test)]
-    pub fn new(store: Arc<Store>, auth_token: Option<String>, role: RoleHandle) -> Self {
+    pub fn new(store: Arc<Store>, auth_token: crate::Token, role: RoleHandle) -> Self {
         Self::try_new(store, auth_token, role).expect("opening the sibling trees")
     }
 
@@ -813,7 +813,7 @@ pub fn router(state: AppState) -> Router {
         .route("/config/revert", post(revert_now))
         .route("/openapi.json", get(openapi_spec))
         .route_layer(middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(state)
@@ -2864,7 +2864,7 @@ listeners:
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let state = AppState::new(
             store,
-            Some("secret".into()),
+            crate::fixed_token("secret"),
             RoleHandle::new(Role::Standalone),
         );
         let app = router(state);
@@ -2971,7 +2971,7 @@ listeners:
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let state = AppState::new(
             store,
-            Some("secret".into()),
+            crate::fixed_token("secret"),
             RoleHandle::new(Role::Standalone),
         );
         let app = router(state);
@@ -3439,7 +3439,7 @@ listeners:
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let state = AppState::new(
             store,
-            Some("secret".into()),
+            crate::fixed_token("secret"),
             RoleHandle::new(Role::Standalone),
         );
         let app = router(state);
@@ -3576,7 +3576,7 @@ listeners:
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let state = AppState::new(
             store,
-            Some("secret".into()),
+            crate::fixed_token("secret"),
             RoleHandle::new(Role::Standalone),
         );
         let resp = router(state)

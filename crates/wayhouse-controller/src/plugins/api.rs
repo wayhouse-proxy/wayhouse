@@ -55,7 +55,7 @@ pub struct PluginsState {
     /// Source of `/plugins/{id}/status`.
     pub runner: Arc<Runner>,
     /// Bearer token every `/plugins*` request must present, or `None` to leave it open.
-    pub auth_token: Option<Arc<str>>,
+    pub auth_token: crate::Token,
     /// `Some` when the controller runs under HA: `store` is then the state machine's.
     pub ha: Option<Arc<HaHandle>>,
     /// The node's secret keyring (empty without a key).
@@ -186,7 +186,7 @@ pub fn router(state: PluginsState) -> Router {
         .route("/admin/plugins/secrets/rewrap", post(rewrap_secrets))
         .route("/admin/plugins/secrets/keys", get(secret_keys))
         .route_layer(middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(state)
@@ -2071,7 +2071,7 @@ mod tests {
                 runner: Runner::new(store.clone(), pool.clone()),
                 store,
                 pool,
-                auth_token: token.map(Arc::from),
+                auth_token: token.and_then(crate::fixed_token),
                 ha: None,
                 keyring: KeyringHandle::default(),
             },
@@ -3651,7 +3651,7 @@ mod tests {
         let path = dir.path().join("plugins.yaml");
         std::fs::write(&path, file_text(&sha, "p.example", true)).unwrap();
         let rec = Reconciler::new(st.clone(), path.clone());
-        let plan = super::super::declared::router(rec, None);
+        let plan = super::super::declared::router(rec, &None);
         let (status, v) = call(&plan, "GET", "/plugins/file/plan", Vec::new(), None).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         assert_eq!(v["applied"], false);

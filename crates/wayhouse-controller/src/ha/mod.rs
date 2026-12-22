@@ -62,7 +62,6 @@ pub mod state_machine;
 pub(crate) mod test_support;
 
 use std::net::IpAddr;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -431,7 +430,7 @@ pub struct HaHandle {
     /// `--auth-token` (client-facing) and `--parent-token`
     /// (slave-to-parent), matching every other cross-service credential
     /// pair in this fleet.
-    pub ha_token: Option<Arc<str>>,
+    pub ha_token: crate::Token,
     /// Carries writes this replica forwards to the leader
     /// ([`client::forward_client`]): shared, and bounded by
     /// [`client::FORWARD_TIMEOUT`].

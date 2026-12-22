@@ -21,6 +21,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wayhouse_http::rotating::RotatingSecret;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -60,7 +61,7 @@ pub fn router(ha: &Arc<HaHandle>, store: PluginStore) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_MODULE_BYTES)),
         )
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(ha.ha_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(ha.ha_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "raft").with_state(PeerState { store })
@@ -75,7 +76,7 @@ pub fn secret_router(ha: &Arc<HaHandle>) -> Router {
             axum::routing::post(propose_secret).layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(ha.ha_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(ha.ha_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "raft").with_state(SecretPeerState { ha: ha.clone() })
@@ -194,7 +195,7 @@ pub async fn propose_ciphertext(
         .post(peer_url(&node.addr, "/raft/plugin-secret"))
         .json(&entry);
     if let Some(token) = &ha.ha_token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     let resp = req
         .send()
@@ -274,7 +275,17 @@ pub async fn whoami_all(ha: &HaHandle) -> Vec<(NodeId, Result<Whoami, WhoamiErro
     let mut tasks = tokio::task::JoinSet::new();
     for (id, addr) in others(ha) {
         let (client, token) = (ha.forward.clone(), ha.ha_token.clone());
-        tasks.spawn(async move { (id, fetch_whoami(&client, token.as_deref(), &addr).await) });
+        tasks.spawn(async move {
+            (
+                id,
+                fetch_whoami(
+                    &client,
+                    token.as_deref().map(RotatingSecret::signing).as_deref(),
+                    &addr,
+                )
+                .await,
+            )
+        });
     }
     let mut answers = Vec::new();
     while let Some(done) = tasks.join_next().await {
@@ -328,7 +339,7 @@ pub async fn replicate_to_quorum(ha: &HaHandle, sha256: &str, bytes: Bytes) -> R
         tasks.spawn(async move {
             let mut req = client.put(url).timeout(TRANSFER_TIMEOUT).body(body);
             if let Some(token) = &token {
-                req = req.bearer_auth(token);
+                req = req.bearer_auth(token.signing());
             }
             let held = match req.send().await {
                 Ok(resp) if resp.status().is_success() => true,
@@ -526,7 +537,17 @@ pub fn spawn_sync(store: PluginStore, ha: Arc<HaHandle>) -> tokio::task::JoinHan
                 Ok(_) => {}
             }
             let addrs = fetch_order(&ha);
-            match sync_once(&store, &ha.forward, ha.ha_token.as_deref(), &addrs).await {
+            match sync_once(
+                &store,
+                &ha.forward,
+                ha.ha_token
+                    .as_deref()
+                    .map(RotatingSecret::signing)
+                    .as_deref(),
+                &addrs,
+            )
+            .await
+            {
                 Ok(left) if !left.is_empty() && ha.is_leader() => {
                     if last_alert.is_none_or(|at| at.elapsed() >= ALERT_EVERY) {
                         last_alert = Some(Instant::now());
@@ -811,7 +832,7 @@ mod tests {
     async fn the_blob_routes_need_the_peer_token_and_a_compatible_protocol() {
         let (base, _c, _plugins, _d) = single_node_with_plugins(1, "127.0.0.1:1").await;
         let ha = Arc::new(HaHandle {
-            ha_token: Some(Arc::from("peer-token-of-sixteen")),
+            ha_token: crate::fixed_token("peer-token-of-sixteen"),
             raft: base.raft.clone(),
             node_id: 1,
             forward: base.forward.clone(),

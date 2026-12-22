@@ -21,7 +21,7 @@ pub struct Network {
     /// Peer-only shared secret presented on every outbound `/raft/*` call —
     /// the same `--ha-token` this node also checks on inbound calls
     /// (`crate::ha::routes`).
-    pub ha_token: Option<std::sync::Arc<str>>,
+    pub ha_token: crate::Token,
     /// One client for every peer, so its pool keeps each peer's connection
     /// open between RPCs; a client per RPC would redo the TCP (and, for
     /// `https://` peers, TLS) handshake on every 250 ms heartbeat. It sets
@@ -32,7 +32,7 @@ pub struct Network {
 
 impl Network {
     /// Build after `--ca-file` is loaded: the client captures the roots.
-    pub fn new(ha_token: Option<std::sync::Arc<str>>) -> Self {
+    pub fn new(ha_token: crate::Token) -> Self {
         Self {
             ha_token,
             client: wayhouse_http::client(),
@@ -61,7 +61,7 @@ impl Network {
         let url = super::peers::peer_url(&target_node.addr, path);
         let mut builder = self.client.post(&url).json(&req);
         if let Some(token) = &self.ha_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token.signing());
         }
         let resp = builder.send().await.map_err(|e| {
             if e.is_connect() {

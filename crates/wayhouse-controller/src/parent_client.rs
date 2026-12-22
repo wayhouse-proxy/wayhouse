@@ -110,11 +110,14 @@ pub async fn seed_if_cold(
 /// normal operation. With HA only the Raft leader subscribes: a node that
 /// is not (or stops being) the leader idles until it is, and every
 /// subscription resumes from the relay cursor stored with the log.
-pub async fn run(base_url: String, token: Option<String>, state: Arc<AppState>) {
+pub async fn run(base_url: String, token: crate::Token, state: Arc<AppState>) {
     let mut backoff = RECONNECT_MIN;
     loop {
         crate::relay::wait_until_leader(|| state.is_relay_leader()).await;
-        match relay_once(&base_url, token.as_deref(), &state).await {
+        let signing = token
+            .as_deref()
+            .map(wayhouse_http::rotating::RotatingSecret::signing);
+        match relay_once(&base_url, signing.as_deref(), &state).await {
             Ok(()) => {
                 backoff = RECONNECT_MIN;
                 tracing::warn!(
