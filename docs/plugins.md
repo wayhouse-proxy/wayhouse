@@ -403,7 +403,7 @@ example to keep DNS records in step with the nodes that are up:
 ```
 
 `fleet_nodes_get(out_ptr, out_cap) -> len` always answers a JSON object (`-1`: the buffer was too
-small); the host adds no entry order beyond the instance name:
+small); nodes that are up come first, then by instance name:
 
 ```json
 {
