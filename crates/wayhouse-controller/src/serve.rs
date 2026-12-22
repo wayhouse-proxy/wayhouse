@@ -990,6 +990,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                     ha.clone(),
                     plugin_keys.clone(),
                 );
+                runner.set_operator_tags(ui_store.clone());
                 // Under HA the sweep waits for the state machine to replay the log.
                 match &ha {
                     Some(handle) => drop(crate::plugins::peer::spawn_startup_sweep(

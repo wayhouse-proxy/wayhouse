@@ -255,6 +255,10 @@ export interface PluginCapabilities {
     backends: string[];
     max_entries: number;
   } | null;
+  /** Backends whose health it may read (`backends`, docs/plugins.md). */
+  backends?: { networks: string[]; max_entries: number } | null;
+  /** Edge nodes it may read (`fleet_nodes`, docs/plugins.md). */
+  fleet_nodes?: { networks: string[]; max_entries: number } | null;
 }
 
 /** What a module declares for install-time options (docs/plugins.md, "Install options"). */

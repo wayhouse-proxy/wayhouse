@@ -169,6 +169,8 @@ pub struct Runner {
     board: super::backend_health::HealthBoard,
     /// What each proxy says about itself (leader only; see `node_board`).
     nodes: super::node_board::NodeBoard,
+    /// Where operator tags live, so `fleet_nodes_get` can put them over a node's own.
+    operator_tags: std::sync::OnceLock<crate::ui_data::UiStore>,
 }
 
 /// Releases a place in an install's hook queue.
@@ -200,6 +202,13 @@ fn level_name(level: LogLevel) -> &'static str {
         LogLevel::Info => "info",
         LogLevel::Debug => "debug",
     }
+}
+
+/// A leader's last quorum acknowledgement counts as recent for this long (the heartbeat is 250 ms).
+const QUORUM_FRESH_MS: u64 = 5_000;
+
+fn quorum_fresh(millis_since_ack: Option<u64>) -> bool {
+    millis_since_ack.is_some_and(|ms| ms < QUORUM_FRESH_MS)
 }
 
 fn unix_now() -> u64 {
@@ -259,6 +268,7 @@ impl Runner {
             listed: Mutex::new(None),
             board: super::backend_health::HealthBoard::default(),
             nodes: super::node_board::NodeBoard::default(),
+            operator_tags: std::sync::OnceLock::new(),
         })
     }
 
@@ -291,6 +301,19 @@ impl Runner {
         (metrics.current_leader == Some(ha.node_id)).then_some(Some(metrics.current_term))
     }
 
+    /// Whether this node leads and a quorum has answered it lately. A partitioned leader still
+    /// believes it leads while another node may already have taken over, so the node board
+    /// (which a plugin acts on) trusts it only with a recent quorum ack.
+    fn leads_with_quorum(&self) -> bool {
+        match &self.ha {
+            None => true,
+            Some(ha) => {
+                let m = ha.raft.metrics().borrow().clone();
+                m.current_leader == Some(ha.node_id) && quorum_fresh(m.millis_since_quorum_ack)
+            }
+        }
+    }
+
     /// Scan once a second until the task is dropped.
     pub fn spawn(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
@@ -301,11 +324,62 @@ impl Runner {
                 every.tick().await;
                 while running.try_join_next().is_some() {}
                 self.announce(&self.board.sweep(Instant::now(), unix_now()));
-                self.nodes.lead(self.lead().is_some(), Instant::now());
+                self.nodes.lead(self.leads_with_quorum(), Instant::now());
                 self.nodes.sweep(Instant::now());
                 self.scan(Instant::now(), &mut running).await;
             }
         })
+    }
+
+    /// Gives the runner the store of the operator's node tags (set once at start).
+    pub fn set_operator_tags(&self, ui: crate::ui_data::UiStore) {
+        let _ = self.operator_tags.set(ui);
+    }
+
+    /// The edge-node board as `fleet_nodes_get` reads it: operator tags over the node's own.
+    fn fleet_nodes(&self) -> wayhouse_plugin_host::FleetNodes {
+        let now = Instant::now();
+        self.nodes.lead(self.leads_with_quorum(), now);
+        let snap = self.nodes.snapshot(now, unix_now());
+        let operator: std::collections::BTreeMap<String, serde_json::Value> = self
+            .operator_tags
+            .get()
+            .and_then(|ui| ui.list(crate::ui_data::Kind::NodeTags).ok())
+            .map(|l| l.into_iter().collect())
+            .unwrap_or_default();
+        wayhouse_plugin_host::FleetNodes {
+            warm: snap.warm,
+            as_of: snap.as_of,
+            nodes: snap
+                .nodes
+                .into_iter()
+                .map(|v| {
+                    let mut tags = v.report.tags;
+                    if let Some(over) = operator
+                        .get(&v.report.instance)
+                        .and_then(|r| r.get("tags"))
+                        .and_then(|t| t.as_object())
+                    {
+                        for (k, val) in over {
+                            if let Some(val) = val.as_str() {
+                                tags.insert(k.clone(), val.to_string());
+                            }
+                        }
+                    }
+                    wayhouse_plugin_host::FleetNode {
+                        instance: v.report.instance,
+                        region: v.report.region,
+                        tags,
+                        public_addrs: v.report.public_addrs,
+                        ready: v.report.ready,
+                        draining: v.report.draining,
+                        up: v.up,
+                        last_seen: v.last_seen,
+                        since: v.since,
+                    }
+                })
+                .collect(),
+        }
     }
 
     /// Takes a proxy's backend-health report; plugins hear about every verdict that changed.
@@ -638,6 +712,9 @@ impl Runner {
         };
         if rec.approved.backends.is_some() {
             plugin.set_backend_status(self.board.snapshot());
+        }
+        if rec.approved.fleet_nodes.is_some() {
+            plugin.set_fleet_nodes(Arc::new(self.fleet_nodes()));
         }
         if rec.approved.port_routes.is_some() {
             match self.store.port_routes(&rec.id) {
@@ -1033,7 +1110,7 @@ mod tests {
 
     use wayhouse_plugin_host::{inspect, Limits, PluginHost};
 
-    const ABI: &str = "\\00\\00\\03\\00";
+    const ABI: &str = "\\00\\00\\04\\00";
     const TIMER: &str = r#"{"triggers":{"on_timer":true},"tick_interval_secs":30,"log":true,"state":{"max_bytes":64}}"#;
     const NO_TIMER: &str = r#"{"log":true}"#;
 
@@ -1835,6 +1912,44 @@ mod tests {
             .unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(counter_value(&store, HID), Some(1));
+    }
+
+    #[test]
+    fn a_leader_without_a_recent_quorum_ack_is_not_trusted() {
+        assert!(quorum_fresh(Some(0)));
+        assert!(quorum_fresh(Some(4_999)));
+        assert!(!quorum_fresh(Some(5_000)));
+        assert!(!quorum_fresh(None));
+    }
+
+    #[tokio::test]
+    async fn fleet_nodes_carry_the_operators_tags_over_the_nodes_own() {
+        use crate::ui_data::{Kind, UiOp, UiStore};
+        let (r, _store, dir) = fixture(1, 4);
+        let ui = UiStore::open(&crate::kv::Db::open(dir.path().join("ui")).unwrap()).unwrap();
+        ui.apply_local(&UiOp::Put {
+            kind: Kind::NodeTags,
+            name: "fra-1".into(),
+            value: serde_json::json!({"name": "fra-1", "tags": {"tier": "core", "rack": "r12"}}),
+        })
+        .unwrap();
+        r.set_operator_tags(ui);
+        let node = super::super::node_board::NodeReport {
+            instance: "fra-1".into(),
+            region: Some("eu".into()),
+            tags: BTreeMap::from([("tier".into(), "edge".into()), ("own".into(), "x".into())]),
+            public_addrs: vec!["203.0.113.10".parse().unwrap()],
+            ready: true,
+            draining: false,
+        };
+        r.report_health("p1", true, &[], Some(node)).unwrap();
+        let seen = r.fleet_nodes();
+        assert!(!seen.warm, "a runner that never led is cold");
+        let tags = &seen.nodes[0].tags;
+        assert_eq!(tags["tier"], "core");
+        assert_eq!(tags["rack"], "r12");
+        assert_eq!(tags["own"], "x");
+        assert!(seen.nodes[0].up);
     }
 
     const EVENTED: &str = r#"{"triggers":{"on_timer":true,"on_event":["config_revision"]},"tick_interval_secs":30,"log":true,"state":{"max_bytes":64}}"#;

@@ -165,6 +165,10 @@ struct CallState {
     /// Built once per call: a guest looping on `backends_get` must not make the host
     /// rebuild (and copy) the document outside the fuel meter.
     backends_doc: Option<Arc<Vec<u8>>>,
+    /// The edge-node board the host holds, as `fleet_nodes_get` reports it (filtered then).
+    fleet_nodes: Arc<crate::fleet_nodes::FleetNodes>,
+    /// Built once per call, like `backends_doc`.
+    fleet_doc: Option<Arc<Vec<u8>>>,
     webhook: Option<crate::webhook::WebhookResponse>,
     acme_dns: Option<crate::acme_dns::AcmeDnsAnswer>,
     denied: Option<&'static str>,
@@ -265,6 +269,7 @@ impl PluginHost {
                         | "port_routes_set"
                         | "port_routes_get"
                         | "backends_get"
+                        | "fleet_nodes_get"
                         | "webhook_respond"
                         | "acme_dns_result"
                 );
@@ -326,6 +331,7 @@ impl PluginHost {
             http: None,
             port_assignments: Mutex::default(),
             backend_status: Mutex::default(),
+            fleet_nodes: Mutex::default(),
             suspended: Mutex::default(),
             _alive: self.alive.clone(),
         };
@@ -350,6 +356,8 @@ pub struct Plugin {
     port_assignments: Mutex<Arc<BTreeMap<String, u16>>>,
     /// What `backends_get` filters; the controller sets it before each call.
     backend_status: Mutex<Arc<Vec<crate::backends::BackendStatus>>>,
+    /// What `fleet_nodes_get` filters; the controller sets it before each call.
+    fleet_nodes: Mutex<Arc<crate::fleet_nodes::FleetNodes>>,
     /// Capabilities the operator switched off ([`Capabilities::suspend`]); the controller
     /// sets it before each call. Not part of what was approved, so resuming needs no approval.
     suspended: Mutex<Vec<String>>,
@@ -380,6 +388,22 @@ impl Plugin {
             .backend_status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+    }
+
+    /// Sets the edge-node board the next calls read with `fleet_nodes_get` (each plugin
+    /// still sees only the nodes inside its approved networks).
+    pub fn set_fleet_nodes(&self, nodes: Arc<crate::fleet_nodes::FleetNodes>) {
+        *self
+            .fleet_nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = nodes;
+    }
+
+    fn fleet_nodes(&self) -> Arc<crate::fleet_nodes::FleetNodes> {
+        self.fleet_nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn backend_status(&self) -> Arc<Vec<crate::backends::BackendStatus>> {
@@ -542,6 +566,8 @@ impl Plugin {
             port_doc: Vec::new(),
             backend_status: self.backend_status(),
             backends_doc: None,
+            fleet_nodes: self.fleet_nodes(),
+            fleet_doc: None,
             webhook: None,
             acme_dns: None,
             denied: None,
@@ -909,6 +935,35 @@ fn linker(engine: &Engine) -> Linker<CallState> {
             },
         )
         .expect("defining wayhouse.backends_get");
+    linker
+        .func_wrap(
+            "wayhouse",
+            "fleet_nodes_get",
+            |mut caller: Caller<'_, CallState>,
+             out_ptr: i32,
+             out_cap: i32|
+             -> wasmtime::Result<i32> {
+                let Some(cap) = caller.data().caps.fleet_nodes.clone() else {
+                    return Err(deny(&mut caller, "fleet_nodes"));
+                };
+                let st = caller.data_mut();
+                if st.fleet_doc.is_none() {
+                    // Always a document, even before the controller has heard anyone:
+                    // `warm: false` is the plugin's cue to change nothing.
+                    let doc = serde_json::to_vec(&cap.visible(&st.fleet_nodes))?;
+                    st.fleet_doc = Some(Arc::new(doc));
+                }
+                let doc = st.fleet_doc.clone().unwrap_or_default();
+                let len = i32::try_from(doc.len())?;
+                if len > out_cap {
+                    return Ok(-1);
+                }
+                let memory = caller_memory(&mut caller)?;
+                memory.write(&mut caller, out_ptr as u32 as usize, &doc)?;
+                Ok(len)
+            },
+        )
+        .expect("defining wayhouse.fleet_nodes_get");
     linker
         .func_wrap(
             "wayhouse",

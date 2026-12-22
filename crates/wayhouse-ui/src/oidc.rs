@@ -618,6 +618,84 @@ impl Oidc {
         }
     }
 
+    /// The UserInfo answer for `access_token` (D5B): the claims the ID token left out. The
+    /// answer's `sub` must be the ID token's (OIDC Core section 5.3.2: otherwise it
+    /// is another person's data). `Err(true)` is a hard refusal (a substituted subject);
+    /// `Err(false)` means only that nothing usable came back.
+    async fn userinfo(
+        &self,
+        meta: &CoreProviderMetadata,
+        access_token: &str,
+        subject: &str,
+    ) -> Result<serde_json::Value, (bool, &'static str)> {
+        let url = meta
+            .userinfo_endpoint()
+            .map(openidconnect::UserInfoUrl::url)
+            .ok_or((false, "no userinfo endpoint"))?;
+        let bearer = header::HeaderValue::from_str(&format!("Bearer {access_token}"))
+            .map_err(|_| (false, "unusable access token"))?;
+        let req = openidconnect::http::Request::builder()
+            .method(openidconnect::http::Method::GET)
+            .uri(url.as_str())
+            .header(header::AUTHORIZATION, bearer)
+            .header(header::ACCEPT, "application/json")
+            .body(Vec::new())
+            .map_err(|_| (false, "bad userinfo request"))?;
+        let resp = fetch(self.http.clone(), self.cfg.allow_insecure_loopback, req)
+            .await
+            .map_err(|_| (false, "userinfo unreachable"))?;
+        if resp.status() != StatusCode::OK {
+            return Err((false, "userinfo refused"));
+        }
+        let is_json = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.trim()
+                    .to_ascii_lowercase()
+                    .starts_with("application/json")
+            });
+        if !is_json {
+            // A signed (JWT) answer is not supported; it is not trusted unread either.
+            return Err((false, "userinfo is not plain json"));
+        }
+        let info: serde_json::Value =
+            serde_json::from_slice(resp.body()).map_err(|_| (false, "userinfo is not json"))?;
+        if info.get("sub").and_then(|v| v.as_str()) != Some(subject) {
+            return Err((true, "userinfo subject differs from the id token"));
+        }
+        Ok(info)
+    }
+
+    /// Fills the claims the ID token lacks from a UserInfo answer; the token's own claims always
+    /// win. The email pair comes over only together, so a verified flag never lands on another
+    /// address.
+    fn merge_userinfo(&self, payload: &mut serde_json::Value, info: &serde_json::Value) {
+        let (Some(target), Some(source)) = (payload.as_object_mut(), info.as_object()) else {
+            return;
+        };
+        for k in [&self.cfg.groups_claim, &self.cfg.display_claim] {
+            // The email pair is copied below, together or not at all: an address taken here (a
+            // display claim of `email`) would arrive without its verified flag, or beside another's.
+            if k == "email" || k == "email_verified" {
+                continue;
+            }
+            if !target.contains_key(k.as_str()) {
+                if let Some(v) = source.get(k.as_str()) {
+                    target.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if !target.contains_key("email") && !target.contains_key("email_verified") {
+            for k in ["email", "email_verified"] {
+                if let Some(v) = source.get(k) {
+                    target.insert(k.to_string(), v.clone());
+                }
+            }
+        }
+    }
+
     fn take_exchange(&self) -> bool {
         let mut g = self
             .exchanges

@@ -6,6 +6,12 @@ order of operations, draining a proxy) are in [Upgrading a fleet](upgrading.md);
 covers only what is specific to that release. To skip a release, work through the sections in
 order.
 
+## From 0.5.0 to 0.6.0
+
+The plugin ABI is now 0.4 (the `fleet_nodes` capability, see [plugins](plugins.md#fleet-nodes-fleet_nodes-abi-04)) and the plugin support level under HA is 8. The host requires an exact `major.minor` match while the major is 0, so every plugin module is rebuilt against `wayhouse-plugin-abi` 0.4 and uploaded and approved again (a 0.3 module answers `the plugin declares ABI 0.3, this host speaks 0.4`). Under HA, upgrade every controller before installing a plugin: the leader refuses installs while a member reports a level below 8. An installed 0.3 plugin, the ACME DNS plugin included, stays listed with the ABI error as `last_error` and does not run until the rebuilt module is installed.
+
+Proxies now report themselves to the controller every 15 seconds (before: every 60). `--public-addr` is optional and only needed by a plugin that reads `fleet_nodes`.
+
 ## From 0.4.0 to 0.5.0
 
 0.5.0 moves every signature and key exchange to post-quantum algorithms. Nothing needs a data migration, but several things stop working until you act. In the order you will meet them:
