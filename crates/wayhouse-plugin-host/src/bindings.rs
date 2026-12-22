@@ -182,7 +182,7 @@ impl DeclaredCaps {
     pub fn static_caps(&self) -> Result<Capabilities, ModuleError> {
         let mut v = self.0.clone();
         let o = v.as_object_mut().expect("parse_declared keeps an object");
-        for k in ["http", "routes", "port_routes"] {
+        for k in ["http", "routes", "port_routes", "backends", "fleet_nodes"] {
             if o.get(k).is_some_and(contains_placeholder) {
                 o.remove(k);
             }
@@ -452,6 +452,15 @@ mod tests {
         assert!(c.log && c.triggers.on_timer);
         assert!(c.http.is_none() && c.secrets.is_empty());
         assert!(c.routes.is_some());
+    }
+
+    #[test]
+    fn static_caps_leave_out_backends_and_fleet_nodes_that_hold_placeholders() {
+        let d = declared(json!({"log":true,
+            "backends":{"networks":["${opt:net}"],"max_entries":8},
+            "fleet_nodes":{"networks":["${opt:net}"],"max_entries":8}}));
+        let c = d.static_caps().unwrap();
+        assert!(c.log && c.backends.is_none() && c.fleet_nodes.is_none());
     }
 
     #[test]
