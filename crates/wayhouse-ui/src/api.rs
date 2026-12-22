@@ -115,6 +115,10 @@ pub struct AppState {
     pub ws_slots: Arc<tokio::sync::Semaphore>,
     /// `--settings-dir`: where the programs' process-flag files live ([`crate::process_api`]).
     pub settings_dir: Option<Arc<PathBuf>>,
+    /// Single sign-on ([`crate::oidc`]); `None` when `--oidc-issuer` is not set.
+    pub oidc: Option<Arc<crate::oidc::Oidc>>,
+    /// With SSO on and no local login configured (`--oidc-only`), `POST /ui/login` is refused.
+    pub oidc_only: bool,
 }
 
 /// Longest username accepted at login; longer is rejected before any
@@ -157,7 +161,36 @@ impl AppState {
             loopback_host_only: false,
             ws_slots: Arc::new(tokio::sync::Semaphore::new(crate::ws::DEFAULT_MAX_SOCKETS)),
             settings_dir: None,
+            oidc: None,
+            oidc_only: false,
         }
+    }
+
+    pub fn with_oidc(mut self, oidc: crate::oidc::Oidc, only: bool) -> Self {
+        self.oidc = Some(Arc::new(oidc));
+        self.oidc_only = only;
+        self
+    }
+
+    /// The client's address for throttling: the forwarded one behind a trusted reverse proxy,
+    /// otherwise the socket peer (a harness without a socket shares one key).
+    pub(crate) fn client_ip(
+        &self,
+        peer: Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>,
+        headers: &axum::http::HeaderMap,
+    ) -> IpAddr {
+        let peer = peer.map_or(IpAddr::from([0, 0, 0, 0]), |p| (p.0).0 .0.ip());
+        let forwarded = if self.trusted_proxies.is_empty() {
+            String::new()
+        } else {
+            headers
+                .get_all("x-forwarded-for")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        crate::login_limit::client_ip(peer, Some(&forwarded), &self.trusted_proxies)
     }
 
     pub fn with_settings_dir(mut self, dir: PathBuf) -> Self {
@@ -254,7 +287,7 @@ impl AppState {
     /// (`crate::auth::check_role`) — the fully-open posture every other
     /// optional-auth surface in this fleet has with no token configured.
     pub fn auth_configured(&self) -> bool {
-        self.ui_password.is_some() || self.users.is_some()
+        self.ui_password.is_some() || self.users.is_some() || self.oidc.is_some()
     }
 }
 
@@ -310,6 +343,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/ui/login", post(login))
         .route("/ui/logout", post(logout))
+        .merge(crate::oidc::router())
         .merge(viewer)
         .merge(operator)
         .merge(admin)
@@ -348,20 +382,12 @@ async fn login(
     headers: axum::http::HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Response {
-    // No peer address (a test harness without a real socket) shares one key.
-    let peer = peer.map_or(IpAddr::from([0, 0, 0, 0]), |p| (p.0).0 .0.ip());
-    // Behind a configured reverse proxy the client is the forwarded address; otherwise the peer.
-    let forwarded = if state.trusted_proxies.is_empty() {
-        String::new()
-    } else {
-        headers
-            .get_all("x-forwarded-for")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let ip = crate::login_limit::client_ip(peer, Some(&forwarded), &state.trusted_proxies);
+    let ip = state.client_ip(peer, &headers);
+    // With SSO as the only login there is no local credential to check; without this guard the
+    // "nothing configured" branch below would hand out admin sessions.
+    if state.oidc_only && state.ui_password.is_none() && state.users.is_none() {
+        return (StatusCode::NOT_FOUND, "local login is off").into_response();
+    }
     // Throttle before any password work. In legacy/open mode there is no
     // username, so only the per-address bucket applies.
     // Every name, real or not, is delayed in one of a fixed set of hashed
@@ -408,6 +434,7 @@ async fn login(
                 // A correct password clears the username's delay, so a
                 // legitimate user is not slowed by their own logins.
                 state.login_limiter.forgive_username(ip, &username);
+                note_break_glass(&state, Some(&username));
                 issue_session(
                     &state,
                     Session {
@@ -422,13 +449,23 @@ async fn login(
 
     match state.ui_password.as_deref() {
         Some(expected) if !wayhouse_http::token_eq(&req.password, expected) => bad_credentials(),
-        _ => issue_session(
-            &state,
-            Session {
-                role: Role::Admin,
-                username: None,
-            },
-        ),
+        _ => {
+            note_break_glass(&state, None);
+            issue_session(
+                &state,
+                Session {
+                    role: Role::Admin,
+                    username: None,
+                },
+            )
+        }
+    }
+}
+
+/// With SSO on, a password login is the break-glass path: make it visible in audit review.
+fn note_break_glass(state: &AppState, user: Option<&str>) {
+    if state.oidc.is_some() {
+        tracing::warn!(user, "break-glass login (password) while SSO is configured");
     }
 }
 
@@ -462,12 +499,17 @@ fn issue_session(state: &AppState, session: Session) -> Response {
         )
             .into_response();
     };
-    let cookie = format!(
-        "{SESSION_COOKIE}={id}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}{}",
-        state.sessions.limits().max_age.as_secs(),
-        secure_attr(state)
-    );
+    let cookie = session_cookie(state, &id, state.sessions.limits().max_age);
     (StatusCode::OK, [(header::SET_COOKIE, cookie)], "ok").into_response()
+}
+
+/// The `Set-Cookie` value that hands the browser session `id`.
+pub(crate) fn session_cookie(state: &AppState, id: &str, max_age: Duration) -> String {
+    format!(
+        "{SESSION_COOKIE}={id}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}{}",
+        max_age.as_secs(),
+        secure_attr(state)
+    )
 }
 
 fn secure_attr(state: &AppState) -> &'static str {

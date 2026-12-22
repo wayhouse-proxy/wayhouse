@@ -11,4 +11,11 @@ ignore = [
   # atomic-polyfill any more (postcard/heapless bump in both wasmtime and
   # wayhouse-core).
   "RUSTSEC-2023-0089", # atomic-polyfill
+
+  # rsa 0.9 via openidconnect (wayhouse-ui SSO, #922): the Marvin timing side channel in RSA
+  # *private-key* operations. The UI only verifies RS256 signatures of ID tokens with provider
+  # public keys and never signs or decrypts with RSA, so the leak is not reachable. No patched
+  # release of the 0.9 line exists. Remove the entry when openidconnect moves to rsa 0.10 (or
+  # the advisory is closed), or when the UI drops openidconnect.
+  "RUSTSEC-2023-0071", # rsa
 ]

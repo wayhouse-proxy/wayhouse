@@ -53,6 +53,14 @@ pub fn load(path: &Path) -> anyhow::Result<HashMap<String, UserRecord>> {
     }
     let mut by_username = HashMap::with_capacity(parsed.users.len());
     for user in parsed.users {
+        // `sso:` names are the audit names of single-sign-on users; a local user may not wear one.
+        if user.username.starts_with("sso:") {
+            anyhow::bail!(
+                "users file {}: username {:?} starts with \"sso:\", which is reserved for single sign-on users",
+                path.display(),
+                user.username
+            );
+        }
         if by_username.insert(user.username.clone(), user).is_some() {
             anyhow::bail!("users file {} has a duplicate username", path.display());
         }
@@ -132,6 +140,19 @@ mod tests {
         let users = load(&path).unwrap();
         assert_eq!(users.len(), 1);
         assert_eq!(users["alice"].role, Role::Admin);
+    }
+
+    #[test]
+    fn load_rejects_a_username_that_looks_like_an_sso_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("users.yaml");
+        std::fs::write(
+            &path,
+            "users:\n  - username: \"sso:alice\"\n    password_hash: x\n    role: admin\n",
+        )
+        .unwrap();
+        let err = load(&path).unwrap_err().to_string();
+        assert!(err.contains("reserved"), "{err}");
     }
 
     #[test]

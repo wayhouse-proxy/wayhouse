@@ -59,6 +59,8 @@ struct Entry {
     session: Session,
     created: Instant,
     last_seen: Instant,
+    /// This session's own absolute lifetime (never above the store's `max_age`).
+    max_age: Duration,
 }
 
 pub struct SessionStore {
@@ -89,7 +91,7 @@ impl SessionStore {
     }
 
     fn live(&self, e: &Entry, now: Instant) -> bool {
-        now.saturating_duration_since(e.created) < self.limits.max_age
+        now.saturating_duration_since(e.created) < e.max_age
             && now.saturating_duration_since(e.last_seen) < self.limits.idle_timeout
     }
 
@@ -104,7 +106,23 @@ impl SessionStore {
         self.create_at(session, Instant::now())
     }
 
+    /// Like [`try_create`](Self::try_create) with a shorter absolute lifetime (SSO logins,
+    /// `--oidc-session-max-age-secs`); a value above the store's `max_age` is clamped to it.
+    pub fn try_create_for(&self, session: Session, max_age: Duration) -> Option<String> {
+        self.create_with(session, Instant::now(), Some(max_age))
+    }
+
     fn create_at(&self, session: Session, now: Instant) -> Option<String> {
+        self.create_with(session, now, None)
+    }
+
+    fn create_with(
+        &self,
+        session: Session,
+        now: Instant,
+        max_age: Option<Duration>,
+    ) -> Option<String> {
+        let max_age = max_age.map_or(self.limits.max_age, |m| m.min(self.limits.max_age));
         let mut bytes = [0u8; SESSION_ID_BYTES];
         rand::thread_rng().fill_bytes(&mut bytes);
         let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -131,6 +149,7 @@ impl SessionStore {
                 session,
                 created: now,
                 last_seen: now,
+                max_age,
             },
         );
         Some(id)
@@ -335,5 +354,25 @@ mod tests {
         assert!(store.get_at(&stale, now).is_none());
         assert!(store.get_at(&live, now).is_some(), "live one was kept");
         assert!(store.get_at(&new, now).is_some());
+    }
+
+    #[test]
+    fn a_session_can_have_a_shorter_lifetime_but_never_a_longer_one() {
+        let store = SessionStore::with_limits(limits(3600, 100, 10));
+        let t0 = Instant::now();
+        let short = store
+            .create_with(admin(), t0, Some(Duration::from_secs(10)))
+            .unwrap();
+        let capped = store
+            .create_with(admin(), t0, Some(Duration::from_secs(9999)))
+            .unwrap();
+        let at = t0 + Duration::from_secs(11);
+        assert!(store.get_at(&short, at).is_none(), "own lifetime applies");
+        assert!(
+            store.get_at(&capped, at).is_some(),
+            "clamped to the store's"
+        );
+        let late = t0 + Duration::from_secs(101);
+        assert!(store.get_at(&capped, late).is_none());
     }
 }

@@ -100,6 +100,18 @@ export async function login(password: string): Promise<void> {
   });
 }
 
+/** Whether the server offers single sign-on, and whether the password form still applies. */
+export async function getSsoStatus(): Promise<{ enabled: boolean; local: boolean }> {
+  try {
+    const resp = await request("/ui/oidc/status");
+    if (!resp.ok) return { enabled: false, local: true };
+    const body = await resp.json();
+    return { enabled: body.enabled === true, local: body.local !== false };
+  } catch {
+    return { enabled: false, local: true };
+  }
+}
+
 export async function logout(): Promise<void> {
   await requestText("/ui/logout", { method: "POST" });
 }
