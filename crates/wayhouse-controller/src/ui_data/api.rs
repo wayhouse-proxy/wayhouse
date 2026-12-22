@@ -858,6 +858,20 @@ fn answer(applied: &Applied, ok: impl FnOnce() -> Response) -> Response {
     }
 }
 
+/// Touching or ending a session this replica already stores. An unknown name is not exempt: a
+/// touch of it would be an entry an old build cannot decode in the log during a rolling upgrade.
+fn skips_upgrade_gate(st: &UiState, op: &UiOp) -> bool {
+    let name = match op {
+        UiOp::SessionTouch { name, .. } => name,
+        UiOp::Delete {
+            kind: Kind::UiSession,
+            name,
+        } => name,
+        _ => return false,
+    };
+    matches!(st.store.get(Kind::UiSession, name), Ok(Some(_)))
+}
+
 async fn write(
     st: &UiState,
     op: UiOp,
@@ -876,14 +890,7 @@ async fn write(
     // Touching or ending a session that exists needs no new decoder on any replica (the kind
     // already exists there), so one replica being down must not stop sign-outs and revokes. A
     // create still waits for every replica: see `docs/ui-data.md`.
-    let gated = !matches!(
-        &op,
-        UiOp::SessionTouch { .. }
-            | UiOp::Delete {
-                kind: Kind::UiSession,
-                ..
-            }
-    );
+    let gated = !skips_upgrade_gate(st, &op);
     if gated {
         if let Err(why) = super::check_support(ha).await {
             return err(StatusCode::CONFLICT, why);
@@ -1643,6 +1650,45 @@ mod tests {
         let now = super::unix_now() as i64;
         json!({"role": role, "username": "sso:alice", "created": now,
                "expires": now + ttl, "last_seen": now})
+    }
+
+    #[test]
+    fn only_a_stored_session_skips_the_upgrade_gate() {
+        let (_app, store, _d) = app(None);
+        let st = UiState {
+            store: store.clone(),
+            auth_token: None,
+            ha: None,
+            keyring: wayhouse_secrets::KeyringHandle::new(
+                wayhouse_secrets::Keyring::parse(KEY).unwrap(),
+            ),
+        };
+        let now = super::unix_now();
+        store
+            .apply_local(&UiOp::SessionCreate {
+                name: hash(1),
+                value: session("admin", 600),
+                cap: 10,
+                now,
+            })
+            .unwrap();
+        let touch = |n: u32| UiOp::SessionTouch {
+            name: hash(n),
+            last_seen: now,
+            now,
+        };
+        let del = |n: u32| UiOp::Delete {
+            kind: Kind::UiSession,
+            name: hash(n),
+        };
+        assert!(skips_upgrade_gate(&st, &touch(1)) && skips_upgrade_gate(&st, &del(1)));
+        assert!(!skips_upgrade_gate(&st, &touch(2)), "unknown name");
+        assert!(!skips_upgrade_gate(&st, &del(2)), "unknown name");
+        let other = UiOp::Delete {
+            kind: Kind::Dashboard,
+            name: hash(1),
+        };
+        assert!(!skips_upgrade_gate(&st, &other));
     }
 
     #[tokio::test]
