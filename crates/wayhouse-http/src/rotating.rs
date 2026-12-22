@@ -47,6 +47,13 @@ impl RotatingSecret {
         true
     }
 
+    /// Whether `value` is the newest one, whatever is still accepted.
+    #[must_use]
+    pub fn is_current(&self, value: &str) -> bool {
+        let s = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        token_eq(value, &s.current)
+    }
+
     /// The value to present or sign with: the old one while the window is open, so a peer that
     /// has not reloaded yet still accepts it, and the new one after.
     #[must_use]
@@ -68,7 +75,8 @@ impl RotatingSecret {
         self.accepted_at(Instant::now())
     }
 
-    fn accepted_at(&self, now: Instant) -> Vec<Arc<str>> {
+    #[doc(hidden)]
+    pub fn accepted_at(&self, now: Instant) -> Vec<Arc<str>> {
         let s = self.0.read().unwrap_or_else(PoisonError::into_inner);
         let mut v = vec![s.current.clone()];
         if let Some((old, _, accept_until)) = &s.previous {

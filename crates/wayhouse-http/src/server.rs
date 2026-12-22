@@ -42,6 +42,14 @@ impl BearerAuth {
         }
     }
 
+    /// Like [`new`](Self::new) for a token that may be rotated while the server runs.
+    pub fn maybe_rotating(live: Option<Arc<RotatingSecret>>) -> Self {
+        Self {
+            expected: live,
+            body: "unauthorized",
+        }
+    }
+
     /// Override the `401` response body (the wayhouse admin API ends it with `\n`).
     pub fn with_body(mut self, body: &'static str) -> Self {
         self.body = body;

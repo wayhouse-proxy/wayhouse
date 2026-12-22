@@ -6,13 +6,16 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::routing::get;
 use axum::Router;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
+use wayhouse_http::live_secret;
+use wayhouse_http::policy::check_secret;
+use wayhouse_http::rotating::RotatingSecret;
 
 use crate::api::{self, AppState};
 use crate::ingest::IngestStore;
@@ -40,11 +43,6 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     auth_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--auth-token-file`, `$CREDENTIALS_DIRECTORY/auth-token` or `$WAYHOUSE_AUTH_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    auth_token: Option<String>,
-
     /// Bearer token `POST /ingest` accepts instead of `--auth-token`, at least
     /// 16 bytes, so the proxies that push telemetry do not hold a credential
     /// that also unlocks `/fleet/*` (including drain and backend edits). It
@@ -52,11 +50,6 @@ struct Args {
     /// Required whenever `--auth-token` is set, and must differ from it.
     #[arg(long, value_name = "PATH")]
     ingest_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--ingest-token-file`, `$CREDENTIALS_DIRECTORY/ingest-token` or `$WAYHOUSE_INGEST_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    ingest_token: Option<String>,
 
     /// Which `admin_url` hosts an ingested push may report (the fan-out calls
     /// them with `--instance-token`): an IP/CIDR (`10.0.0.0/8`), a hostname, or
@@ -72,11 +65,6 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     metrics_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--metrics-token-file`, `$CREDENTIALS_DIRECTORY/metrics-token` or `$WAYHOUSE_METRICS_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    metrics_token: Option<String>,
-
     /// Allow a non-loopback `--listen` with no `--auth-token`. Only for
     /// deployments where the network boundary is the sole access control.
     #[arg(long)]
@@ -88,11 +76,6 @@ struct Args {
     /// aggregator, this one is what it presents going out.
     #[arg(long, value_name = "PATH")]
     instance_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--instance-token-file`, `$CREDENTIALS_DIRECTORY/instance-token` or `$WAYHOUSE_INSTANCE_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    instance_token: Option<String>,
 
     /// Parent aggregator's base URL — when set, this tier also pushes its
     /// own merged view up to it (phase 12 slice 2, see `docs/10` "Fleet
@@ -117,11 +100,6 @@ struct Args {
     /// Bearer token this tier presents pushing to `--parent-url`.
     #[arg(long, value_name = "PATH")]
     parent_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--parent-token-file`, `$CREDENTIALS_DIRECTORY/parent-token` or `$WAYHOUSE_PARENT_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    parent_token: Option<String>,
 
     /// How often this tier pushes its merged view to `--parent-url`.
     #[arg(long, default_value_t = 10)]
@@ -183,44 +161,84 @@ async fn healthz() -> &'static str {
 #[allow(dead_code)]
 async fn metrics_doc() {}
 
+/// A rotated `--auth-token` or `--ingest-token` may not become the other, or every ingest
+/// client would hold the admin token.
+fn differs(value: &str, other: Option<&RotatingSecret>) -> Result<(), String> {
+    if other.is_some_and(|o| o.accepts(value)) {
+        return Err("--ingest-token and --auth-token must differ".to_string());
+    }
+    Ok(())
+}
+
+/// Every token the aggregator holds, each following its source while the process runs.
+struct Tokens {
+    auth: Option<Arc<RotatingSecret>>,
+    ingest: Option<Arc<RotatingSecret>>,
+    parent: Option<Arc<RotatingSecret>>,
+    metrics: Option<Arc<RotatingSecret>>,
+    instance: Option<Arc<RotatingSecret>>,
+}
+
+impl Tokens {
+    /// Reads them all; a rotation is held to the same rules as the start.
+    fn watch(args: &Args) -> Result<Self, String> {
+        // The auth check needs the ingest token, which is read after it.
+        let ingest_slot = Arc::new(OnceLock::<Arc<RotatingSecret>>::new());
+        let other = ingest_slot.clone();
+        let auth = live_secret::watch("auth-token", args.auth_token_file.as_deref(), move |v| {
+            check_secret("--auth-token", v)?;
+            differs(v, other.get().map(|i| &**i))
+        })?;
+        let admin = auth.clone();
+        let ingest = live_secret::watch(
+            "ingest-token",
+            args.ingest_token_file.as_deref(),
+            move |v| {
+                check_secret("--ingest-token", v)?;
+                differs(v, admin.as_deref())
+            },
+        )?;
+        check_ingest_token(
+            auth.as_deref().map(RotatingSecret::signing).as_deref(),
+            ingest.as_deref().map(RotatingSecret::signing).as_deref(),
+        )?;
+        if let Some(i) = &ingest {
+            let _ = ingest_slot.set(i.clone());
+        }
+        Ok(Self {
+            auth,
+            ingest,
+            parent: live_secret::watch("parent-token", args.parent_token_file.as_deref(), |_| {
+                Ok(())
+            })?,
+            metrics: live_secret::watch(
+                "metrics-token",
+                args.metrics_token_file.as_deref(),
+                |v| check_secret("--metrics-token", v),
+            )?,
+            instance: live_secret::watch(
+                "instance-token",
+                args.instance_token_file.as_deref(),
+                |_| Ok(()),
+            )?,
+        })
+    }
+}
+
 pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     let layered = wayhouse_settings::layer(
         "aggregator",
         &<Args as clap::CommandFactory>::command(),
         argv.clone(),
     );
-    let mut args = Args::parse_from(&layered.argv);
-    args.auth_token =
-        wayhouse_http::secret_arg::resolve("auth-token", args.auth_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.parent_token =
-        wayhouse_http::secret_arg::resolve("parent-token", args.parent_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.ingest_token =
-        wayhouse_http::secret_arg::resolve("ingest-token", args.ingest_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.metrics_token =
-        wayhouse_http::secret_arg::resolve("metrics-token", args.metrics_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.instance_token =
-        wayhouse_http::secret_arg::resolve("instance-token", args.instance_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-
+    let args = Args::parse_from(&layered.argv);
     if args.parent_url.is_some() && args.tier_name.is_none() {
         anyhow::bail!("--parent-url requires --tier-name");
     }
-    wayhouse_http::policy::check_optional_secret("--auth-token", args.auth_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
-    wayhouse_http::policy::check_optional_secret("--ingest-token", args.ingest_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
-    check_ingest_token(args.auth_token.as_deref(), args.ingest_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
+    let tokens = Tokens::watch(&args).map_err(anyhow::Error::msg)?;
     let admin_url_policy = crate::trust::AdminUrlPolicy::new(&args.instance_url_allow)
         .map_err(|e| anyhow::anyhow!("--instance-url-allow: {e}"))?
-        .refuse_plain_http(args.instance_token.is_some() && !args.allow_insecure_controller);
-    wayhouse_http::policy::check_optional_secret("--metrics-token", args.metrics_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
-
+        .refuse_plain_http(tokens.instance.is_some() && !args.allow_insecure_controller);
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_env("WAYHOUSE_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
@@ -232,7 +250,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         wayhouse_http::bearer::check_bearer_transport(
             "--parent-url",
             url,
-            args.parent_token.is_some(),
+            tokens.parent.is_some(),
             args.allow_insecure_controller,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
@@ -242,7 +260,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     wayhouse_http::policy::check_exposure(
         "wayhouse-aggregator",
         args.listen,
-        args.auth_token.is_some(),
+        tokens.auth.is_some(),
         args.insecure_no_auth,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
@@ -257,13 +275,13 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     // only (see the "stateless and ephemeral by design" note in lib.rs).
     let store = Arc::new(IngestStore::new());
     let state = AppState::new(store)
-        .with_auth_token(args.auth_token.clone())
-        .with_ingest_token(args.ingest_token.clone())
+        .with_auth_token(tokens.auth.clone())
+        .with_ingest_token(tokens.ingest)
         .with_admin_url_policy(admin_url_policy)
-        .with_instance_token(args.instance_token);
+        .with_instance_token(tokens.instance);
 
     tracing::info!(
-        auth = args.auth_token.is_some(),
+        auth = tokens.auth.is_some(),
         parent = args.parent_url.is_some(),
         "aggregator store initialized"
     );
@@ -273,7 +291,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             base_url: parent_url,
             tier_name: args.tier_name.expect("checked above"),
             interval: Duration::from_secs(args.parent_push_interval_sec),
-            token: args.parent_token,
+            token: tokens.parent,
         };
         tokio::spawn(parent_push::run(cfg, state.store.clone()));
     }
@@ -282,9 +300,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         .route("/healthz", get(healthz))
         .merge(wayhouse_http::metrics::router(
             prometheus,
-            wayhouse_http::server::BearerAuth::new(
-                args.metrics_token.as_deref().or(args.auth_token.as_deref()),
-            ),
+            wayhouse_http::server::BearerAuth::maybe_rotating(tokens.metrics.or(tokens.auth)),
         ))
         .merge(api::router(state));
 
@@ -302,7 +318,16 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_ingest_token;
+    use super::{check_ingest_token, differs};
+    use wayhouse_http::rotating::RotatingSecret;
+
+    #[test]
+    fn a_rotation_may_not_turn_one_token_into_the_other() {
+        let other = RotatingSecret::new("the-other-token-012");
+        assert!(differs("a-fresh-token-01234", Some(&other)).is_ok());
+        assert!(differs("the-other-token-012", Some(&other)).is_err());
+        assert!(differs("anything-at-all-0123", None).is_ok());
+    }
 
     #[test]
     fn an_auth_token_needs_its_own_ingest_token() {

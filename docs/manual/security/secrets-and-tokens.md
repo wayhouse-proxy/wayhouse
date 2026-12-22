@@ -17,6 +17,18 @@ For a secret called `<name>` (for example `auth-token`), the first source that e
 
 A trailing newline in a file is dropped. An empty secret is an **error**, never "no secret", so a mis-mounted file cannot switch authentication off by accident.
 
+## Change a token without a restart
+
+`wayhouse-aggregator` reads its token files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). The other programs still read them once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart.
+
+A new value takes over after two reads in a row agree. For five more intervals the aggregator still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. Everyone who shares a token therefore has to get the new one within five intervals. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
+
+A proxy takes a new `settings.admin.auth_token` on a reload and accepts the old one for 600 seconds.
+
+A file that is empty, missing or too short leaves the last good value in place. It is logged, and counted in `wayhouse_secret_refresh_failures_total`.
+
+To revoke a leaked token at once, change it and restart: a restarted program accepts only the new value.
+
 ## Token files by binary
 
 | Flag                             | Used by                   | The token is for                                                                                                                                        |
@@ -71,7 +83,7 @@ wayhouse does not talk to Vault or another secret store itself. It does not need
 
 Two things hold for every tool below:
 
-- **A new token needs a restart.** Tokens and passwords are read once, at start, so have the tool restart the program when a value changes.
+- **A new token may need a restart.** Apart from the cases in [Change a token without a restart](#change-a-token-without-a-restart), tokens and passwords are read once, at start, so have the tool restart the program when a value changes.
 - **Keep files private.** `wayhouse-certsync` and the cluster keyring (`--secret-key-file`) refuse a file that group or others can read.
 
 ### Vault Agent or OpenBao Agent, with systemd

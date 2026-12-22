@@ -572,6 +572,10 @@ mod tests {
             r.admin.accepts(FIRST),
             "the old token works inside the overlap window"
         );
+        // A client that polls for the new value keeps sending the old one for a full window
+        // after it has noticed, which is up to two polls after the change.
+        let late = std::time::Instant::now() + crate::secrets::OVERLAP + Duration::from_secs(120);
+        assert!(r.admin.accepted_at(late).iter().any(|t| &**t == FIRST));
         r.runtime
             .shutdown_with_grace(Duration::from_millis(100))
             .await;
