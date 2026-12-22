@@ -72,9 +72,9 @@ async fn send(socket: &mut WebSocket, msg: Message) -> bool {
 /// holding the socket open is not "activity": logout, the idle timeout, the
 /// absolute max age and eviction all end the feed like they end every other
 /// request. Run on a timer and before every outgoing message.
-fn session_ok(state: &AppState, session_id: &Option<String>) -> bool {
+async fn session_ok(state: &AppState, session_id: &Option<String>) -> bool {
     match session_id {
-        Some(id) => state.sessions.is_live(id),
+        Some(id) => state.sessions.is_live_any(id).await,
         None => !state.auth_configured(),
     }
 }
@@ -106,7 +106,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, session_id: Optio
     // connects between two aggregator pushes isn't left blank until the
     // next one happens to land.
     if let Some(view) = feed.latest() {
-        if !session_ok(&state, &session_id) {
+        if !session_ok(&state, &session_id).await {
             return close_policy(&mut socket).await;
         }
         if !send(&mut socket, Message::Text(view.into())).await {
@@ -120,13 +120,13 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, session_id: Optio
     loop {
         tokio::select! {
             _ = recheck.tick() => {
-                if !session_ok(&state, &session_id) {
+                if !session_ok(&state, &session_id).await {
                     return close_policy(&mut socket).await;
                 }
             }
             update = updates.recv() => match update {
                 Ok(view) => {
-                    if !session_ok(&state, &session_id) {
+                    if !session_ok(&state, &session_id).await {
                         return close_policy(&mut socket).await;
                     }
                     if !send(&mut socket, Message::Text(view.into())).await {
@@ -140,7 +140,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, session_id: Optio
                     // subscribe_worker and wayhouse-aggregator's own
                     // subscribe_fleet_worker).
                     if let Some(view) = feed.latest() {
-                        if !session_ok(&state, &session_id) {
+                        if !session_ok(&state, &session_id).await {
                             return close_policy(&mut socket).await;
                         }
                         if !send(&mut socket, Message::Text(view.into())).await {

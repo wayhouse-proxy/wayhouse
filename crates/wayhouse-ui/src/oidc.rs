@@ -823,15 +823,26 @@ async fn callback(
         role,
         username: Some(username.clone()),
     };
-    let Some(id) = state
+    let id = match state
         .sessions
-        .try_create_for(session, oidc.session_max_age())
-    else {
-        return fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "busy",
-            "session store full",
-        );
+        .start_sso(session, oidc.session_max_age())
+        .await
+    {
+        Ok(id) => id,
+        Err(crate::session_shared::CreateError::Full) => {
+            return fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "session store full of higher-role sessions",
+            )
+        }
+        Err(crate::session_shared::CreateError::Unavailable) => {
+            return fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "session store unavailable",
+            )
+        }
     };
     tracing::info!(user = %username, ?role, issuer = %oidc.cfg.issuer, subject = %subject, "SSO sign-in");
     let max_age = oidc.session_max_age().min(state.sessions.limits().max_age);

@@ -1061,3 +1061,94 @@ async fn a_reload_picks_up_changes_and_a_broken_file_keeps_the_old_list() {
     assert!(oidc.reload_allow().is_err());
     assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
 }
+
+/// A controller that only knows `/ui/sessions/{name}`: the records, nothing else.
+async fn start_session_controller() -> (String, Arc<Mutex<HashMap<String, Value>>>) {
+    use axum::extract::Path;
+    type Records = Arc<Mutex<HashMap<String, Value>>>;
+    let records = Records::default();
+    let app = Router::new()
+        .route(
+            "/ui/sessions/{name}",
+            get(
+                |State(r): State<Records>, Path(n): Path<String>| async move {
+                    match r.lock().unwrap().get(&n) {
+                        Some(v) => (StatusCode::OK, Json(v.clone())),
+                        None => (StatusCode::NOT_FOUND, Json(Value::Null)),
+                    }
+                },
+            )
+            .put(
+                |State(r): State<Records>, Path(n): Path<String>, Json(v): Json<Value>| async move {
+                    r.lock().unwrap().insert(n, v);
+                    StatusCode::NO_CONTENT
+                },
+            )
+            .delete(
+                |State(r): State<Records>, Path(n): Path<String>| async move {
+                    r.lock().unwrap().remove(&n);
+                    StatusCode::NO_CONTENT
+                },
+            ),
+        )
+        .with_state(records.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("http://{addr}"), records)
+}
+
+fn app_sharing(idp: &Idp, controller: &str) -> Router {
+    let issuer = idp.url.lock().unwrap().clone();
+    router(
+        AppState::new(Some("local-break-glass".into()))
+            .with_oidc(Oidc::new(config(&issuer)), false)
+            .with_controller(controller.to_owned(), None)
+            .with_shared_sessions(),
+    )
+}
+
+async fn role_of(app: &Router, cookie: &str) -> Option<String> {
+    let resp = get_path(app, "/ui/session", Some(cookie)).await;
+    if resp.status() != StatusCode::OK {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&body_text(resp).await).unwrap();
+    v["role"].as_str().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn a_shared_sso_session_works_on_another_replica_and_ends_on_logout() {
+    let idp = start_idp().await;
+    let (controller, records) = start_session_controller().await;
+    let (first, second) = (
+        app_sharing(&idp, &controller),
+        app_sharing(&idp, &controller),
+    );
+    let cookie = assert_signed_in(&sign_in(&first, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert_eq!(
+        records.lock().unwrap().len(),
+        1,
+        "the session is in the controller"
+    );
+    let id = cookie.trim_start_matches("wayhouse_ui_session=");
+    assert!(
+        !records.lock().unwrap().keys().any(|k| k.contains(id)),
+        "named by a hash, never the cookie value"
+    );
+    assert_eq!(role_of(&second, &cookie).await.as_deref(), Some("admin"));
+
+    let req = Request::post("/ui/logout")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        first.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert!(
+        records.lock().unwrap().is_empty(),
+        "logout deletes the record"
+    );
+    assert_eq!(role_of(&first, &cookie).await, None);
+}

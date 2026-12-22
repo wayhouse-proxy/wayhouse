@@ -47,7 +47,7 @@ pub async fn check_role(state: AppState, mut req: Request, next: Next, min: Role
     let Some(id) = session_id_from(&req) else {
         return unauthorized();
     };
-    let Some(session) = state.sessions.get(&id) else {
+    let Some(session) = state.sessions.lookup(&id).await else {
         return unauthorized();
     };
     if session.role < min {

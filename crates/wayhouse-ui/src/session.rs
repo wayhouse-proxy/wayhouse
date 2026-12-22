@@ -66,6 +66,8 @@ struct Entry {
 pub struct SessionStore {
     limits: SessionLimits,
     sessions: Mutex<HashMap<String, Entry>>,
+    /// SSO sessions kept in the controller (`--session-store controller`); `None` keeps them here.
+    shared: Option<std::sync::Arc<crate::session_shared::SharedSessions>>,
 }
 
 impl Default for SessionStore {
@@ -83,6 +85,68 @@ impl SessionStore {
         SessionStore {
             limits,
             sessions: Mutex::new(HashMap::new()),
+            shared: None,
+        }
+    }
+
+    /// Keeps SSO sessions in the controller; local logins stay in this process.
+    #[must_use]
+    pub fn with_shared(mut self, shared: crate::session_shared::SharedSessions) -> Self {
+        self.shared = Some(std::sync::Arc::new(shared));
+        self
+    }
+
+    /// Whether SSO sessions live in the controller.
+    pub fn is_shared(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    /// Starts an SSO session: in the controller when it is the store, else here. An error means
+    /// the store is full of higher roles or the controller is down, so the sign-in is refused.
+    pub async fn start_sso(
+        &self,
+        session: Session,
+        max_age: Duration,
+    ) -> Result<String, crate::session_shared::CreateError> {
+        match &self.shared {
+            Some(s) => s.create(session, max_age.min(self.limits.max_age)).await,
+            None => self
+                .try_create_for(session, max_age)
+                .ok_or(crate::session_shared::CreateError::Full),
+        }
+    }
+
+    /// The live session for a cookie value, from this process or else the controller. Counts as
+    /// activity.
+    pub async fn lookup(&self, id: &str) -> Option<Session> {
+        if let Some(s) = self.get(id) {
+            return Some(s);
+        }
+        self.shared.as_ref()?.lookup(id, true).await
+    }
+
+    /// Like [`lookup`](Self::lookup) but never counts as activity (`/ws/fleet` re-checks).
+    pub async fn is_live_any(&self, id: &str) -> bool {
+        if self.is_live(id) {
+            return true;
+        }
+        match &self.shared {
+            Some(s) => s.lookup(id, false).await.is_some(),
+            None => false,
+        }
+    }
+
+    /// Ends a session wherever it lives.
+    pub async fn revoke_any(&self, id: &str) {
+        // A local session is not in the controller: nothing more to do, and no call for it.
+        if self.revoke(id) {
+            return;
+        }
+        if let Some(s) = &self.shared {
+            // Its own task: the browser hanging up on the request must not cut a sign-out short
+            // before the retry is recorded.
+            let (s, id) = (s.clone(), id.to_owned());
+            let _ = tokio::spawn(async move { s.revoke(&id).await }).await;
         }
     }
 
@@ -186,11 +250,13 @@ impl SessionStore {
         map.get(id).is_some_and(|e| self.live(e, now))
     }
 
-    pub fn revoke(&self, id: &str) {
+    /// Ends the session; true when this store held it.
+    pub fn revoke(&self, id: &str) -> bool {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+            .remove(id)
+            .is_some()
     }
 
     #[cfg(test)]
