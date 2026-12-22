@@ -101,6 +101,7 @@ const UI: Allowed = &[
     (&Method::PUT, "/ui/*/*"),
     (&Method::DELETE, "/ui/*/*"),
     (&Method::POST, "/ui/dashboards/*/rename"),
+    (&Method::POST, "/ui/sessions/*/touch"),
 ];
 
 /// What an enrolled origin's own token may call: the agent's list plus its tunnel key, which
@@ -363,6 +364,10 @@ mod tests {
             ("POST", "/admin/acme/rewrap"),
             ("POST", "/secrets/rewrap"),
             ("POST", "/ui/dashboards/ops/rename"),
+            ("PUT", "/ui/sessions/abc"),
+            ("GET", "/ui/sessions/abc"),
+            ("DELETE", "/ui/sessions/abc"),
+            ("POST", "/ui/sessions/abc/touch"),
         ] {
             assert_eq!(status(m, p, UI_T).await, StatusCode::OK, "{m} {p}");
         }

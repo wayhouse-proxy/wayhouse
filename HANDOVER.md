@@ -7,11 +7,11 @@ lives in `git log` and [`CHANGELOG.md`](CHANGELOG.md), open work in the
 [GitHub issues](https://github.com/wayhouse-proxy/wayhouse/issues). Write what is true
 *now*; delete what stopped being true instead of appending a dated note.
 
-Last updated: 2026-11-26 (0.4.0 released).
+Last updated: 2026-12-22 (0.5.0 released).
 
 ## Current state
 
-**Released: 0.4.0.** All roadmap phases (0–14) are built, individually verified live, and
+**Released: 0.5.0.** 0.6.0 is in progress. All roadmap phases (0–14) are built, individually verified live, and
 covered by `make check`. "Built" means built and tested, not battle-tested: there are no
 production users yet, so breaking changes are fine until 1.0. Releases are manual tags
 (`vX.Y.Z`, steps in [`RELEASING.md`](.github/RELEASING.md)); release-please only opens the release
@@ -24,7 +24,7 @@ so hosted Actions minutes are free; the cost is wall time and queue waits.
 
 ### Not done / not verified (all tracked in issues)
 
-- Deferred features: vault references (#627), SSO (#618), a steering plugin (#796). Real
+- Open features: vault references (#627), SSO (#618), a steering plugin (#796). Real
   hardware checks (#58), a real-cluster check (#53), v2 design ideas (#65), open design
   questions (#69; cross-instance session failover is assumed **no**, ADR 4).
 - Never verified outside CI: `make deploy-images` / `make deploy-smoke` and the compose

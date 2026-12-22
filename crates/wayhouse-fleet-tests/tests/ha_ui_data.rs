@@ -234,6 +234,63 @@ async fn a_write_on_a_follower_is_readable_on_every_replica() -> Result<()> {
         "the other replica lists the node tags",
     )
     .await?;
+
+    // A console session written on a follower keeps its `?cap=` when forwarded to the leader: with
+    // a cap of 1, a viewer must not evict the admin (a dropped cap would default to 1000 and
+    // accept it), and the admin's session is readable on another replica.
+    let hash = |n: u32| format!("{n:064x}");
+    let session = |role: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        json!({"role": role, "username": "sso:alice", "created": now,
+               "expires": now + 600, "last_seen": now})
+    };
+    let (status, body) = send(
+        &http,
+        reqwest::Method::PUT,
+        writer,
+        &format!("/ui/sessions/{}?cap=1", hash(1)),
+        Some(session("admin")),
+    )
+    .await?;
+    assert_eq!(status, 204, "{body}");
+    let (status, body) = send(
+        &http,
+        reqwest::Method::PUT,
+        writer,
+        &format!("/ui/sessions/{}?cap=1", hash(2)),
+        Some(session("viewer")),
+    )
+    .await?;
+    assert_eq!(status, 409, "the forwarded write kept its cap: {body}");
+    // An invalid session is refused on the follower and never reaches the log.
+    let (status, _) = send(
+        &http,
+        reqwest::Method::PUT,
+        writer,
+        &format!("/ui/sessions/{}", hash(3)),
+        Some(session("root")),
+    )
+    .await?;
+    assert_eq!(status, 422);
+    wait_until(
+        || async {
+            let (s, _) = send(
+                &http,
+                reqwest::Method::GET,
+                reader,
+                &format!("/ui/sessions/{}", hash(1)),
+                None,
+            )
+            .await?;
+            Ok(s == 200)
+        },
+        Duration::from_secs(10),
+        "the other replica reads the session",
+    )
+    .await?;
     drop(procs);
     Ok(())
 }

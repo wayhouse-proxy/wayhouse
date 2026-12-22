@@ -8301,6 +8301,206 @@
         ]
       }
     },
+    "/ui/sessions/{name}": {
+      "delete": {
+        "description": "Removes the session (sign-out or revoke).",
+        "operationId": "sessions_delete",
+        "parameters": [
+          {
+            "description": "SHA-256 of the session id.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such session."
+          }
+        },
+        "summary": "End a console session",
+        "tags": [
+          "Console records"
+        ],
+        "x-wayhouse-tokens": [
+          "ui"
+        ]
+      },
+      "get": {
+        "description": "A browser session of the console, named by the SHA-256 of its id in lowercase hex. Expired sessions read as absent. Used by `wayhouse-ui` with `--session-store controller`.",
+        "operationId": "sessions_get",
+        "parameters": [
+          {
+            "description": "SHA-256 of the session id, 64 lowercase hex digits.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The session: `role`, `username`, `subject`, `created`, `expires`, `last_seen` and opaque `data`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such live session."
+          }
+        },
+        "summary": "Read a console session",
+        "tags": [
+          "Console records"
+        ],
+        "x-wayhouse-tokens": [
+          "ui"
+        ]
+      },
+      "put": {
+        "description": "Stores a session. `cap` (query, default 1000) is the most live sessions to hold: at the cap, expired ones go first, then the oldest of the lowest role; a session that every stored one outranks is refused with `409`.",
+        "operationId": "sessions_put",
+        "parameters": [
+          {
+            "description": "SHA-256 of the session id, 64 lowercase hex digits.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Most live sessions to hold.",
+            "in": "query",
+            "name": "cap",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The store is full of sessions of a higher role, or a cluster member runs an older build."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A malformed body, name or `cap`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The cluster could not take the write."
+          }
+        },
+        "summary": "Start a console session",
+        "tags": [
+          "Console records"
+        ],
+        "x-wayhouse-tokens": [
+          "ui"
+        ]
+      }
+    },
+    "/ui/sessions/{name}/touch": {
+      "post": {
+        "description": "Sets `last_seen` to now on a live session; never backwards, and an expired session is not revived (`404`).",
+        "operationId": "sessions_touch",
+        "parameters": [
+          {
+            "description": "SHA-256 of the session id.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Recorded."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such live session."
+          }
+        },
+        "summary": "Record activity on a console session",
+        "tags": [
+          "Console records"
+        ],
+        "x-wayhouse-tokens": [
+          "ui"
+        ]
+      }
+    },
     "/ui/themes": {
       "get": {
         "description": "Every theme the console has saved, as `{\"items\": [...]}`; each item carries its `name`.",
