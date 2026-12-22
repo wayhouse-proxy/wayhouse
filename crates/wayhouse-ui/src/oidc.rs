@@ -36,6 +36,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::AppState;
 use crate::registry_client::{url_refusal, PublicOnlyResolver};
+
+/// Why a URL may not be fetched, or `None`. Normally https and a public address (names are
+/// judged by the resolver). With the development flag, only a loopback host is allowed, over
+/// http or https, and nothing else: the flag never opens private networks.
+fn endpoint_refusal(url: &openidconnect::url::Url, dev_loopback: bool) -> Option<String> {
+    if dev_loopback {
+        return (!is_loopback(url)).then(|| {
+            "only a loopback address is allowed with --oidc-allow-insecure-loopback".to_string()
+        });
+    }
+    url_refusal(url, false, false).map(|e| e.to_string())
+}
 use crate::role::Role;
 use crate::session::Session;
 
@@ -208,8 +220,8 @@ async fn fetch(
 ) -> Result<HttpResponse, Fetch> {
     let (parts, body) = req.into_parts();
     let url = reqwest::Url::parse(&parts.uri.to_string()).map_err(|e| Fetch(e.to_string()))?;
-    if let Some(why) = url_refusal(&url, allow_loopback, allow_loopback) {
-        return Err(Fetch(why.to_string()));
+    if let Some(why) = endpoint_refusal(&url, allow_loopback) {
+        return Err(Fetch(why));
     }
     let mut resp = http
         .request(parts.method, url)
@@ -349,7 +361,7 @@ impl Oidc {
                 .map(openidconnect::UserInfoUrl::url),
         ];
         for url in endpoints.into_iter().flatten() {
-            if let Some(why) = url_refusal(url, allow, allow) {
+            if let Some(why) = endpoint_refusal(url, allow) {
                 return Err(format!("the provider names an unusable endpoint: {why}"));
             }
         }
@@ -551,10 +563,13 @@ async fn login(
     State(state): State<AppState>,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>,
     headers: HeaderMap,
-    Query(q): Query<LoginQuery>,
+    q: Result<Query<LoginQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Some(oidc) = state.oidc.clone() else {
         return (StatusCode::NOT_FOUND, "SSO is not configured").into_response();
+    };
+    let Ok(Query(q)) = q else {
+        return failure(StatusCode::BAD_REQUEST, "request", None);
     };
     let ip = state.client_ip(peer, &headers);
     if state.login_limiter.check(ip, None).is_err() {
@@ -624,10 +639,13 @@ async fn callback(
     State(state): State<AppState>,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>,
     headers: HeaderMap,
-    Query(q): Query<CallbackQuery>,
+    q: Result<Query<CallbackQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Some(oidc) = state.oidc.clone() else {
         return (StatusCode::NOT_FOUND, "SSO is not configured").into_response();
+    };
+    let Ok(Query(q)) = q else {
+        return failure(StatusCode::BAD_REQUEST, "request", Some(oidc.cookie("", 0)));
     };
     let ip = state.client_ip(peer, &headers);
     // Every outcome below deletes the login cookie: it is single use.
@@ -751,6 +769,13 @@ async fn callback(
     let Some(payload) = payload else {
         return fail(StatusCode::UNAUTHORIZED, "token", "unreadable claims");
     };
+    // The crate leaves `azp` alone; a token issued to another party is not for us.
+    if payload
+        .get("azp")
+        .is_some_and(|a| a.as_str() != Some(oidc.cfg.client_id.as_str()))
+    {
+        return fail(StatusCode::UNAUTHORIZED, "token", "azp is another client");
+    }
     let (role, username) = match oidc.map_claims(&payload, &subject) {
         Ok(x) => x,
         Err(code) => return fail(StatusCode::FORBIDDEN, code, "no mapped group"),
@@ -882,6 +907,31 @@ mod tests {
         let ok = dir.path().join("ok");
         std::fs::write(&ok, [7u8; 32]).unwrap();
         assert_eq!(load_state_keys(&[ok]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn endpoints_must_be_public_and_the_dev_flag_only_adds_loopback() {
+        let u = |s: &str| openidconnect::url::Url::parse(s).unwrap();
+        for bad in [
+            "https://169.254.169.254/jwks",
+            "https://10.0.0.5/token",
+            "http://idp.example.com/x",
+            "https://[::1]/x",
+        ] {
+            assert!(endpoint_refusal(&u(bad), false).is_some(), "{bad}");
+        }
+        assert!(endpoint_refusal(&u("https://idp.example.com/x"), false).is_none());
+        assert!(endpoint_refusal(&u("http://127.0.0.1:9/x"), true).is_none());
+        for bad in [
+            "http://169.254.169.254/x",
+            "https://10.0.0.5/x",
+            "https://idp.example.com/x",
+        ] {
+            assert!(
+                endpoint_refusal(&u(bad), true).is_some(),
+                "{bad} with the dev flag"
+            );
+        }
     }
 
     #[test]

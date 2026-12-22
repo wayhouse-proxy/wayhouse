@@ -268,7 +268,13 @@ struct Args {
 /// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
 fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
     let Some(issuer) = args.oidc_issuer.clone() else {
-        if args.oidc_only || args.oidc_client_id.is_some() || !args.oidc_role_map.is_empty() {
+        if args.oidc_only
+            || args.oidc_client_id.is_some()
+            || args.oidc_public_url.is_some()
+            || args.oidc_client_secret_file.is_some()
+            || !args.oidc_state_key_file.is_empty()
+            || !args.oidc_role_map.is_empty()
+        {
             anyhow::bail!("--oidc-* flags are set but --oidc-issuer is not");
         }
         return Ok(None);

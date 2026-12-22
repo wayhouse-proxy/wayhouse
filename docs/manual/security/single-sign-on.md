@@ -15,7 +15,7 @@ The console can sign people in through your identity provider (Keycloak, Authent
 4. The user's groups decide the role. The highest matching role wins. A user in none of the mapped groups is **refused**, not made a viewer.
 5. The console sets its usual session cookie. The audit name is `sso:<name>`, so an SSO user `alice` never looks like a local user `alice`.
 
-Every failure shows one generic page with a short code. The reason is only in the console's log.
+Every failure shows one generic page with a short code (a callback with a malformed query is a plain `400`). The reason is only in the console's log.
 
 ## Set it up
 
@@ -47,13 +47,13 @@ The provider must put the user's groups into the ID token (a `groups` claim by d
 | `--oidc-clock-skew-secs`         | Clock difference to the provider that is tolerated. Default 60, at most 300.                                                                                                         |
 | `--oidc-state-key-file`          | File with 32 or more random bytes that seals the sign-in cookie. Give every UI instance the same file. Repeat the flag while rotating: the first file seals, all of them open.       |
 | `--oidc-only`                    | Run with single sign-on as the only login. See below.                                                                                                                                |
-| `--oidc-allow-insecure-loopback` | Accept an `http://` issuer on a loopback address. For trying it out on one machine; never for production.                                                                            |
+| `--oidc-allow-insecure-loopback` | Accept an `http://` issuer on a loopback address, and then only loopback addresses for every request to the provider. For trying it out on one machine; never for production.        |
 
 Without `--oidc-state-key-file` the console uses a random key per process. That is fine for one UI instance; with several, a login started on one cannot be finished on another.
 
 ## Keep a way back in
 
-If the provider is down or the group map is wrong, nobody could sign in. So the console refuses to start with single sign-on and **no** local login unless you pass `--oidc-only`. Keep `--users-file` or `--ui-password-file` as the break-glass login: it stays on the login page next to the SSO button, and every use is logged at warning level. With `--oidc-only` the password route is switched off; to recover, restart the UI with a users file.
+If the provider is down or the group map is wrong, nobody could sign in. So the console refuses to start with single sign-on and **no** local login unless you pass `--oidc-only`. Keep `--users-file` or `--ui-password-file` as the break-glass login: it stays on the login page next to the SSO button, and every use is logged at warning level. With `--oidc-only` and no users file or password file, the password route is switched off; to recover, restart the UI with a users file. If you do keep a users file or password with `--oidc-only`, password login stays available.
 
 The first request after start asks the provider for its configuration. The console starts either way. Until the provider answers, **Sign in with SSO** answers `503` and password login keeps working. The provider's signing keys are fetched again every hour, and once when a token names a key the console does not know (at most every five minutes), so a key rotation at the provider needs no restart.
 

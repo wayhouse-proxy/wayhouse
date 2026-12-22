@@ -54,6 +54,10 @@ struct Idp {
     jwks: Mutex<Vec<Value>>,
     codes: Mutex<HashMap<String, Spec>>,
     discovery_hits: AtomicUsize,
+    /// Endpoints the discovery document names instead of its own.
+    jwks_uri: Mutex<Option<String>>,
+    token_uri: Mutex<Option<String>>,
+    big_jwks: std::sync::atomic::AtomicBool,
     token_calls: Mutex<Vec<(HeaderMap, HashMap<String, String>)>>,
 }
 
@@ -114,13 +118,17 @@ async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
     let u = idp.url.lock().unwrap().clone();
     Json(json!({
         "issuer": u, "authorization_endpoint": format!("{u}/authorize"),
-        "token_endpoint": format!("{u}/token"), "jwks_uri": format!("{u}/jwks"),
+        "token_endpoint": idp.token_uri.lock().unwrap().clone().unwrap_or(format!("{u}/token")),
+        "jwks_uri": idp.jwks_uri.lock().unwrap().clone().unwrap_or(format!("{u}/jwks")),
         "response_types_supported": ["code"], "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA", "RS256"],
     }))
 }
 
 async fn jwks(State(idp): State<Arc<Idp>>) -> Json<Value> {
+    if idp.big_jwks.load(Ordering::SeqCst) {
+        return Json(json!({ "keys": [], "padding": "x".repeat(2 << 20) }));
+    }
     Json(json!({ "keys": *idp.jwks.lock().unwrap() }))
 }
 
@@ -177,6 +185,9 @@ async fn start_idp() -> Arc<Idp> {
         jwks: Mutex::new(keys),
         codes: Mutex::default(),
         discovery_hits: AtomicUsize::new(0),
+        jwks_uri: Mutex::default(),
+        token_uri: Mutex::default(),
+        big_jwks: std::sync::atomic::AtomicBool::new(false),
         token_calls: Mutex::default(),
     });
     let app = Router::new()
@@ -887,4 +898,85 @@ async fn status_tells_the_login_page_whether_sso_is_on() {
     assert_eq!(body_text(only).await, r#"{"enabled":true,"local":false}"#);
     let gone = get_path(&router(AppState::new(None)), "/ui/oidc/login", None).await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn endpoints_in_the_discovery_document_are_checked_too() {
+    for which in ["jwks", "token"] {
+        let idp = start_idp().await;
+        let bad = Some("http://169.254.169.254/x".to_string());
+        if which == "jwks" {
+            *idp.jwks_uri.lock().unwrap() = bad;
+        } else {
+            *idp.token_uri.lock().unwrap() = bad;
+        }
+        let app = app(&idp);
+        let resp = get_path(&app, "/ui/oidc/login", None).await;
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "{which}");
+    }
+}
+
+#[tokio::test]
+async fn an_oversize_provider_answer_is_cut_off() {
+    let idp = start_idp().await;
+    idp.big_jwks.store(true, Ordering::SeqCst);
+    let app = app(&idp);
+    assert_eq!(
+        get_path(&app, "/ui/oidc/login", None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn a_callback_naming_another_issuer_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let state = &login.params["state"];
+    let resp = get_path(
+        &app,
+        &format!("/ui/oidc/callback?code=c1&state={state}&iss=https%3A%2F%2Fevil.example"),
+        Some(&login.cookie),
+    )
+    .await;
+    assert_refused(&resp, StatusCode::BAD_REQUEST);
+    assert!(idp.token_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_token_for_another_authorized_party_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["aud"] = json!([CLIENT_ID]);
+        c["azp"] = json!("someone-else");
+    })
+    .await;
+    assert_refused(&resp, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_malformed_callback_query_gets_the_generic_page_and_drops_the_cookie() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    let resp = get_path(
+        &app,
+        "/ui/oidc/callback?state=a&state=b",
+        Some(&login.cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookies(&resp)
+        .iter()
+        .any(|c| c.starts_with("wayhouse_oidc=;")));
+    assert!(body_text(resp).await.contains("Sign-in failed"));
 }
