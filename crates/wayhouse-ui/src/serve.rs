@@ -370,8 +370,11 @@ fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Vec<crate::oidc:
             || args.oidc_client_secret_file.is_some()
             || !args.oidc_role_map.is_empty()
             || args.oidc_allow_file.is_some()
+            || args.oidc_scopes != ["profile", "email"]
+            || args.oidc_groups_claim != "groups"
+            || args.oidc_display_claim != "preferred_username"
         {
-            anyhow::bail!("with --oidc-providers-file, set the client, role map and allow-file per provider in that file");
+            anyhow::bail!("with --oidc-providers-file, set the client, scopes, claims, role map and allow-file per provider in that file");
         }
         for e in crate::oidc_providers::load(path)? {
             let mut cfg = shared(Some(e.name.clone()), e.issuer)?;
@@ -651,6 +654,26 @@ mod tests {
     }
 
     const TWO: &str = "providers:\n  - {name: corp, issuer: 'https://a.example', client_id: c, role_map: ['admin=g']}\n  - {name: partner, issuer: 'https://b.example', client_id: d, role_map: ['viewer=h']}\n";
+
+    #[test]
+    fn provider_settings_on_the_command_line_are_refused_with_a_providers_file() {
+        let (_d, f) = providers_file(TWO);
+        for flag in [
+            ["--oidc-groups-claim", "roles"],
+            ["--oidc-scopes", "openid"],
+            ["--oidc-display-claim", "email"],
+        ] {
+            let a = args(&[
+                "--oidc-providers-file",
+                &f,
+                "--oidc-public-url",
+                "https://ui.example",
+                flag[0],
+                flag[1],
+            ]);
+            assert!(build_oidc(&a, true).is_err(), "{flag:?}");
+        }
+    }
 
     #[test]
     fn a_providers_file_builds_one_named_provider_each() {
