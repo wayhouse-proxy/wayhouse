@@ -8,7 +8,7 @@
 //! refused at start, leaves the last good value in place.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::rotating::RotatingSecret;
@@ -19,6 +19,10 @@ const INTERVAL: Duration = Duration::from_secs(60);
 
 /// How many intervals the old value is still sent after a change.
 pub const WINDOW: u32 = 5;
+
+/// A check may compare with another watched token, so checking and switching happen under one
+/// lock: two tokens that must differ cannot both move to the same value.
+static SWITCH: Mutex<()> = Mutex::new(());
 
 /// Counts reads that left the last value in place. Label `name`.
 pub const REFRESH_FAILURES: &str = "wayhouse_secret_refresh_failures_total";
@@ -42,6 +46,10 @@ pub fn watch(
         })
         .transpose()?
         .unwrap_or(INTERVAL);
+    // The admin API of a proxy takes the old token for 600 s, which a slower poll could outlast.
+    if interval > INTERVAL {
+        return Err("WAYHOUSE_SECRET_REFRESH_SEC must be at most 60".to_string());
+    }
     start(name, source, interval, check).map(Some)
 }
 
@@ -53,7 +61,8 @@ fn start(
 ) -> Result<Arc<RotatingSecret>, String> {
     let value = source.read(name)?;
     check(&value)?;
-    let follow = matches!(source, Source::File(_));
+    // A pipe or device can be read once; reading it again would block a worker for good.
+    let follow = matches!(&source, Source::File(path) if path.is_file());
     let mut watcher = Watcher::new(name, source, &value, interval, check);
     let secret = watcher.secret.clone();
     if follow {
@@ -93,6 +102,9 @@ impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
     }
 
     fn poll(&mut self) {
+        if matches!(&self.source, Source::File(path) if !path.is_file()) {
+            return self.fail("not a regular file");
+        }
         let value = match self.source.read(self.name) {
             Ok(v) => v,
             Err(e) => return self.fail(&e),
@@ -102,7 +114,9 @@ impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
             self.failing = false;
             return;
         }
+        let switch = SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = (self.check)(&value) {
+            drop(switch);
             return self.fail(&e);
         }
         self.failing = false;
@@ -216,6 +230,77 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pipe_is_read_once_and_never_again() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("p");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&f)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let writer = f.clone();
+        std::thread::spawn(move || std::fs::write(writer, OLD).unwrap());
+        let live = start(
+            "auth-token",
+            Source::File(f),
+            Duration::from_millis(5),
+            |_| Ok(()),
+        )
+        .unwrap();
+        // A second read would block this single-threaded runtime for good.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(live.accepts(OLD));
+    }
+
+    /// Two tokens that must differ, both changed to the same value at once.
+    #[test]
+    fn two_watchers_cannot_both_take_a_value_the_other_refuses() {
+        let d = tempfile::tempdir().unwrap();
+        for round in 0..500 {
+            let files = [d.path().join("a"), d.path().join("b")];
+            std::fs::write(&files[0], OLD).unwrap();
+            std::fs::write(&files[1], "other-token-0123456789").unwrap();
+            let secrets: [_; 2] = std::array::from_fn(|i| {
+                Arc::new(RotatingSecret::new(
+                    &std::fs::read_to_string(&files[i]).unwrap(),
+                ))
+            });
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                for i in 0..2 {
+                    let (files, secrets, barrier) = (&files, &secrets, &barrier);
+                    scope.spawn(move || {
+                        let other = secrets[1 - i].clone();
+                        let mut w = Watcher::new(
+                            "t",
+                            Source::File(files[i].clone()),
+                            &secrets[i].signing(),
+                            Duration::from_secs(60),
+                            move |v| {
+                                if other.accepts(v) {
+                                    return Err("same".into());
+                                }
+                                std::thread::yield_now();
+                                Ok(())
+                            },
+                        );
+                        w.secret = secrets[i].clone();
+                        w.pending = Some(NEW.to_owned());
+                        std::fs::write(&files[i], NEW).unwrap();
+                        barrier.wait();
+                        w.poll();
+                    });
+                }
+            });
+            assert!(
+                !(secrets[0].is_current(NEW) && secrets[1].is_current(NEW)),
+                "round {round}"
+            );
+        }
     }
 
     #[test]

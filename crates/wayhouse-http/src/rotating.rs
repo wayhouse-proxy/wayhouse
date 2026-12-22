@@ -75,7 +75,8 @@ impl RotatingSecret {
         self.accepted_at(Instant::now())
     }
 
-    fn accepted_at(&self, now: Instant) -> Vec<Arc<str>> {
+    #[doc(hidden)]
+    pub fn accepted_at(&self, now: Instant) -> Vec<Arc<str>> {
         let s = self.0.read().unwrap_or_else(PoisonError::into_inner);
         let mut v = vec![s.current.clone()];
         if let Some((old, _, accept_until)) = &s.previous {

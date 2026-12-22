@@ -191,7 +191,9 @@ impl SecretSource {
 }
 
 /// How long a rotated gossip key is signed with next to its replacement (and accepted for twice
-/// that), and how long the old admin token is still accepted. HA replicas reload at different
+/// that). The old admin token is accepted for twice as long too: a client that watches its token
+/// file (the aggregator) notices a change up to two polls late and then still sends the old one
+/// for a full window. HA replicas reload at different
 /// moments, so for this long a replica that has not reloaded yet can still talk to one that has.
 /// Restart the process to drop the old value at once.
 pub const OVERLAP: std::time::Duration = std::time::Duration::from_secs(300);
@@ -266,8 +268,8 @@ impl Live {
         let token = crate::admin_token(cfg).ok().flatten();
         match (&self.admin, token) {
             (Some(live), Some(token)) => {
-                if live.rotate(&token, OVERLAP, OVERLAP) {
-                    tracing::info!(source = source_desc, overlap_sec = overlap, "settings.admin.auth_token rotated; the previous token keeps working for the overlap window");
+                if live.rotate(&token, OVERLAP, OVERLAP * 2) {
+                    tracing::info!(source = source_desc, accept_sec = overlap * 2, "settings.admin.auth_token rotated; the previous token keeps working for a while");
                 }
             }
             (None, Some(_)) => tracing::warn!(

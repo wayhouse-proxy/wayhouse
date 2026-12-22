@@ -43,9 +43,6 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     auth_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--auth-token-file`, `$CREDENTIALS_DIRECTORY/auth-token` or `$WAYHOUSE_AUTH_TOKEN`;
-    /// never a command-line value.
-
     /// Bearer token `POST /ingest` accepts instead of `--auth-token`, at least
     /// 16 bytes, so the proxies that push telemetry do not hold a credential
     /// that also unlocks `/fleet/*` (including drain and backend edits). It
@@ -53,9 +50,6 @@ struct Args {
     /// Required whenever `--auth-token` is set, and must differ from it.
     #[arg(long, value_name = "PATH")]
     ingest_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--ingest-token-file`, `$CREDENTIALS_DIRECTORY/ingest-token` or `$WAYHOUSE_INGEST_TOKEN`;
-    /// never a command-line value.
 
     /// Which `admin_url` hosts an ingested push may report (the fan-out calls
     /// them with `--instance-token`): an IP/CIDR (`10.0.0.0/8`), a hostname, or
@@ -71,9 +65,6 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     metrics_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--metrics-token-file`, `$CREDENTIALS_DIRECTORY/metrics-token` or `$WAYHOUSE_METRICS_TOKEN`;
-    /// never a command-line value.
-
     /// Allow a non-loopback `--listen` with no `--auth-token`. Only for
     /// deployments where the network boundary is the sole access control.
     #[arg(long)]
@@ -85,9 +76,6 @@ struct Args {
     /// aggregator, this one is what it presents going out.
     #[arg(long, value_name = "PATH")]
     instance_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--instance-token-file`, `$CREDENTIALS_DIRECTORY/instance-token` or `$WAYHOUSE_INSTANCE_TOKEN`;
-    /// never a command-line value.
 
     /// Parent aggregator's base URL — when set, this tier also pushes its
     /// own merged view up to it (phase 12 slice 2, see `docs/10` "Fleet
@@ -112,9 +100,6 @@ struct Args {
     /// Bearer token this tier presents pushing to `--parent-url`.
     #[arg(long, value_name = "PATH")]
     parent_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--parent-token-file`, `$CREDENTIALS_DIRECTORY/parent-token` or `$WAYHOUSE_PARENT_TOKEN`;
-    /// never a command-line value.
 
     /// How often this tier pushes its merged view to `--parent-url`.
     #[arg(long, default_value_t = 10)]
