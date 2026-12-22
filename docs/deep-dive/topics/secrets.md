@@ -21,6 +21,8 @@ A proxy needs a few secrets: the admin bearer token, the gossip pre-shared key, 
 2. `$CREDENTIALS_DIRECTORY/<name>`, which is what systemd's `LoadCredential=` provides,
 3. the environment variable `WAYHOUSE_<NAME>`, with `-` turned into `_`.
 
+The file named by `--<name>-file` may also be a `vault://<mount>/<path>#<field>` reference to a KV version 2 secret. `live_secret` follows files and references while the process runs and hands the value on through a `RotatingSecret`, so the old one keeps working for a window. Only the aggregator does this so far; see [Tokens and secrets](../../manual/security/secrets-and-tokens.md).
+
 A trailing newline in a file is dropped. An empty secret is an error and never "no secret": a mis-mounted file must not quietly turn authentication off. There is deliberately no `--token <value>` form for the same reason as the first rule above.
 
 ## References in config
@@ -83,4 +85,6 @@ What the destination echoes back is the other half of the problem. A server may 
 - `crates/wayhouse/src/secrets.rs`: the proxy resolving referenced secrets from the controller.
 - `crates/wayhouse/src/secret_store.rs`: the proxy local store and the one shot commands.
 - `crates/wayhouse-http/src/secret_arg.rs`: file, credentials directory and environment lookup.
+- `crates/wayhouse-http/src/live_secret.rs`: following a token while the process runs.
+- `crates/wayhouse-http/src/vault.rs`: the KV version 2 client and its login.
 - `crates/wayhouse-plugin-host/src/secret.rs`: `SecretSource` and the `Scrubber`.

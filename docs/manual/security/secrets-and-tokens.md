@@ -47,7 +47,7 @@ wayhouse-aggregator --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token
 | `vault-token`                         | The login token, or                                                   |
 | `vault-role-id` and `vault-secret-id` | an AppRole login, at the default `approle` mount.                     |
 
-The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE` (and so on), a systemd credential of that name, or `WAYHOUSE_VAULT_TOKEN`. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself.
+The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE` (and so on), a systemd credential of that name, or the variable itself: `WAYHOUSE_VAULT_TOKEN`, `WAYHOUSE_VAULT_ROLE_ID` or `WAYHOUSE_VAULT_SECRET_ID`. `wayhouse-control` accepts the `WAYHOUSE_VAULT_` variables, although it refuses other tokens from the environment. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself.
 
 A reference is followed like a file: a new version of the secret takes over as described above. If the server cannot be reached at start, the program does not start. Later, it keeps the last value. The server must speak TLS 1.3, and redirects are not followed, so point the address at a server that forwards to the active node (the default).
 
