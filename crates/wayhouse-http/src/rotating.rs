@@ -5,8 +5,9 @@
 //! value is *signed with* for one period and *accepted* for another, set per call: a secret
 //! that peers sign with (the gossip key) accepts the old value for twice as long as it signs
 //! with it, because a replica that reloads late still signs with the old value after an early
-//! one has switched. A secret nobody signs with (the admin token) accepts it for just the
-//! overlap. After that only the new value is accepted. Restarting drops the old value at once.
+//! one has switched. The admin token is accepted for twice the overlap too, because a client that
+//! watches its token file switches late. After that only the new value is accepted. Restarting
+//! drops the old value at once.
 
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
