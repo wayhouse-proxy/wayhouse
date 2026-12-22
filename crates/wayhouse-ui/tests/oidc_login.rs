@@ -13,6 +13,7 @@ use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair, RSA_PKCS1_SHA256};
 use axum::body::Body;
 use axum::extract::{Form, State};
 use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -26,6 +27,7 @@ use wayhouse_ui::role::Role;
 
 const CLIENT_ID: &str = "wayhouse-ui";
 const CLIENT_SECRET: &str = "the-shared-client-value";
+const ACCESS_TOKEN: &str = "at-9f3c7e51-distinct-access-token";
 const PUBLIC_URL: &str = "http://localhost:9903";
 
 #[derive(Clone)]
@@ -67,6 +69,8 @@ struct Idp {
     end_session: Mutex<Option<String>>,
     /// The last ID token this provider issued.
     last_id_token: Mutex<String>,
+    /// While set, the discovery document answers 500 (the provider is down).
+    down: std::sync::atomic::AtomicBool,
 }
 
 fn jwk_ed(kid: &str, kp: &Ed25519KeyPair) -> Value {
@@ -121,8 +125,11 @@ impl Idp {
     }
 }
 
-async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
+async fn discovery(State(idp): State<Arc<Idp>>) -> Response {
     idp.discovery_hits.fetch_add(1, Ordering::SeqCst);
+    if idp.down.load(Ordering::SeqCst) {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let u = idp.url.lock().unwrap().clone();
     Json(json!({
         "issuer": u, "authorization_endpoint": format!("{u}/authorize"),
@@ -135,6 +142,17 @@ async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
             idp.userinfo_uri.lock().unwrap().clone().unwrap_or(format!("{u}/userinfo"))
         }),
     }))
+    .into_response()
+}
+
+/// A token endpoint that only redirects to the real one.
+async fn token_moved(State(idp): State<Arc<Idp>>) -> Response {
+    let u = idp.url.lock().unwrap().clone();
+    Response::builder()
+        .status(StatusCode::TEMPORARY_REDIRECT)
+        .header(header::LOCATION, format!("{u}/token"))
+        .body(Body::empty())
+        .unwrap()
 }
 
 async fn userinfo(State(idp): State<Arc<Idp>>, headers: HeaderMap) -> Response {
@@ -185,7 +203,7 @@ async fn token(
     idp.last_id_token.lock().unwrap().clone_from(&id_token);
     (
         StatusCode::OK,
-        Json(json!({"access_token":"at","token_type":"Bearer","id_token": id_token})),
+        Json(json!({"access_token":ACCESS_TOKEN,"token_type":"Bearer","id_token": id_token})),
     )
 }
 
@@ -218,11 +236,13 @@ async fn start_idp() -> Arc<Idp> {
         userinfo_calls: Mutex::default(),
         end_session: Mutex::default(),
         last_id_token: Mutex::default(),
+        down: std::sync::atomic::AtomicBool::new(false),
     });
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/jwks", get(jwks))
         .route("/token", post(token))
+        .route("/token-moved", post(token_moved))
         .route("/userinfo", get(userinfo))
         .with_state(idp.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1270,7 +1290,7 @@ async fn groups_missing_from_the_token_are_read_from_userinfo() {
     assert_eq!(calls.len(), 1);
     assert_eq!(
         calls[0][header::AUTHORIZATION],
-        "Bearer at",
+        "Bearer at-9f3c7e51-distinct-access-token",
         "the access token, nothing else"
     );
 }
@@ -1903,29 +1923,155 @@ async fn no_secret_token_or_code_reaches_the_log_or_a_page() {
     }
     let r = sign_in(&app, &idp, Alg::Ed, "unknown-kid", |_| {}).await;
     seen.push(body_text(r).await);
+    // A code the provider rejects, sent with the right state, so the exchange really happens.
     let login = begin(&app, "/ui/oidc/login").await;
-    let r = callback(&app, &login, "secret-looking-code-123", "x").await;
+    let state = login.params["state"].clone();
+    let r = callback(&app, &login, "secret-looking-code-123", &state).await;
     seen.push(body_text(r).await);
 
     let log = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
     assert!(!log.is_empty(), "something was logged");
-    let code = &login.params["code_challenge"];
-    for (what, needle) in [
-        ("client secret", CLIENT_SECRET),
-        ("ID token", jwt.as_str()),
-        ("ID token body", jwt.split('.').nth(1).unwrap()),
-        ("access token", "\"at\""),
-        ("code", "secret-looking-code-123"),
+    // What went to the token endpoint: the codes, the PKCE verifiers and the client login.
+    let mut needles: Vec<(String, String)> = vec![
+        ("client secret".into(), CLIENT_SECRET.into()),
+        ("ID token".into(), jwt.clone()),
         (
-            "session cookie",
-            cookie.trim_start_matches("wayhouse_ui_session="),
+            "ID token body".into(),
+            jwt.split('.').nth(1).unwrap().into(),
         ),
-        ("code challenge", code.as_str()),
-        ("password", "local-break-glass"),
-    ] {
-        assert!(!log.contains(needle), "{what} is in the log:\n{log}");
-        for page in &seen {
-            assert!(!page.contains(needle), "{what} is in a page");
+        ("access token".into(), ACCESS_TOKEN.into()),
+        ("code".into(), "secret-looking-code-123".into()),
+        (
+            "session cookie".into(),
+            cookie.trim_start_matches("wayhouse_ui_session=").into(),
+        ),
+        ("password".into(), "local-break-glass".into()),
+        (
+            "code challenge".into(),
+            login.params["code_challenge"].clone(),
+        ),
+        ("nonce".into(), login.params["nonce"].clone()),
+    ];
+    {
+        let calls = idp.token_calls.lock().unwrap();
+        assert!(calls.len() >= 3, "the exchanges happened");
+        for (headers, form) in calls.iter() {
+            for k in ["code", "code_verifier"] {
+                needles.push((format!("token request {k}"), form[k].clone()));
+            }
+            let auth = headers
+                .get(header::AUTHORIZATION)
+                .expect("the client logs in to the token endpoint")
+                .to_str()
+                .unwrap();
+            needles.push(("client login header".into(), auth.into()));
+            needles.push((
+                "client login (base64)".into(),
+                auth.trim_start_matches("Basic ").into(),
+            ));
         }
     }
+    for (what, needle) in &needles {
+        assert!(!needle.is_empty(), "{what} is empty");
+        assert!(
+            !log.contains(needle.as_str()),
+            "{what} is in the log:\n{log}"
+        );
+        for page in &seen {
+            assert!(!page.contains(needle.as_str()), "{what} is in a page");
+        }
+    }
+}
+
+// ---- tests behind the T4, T5 and T18 rows -------------------------------------------------
+
+#[tokio::test]
+async fn the_last_good_provider_settings_keep_working_while_it_is_down() {
+    // T4: a provider that stops answering does not lock out the sign-ins its keys can verify.
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let oidc = Oidc::new(config(&issuer)).with_refresh_gap(Duration::from_millis(100));
+    let app = router(
+        AppState::new(Some("x".into()))
+            .with_login_limits(roomy())
+            .with_oidc(oidc, false),
+    );
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    idp.down.store(true, Ordering::SeqCst);
+    // A token naming an unknown key forces a refresh, which fails: the old copy is used, so this
+    // is a refused token (401), not "provider unavailable" (503), and a good token still works.
+    assert_refused(
+        &sign_in(&app, &idp, Alg::Ed, "new-key", |_| {}).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert!(
+        idp.discovery_hits.load(Ordering::SeqCst) >= 2,
+        "a refresh was tried"
+    );
+}
+
+fn roomy() -> wayhouse_ui::login_limit::LoginLimits {
+    wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_provider_endpoint_that_only_redirects_is_not_followed() {
+    // T5: the token endpoint answers 307 to the real one (a loopback address the dev flag would
+    // allow). Following redirects would make this sign-in work; the console refuses it.
+    let idp = start_idp().await;
+    let moved = format!("{}/token-moved", idp.url.lock().unwrap());
+    *idp.token_uri.lock().unwrap() = Some(moved);
+    let app = app_roomy(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    assert!(
+        !set_cookies(&resp)
+            .iter()
+            .any(|c| c.starts_with("wayhouse_ui_session=")),
+        "no session through a redirect"
+    );
+    assert!(
+        idp.token_calls.lock().unwrap().is_empty(),
+        "the real endpoint was never reached"
+    );
+}
+
+#[tokio::test]
+async fn a_private_issuer_is_never_connected_to() {
+    // T5: the refusal is made before any connection, so the "provider" sees nothing.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut cfg = config(&format!("https://{}", listener.local_addr().unwrap()));
+    cfg.allow_insecure_loopback = false;
+    let app = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    assert_eq!(
+        get_path(&app, "/ui/oidc/login", None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let seen = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
+    assert!(seen.is_err(), "something connected to the private address");
+}
+
+#[tokio::test]
+async fn clock_skew_is_capped_whatever_is_configured() {
+    // T18: even with a one hour setting, only five minutes of skew are forgiven.
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let mut cfg = config(&issuer);
+    cfg.clock_skew = Duration::from_secs(3600);
+    let app = router(
+        AppState::new(Some("x".into()))
+            .with_login_limits(roomy())
+            .with_oidc(Oidc::new(cfg), false),
+    );
+    let late = sign_in(&app, &idp, Alg::Ed, "k1", |c| c["exp"] = json!(now() - 240)).await;
+    assert_signed_in(&late);
+    let too_late = sign_in(&app, &idp, Alg::Ed, "k1", |c| c["exp"] = json!(now() - 600)).await;
+    assert_refused(&too_late, StatusCode::UNAUTHORIZED);
 }

@@ -391,8 +391,12 @@ impl Oidc {
         if let (Some(meta), Some(age)) = (&g.meta, age) {
             let fresh = age < REFRESH_AFTER && !force;
             let too_soon = since_attempt.is_some_and(|s| s < self.refresh_gap);
-            if fresh || too_soon {
+            // The last good copy is never served past STALE_LIMIT, not even between attempts.
+            if fresh || (too_soon && age < STALE_LIMIT) {
                 return Ok(meta.clone());
+            }
+            if too_soon {
+                return Err(());
             }
         } else if since_attempt.is_some_and(|s| s < RETRY_GAP) {
             return Err(());
@@ -1172,6 +1176,35 @@ mod tests {
             state_keys: vec![],
             allow_file: None,
         }
+    }
+
+    #[tokio::test]
+    async fn the_last_good_copy_is_not_served_past_the_stale_limit() {
+        let meta: CoreProviderMetadata = serde_json::from_value(serde_json::json!({
+            "issuer": "https://idp.invalid",
+            "authorization_endpoint": "https://idp.invalid/auth",
+            "jwks_uri": "https://idp.invalid/jwks",
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["EdDSA"],
+        }))
+        .unwrap();
+        let o = Oidc::new(cfg()).with_refresh_gap(Duration::from_secs(300));
+        let now = Instant::now();
+        let day = |extra: u64| now.checked_sub(STALE_LIMIT + Duration::from_secs(extra));
+        let (Some(old), Some(just_tried)) = (day(60), now.checked_sub(Duration::from_secs(5)))
+        else {
+            return; // the clock is too young to look back a day
+        };
+        {
+            let mut g = o.loaded.lock().await;
+            g.meta = Some(std::sync::Arc::new(meta));
+            g.loaded_at = Some(old);
+            g.last_attempt = Some(just_tried);
+        }
+        // A refresh was tried five seconds ago (so "too soon" for another), and the copy is over a
+        // day old: it is not served, the sign-in sees the provider as unavailable.
+        assert!(o.metadata(false).await.is_err());
     }
 
     #[test]
