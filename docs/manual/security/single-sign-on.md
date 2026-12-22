@@ -74,14 +74,15 @@ providers:
       role_map: [viewer=guests]
 ```
 
-`--oidc-public-url`, `--oidc-state-key-file`, `--oidc-session-max-age-secs`, `--oidc-clock-skew-secs` and `--oidc-only` stay flags and apply to all of them. The client, role map and allow-file are set per provider, and a client secret is only ever read from its own file, so one provider never sees another's. The flags `--oidc-client-id`, `--oidc-client-secret-file`, `--oidc-role-map` and `--oidc-allow-file` are refused next to the file.
+`--oidc-public-url`, `--oidc-state-key-file`, `--oidc-session-max-age-secs`, `--oidc-clock-skew-secs` and `--oidc-only` stay flags and apply to all of them. The client, role map and allow-file are set per provider, and a client secret is only ever read from its own file, so one provider never sees another's. The flags `--oidc-client-id`, `--oidc-client-secret-file`, `--oidc-role-map` and `--oidc-allow-file`, and a non-default `--oidc-scopes`, `--oidc-groups-claim` or `--oidc-display-claim`, are refused next to the file: set them per provider in it.
 
-- The login page shows one button per provider, and each provider has its own redirect URI to register: `https://<console-host>/ui/oidc/<name>/callback`.
+- The login page shows one button per provider, and each provider has its own redirect URI to register: `https://<console-host>/ui/oidc/<name>/callback`. Register exactly that address for each provider, with no wildcard; a provider that accepts patterns would let another path receive the code.
 - The user's audit name is `sso:<name>:<user>`, so equal user names at two providers never collide in the audit log. The identity is the provider plus the subject.
 - The sign-in cookie records which provider the login started at. A callback that arrives at another provider is refused and no code is sent anywhere, so a code or token from one provider can never be redeemed at another (the OAuth "mix-up" attack).
 - Each provider has its own discovery, key set and role map. One provider being down does not affect the others.
 - Every configured provider is trusted to say who is an admin if its own role map allows it. Map only the groups you mean to, and give a less trusted provider no `admin` entry at all.
 - `SIGHUP` re-reads every provider's allow-file.
+- An allow-file belongs to one provider. Give each provider its own, or use `iss` plus `sub` entries, which name the provider's issuer and so can never match a person at another one.
 
 ## Only let listed people in
 

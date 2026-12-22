@@ -401,7 +401,7 @@ impl Oidc {
                 Ok(meta)
             }
             Err(e) => {
-                tracing::warn!(error = %e, "OIDC discovery failed");
+                tracing::warn!(provider = self.cfg.name.as_deref().unwrap_or(""), error = %e, "OIDC discovery failed");
                 match (&g.meta, age) {
                     (Some(meta), Some(age)) if age < STALE_LIMIT => Ok(meta.clone()),
                     _ => Err(()),
@@ -864,7 +864,12 @@ async fn callback(
     let fail = |status, code: &str, why: &str| {
         // A failed callback costs a second token, so guessing is slower than signing in.
         let _ = state.login_limiter.check(ip, None);
-        tracing::warn!(code, why, "SSO sign-in refused");
+        tracing::warn!(
+            provider = oidc.cfg.name.as_deref().unwrap_or(""),
+            code,
+            why,
+            "SSO sign-in refused"
+        );
         failure(status, code, clear.clone())
     };
 
