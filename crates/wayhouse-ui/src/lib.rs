@@ -36,6 +36,7 @@ pub mod fleet_feed;
 pub mod login_limit;
 pub mod oidc;
 pub mod oidc_allow;
+pub mod oidc_providers;
 pub mod openapi;
 mod openapi_paths;
 pub mod origin_guard;

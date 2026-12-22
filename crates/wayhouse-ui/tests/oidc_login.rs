@@ -224,6 +224,7 @@ async fn start_idp() -> Arc<Idp> {
 
 fn config(issuer: &str) -> OidcConfig {
     OidcConfig {
+        name: None,
         issuer: issuer.to_string(),
         client_id: CLIENT_ID.into(),
         client_secret: Some(CLIENT_SECRET.into()),
@@ -1030,7 +1031,7 @@ fn app_with_allow(idp: &Idp, yaml: &str) -> (Router, tempfile::TempDir, Arc<Oidc
     let oidc = Oidc::new(cfg);
     oidc.reload_allow().unwrap();
     let state = AppState::new(Some("x".into())).with_oidc(oidc, false);
-    let oidc = state.oidc.clone().unwrap();
+    let oidc = state.oidc[0].clone();
     (router(state), dir, oidc)
 }
 
