@@ -1792,3 +1792,140 @@ async fn a_large_id_token_is_not_sent_as_a_hint() {
     assert!(!q.contains_key("id_token_hint"));
     assert_eq!(q["client_id"], CLIENT_ID);
 }
+
+// ---- negative tests for the threat list (T7, T13, T15) ------------------------------------
+
+#[tokio::test]
+async fn odd_group_claims_give_no_role() {
+    // T7: a number, an object, nulls, an "overage" pointer and a missing claim are all
+    // default deny; only strings in an array (or one space-separated string) count.
+    let idp = start_idp().await;
+    let app = app_roomy(&idp);
+    for (what, groups) in [
+        ("number", json!(7)),
+        ("object", json!({"a": "wayhouse-admins"})),
+        ("non-strings", json!([1, null, true])),
+        ("bool", json!(true)),
+        ("null", Value::Null),
+    ] {
+        let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| c["groups"] = groups).await;
+        assert_refused(&resp, StatusCode::FORBIDDEN);
+        assert!(!what.is_empty());
+    }
+    let overage = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("groups");
+        c["_claim_names"] = json!({"groups": "src1"});
+    })
+    .await;
+    assert_refused(&overage, StatusCode::FORBIDDEN);
+    // Strings among other junk still count.
+    let mixed = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["groups"] = json!([1, "wayhouse-admins", null]);
+    })
+    .await;
+    assert_signed_in(&mixed);
+}
+
+#[tokio::test]
+async fn the_exchange_ceiling_holds_across_clients() {
+    // T13: whoever asks, at most 60 code exchanges a minute reach the provider.
+    let idp = start_idp().await;
+    let app = app_roomy(&idp);
+    let mut last = StatusCode::OK;
+    for _ in 0..70 {
+        let login = begin(&app, "/ui/oidc/login").await;
+        // No code is registered at the provider, so each attempt is refused after its exchange.
+        let state = login.params["state"].clone();
+        last = callback(&app, &login, "nope", &state).await.status();
+        if last == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let hits = idp.token_calls.lock().unwrap().len();
+    assert!(hits <= 60, "{hits} exchanges reached the provider");
+}
+
+/// Collects what `tracing` writes while a test runs.
+#[derive(Clone, Default)]
+struct LogSink(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogSink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogSink {
+    type Writer = LogSink;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[tokio::test]
+async fn no_secret_token_or_code_reaches_the_log_or_a_page() {
+    // T15: sign in, fail to sign in in several ways, sign out; grep everything written.
+    // A global subscriber: other tests in this binary run in parallel and have already told the
+    // callsites nobody listens, which a thread-local one would not undo. What they log is
+    // checked too (the client secret and the password must be in no line at all).
+    let sink = LogSink::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_writer(sink.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .finish(),
+    )
+    .expect("no other test sets a subscriber");
+    let idp = start_idp().await;
+    *idp.end_session.lock().unwrap() = Some(format!("{}/logout", idp.url.lock().unwrap()));
+    let app = app_roomy(&idp);
+    let mut seen = Vec::new();
+
+    // A good sign-in and sign-out.
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    let cookie = assert_signed_in(&resp);
+    let jwt = idp.last_id_token.lock().unwrap().clone();
+    // (The sign-out answer carries the ID token as `id_token_hint` by design, so it is not in `seen`.)
+    post_logout(&app, &cookie, "/ui/logout").await;
+
+    // Refusals: bad nonce, wrong key, no group, replayed and unknown code.
+    for edit in [
+        (|c: &mut Value| c["nonce"] = json!("other")) as fn(&mut Value),
+        |c| c["groups"] = json!([]),
+    ] {
+        let r = sign_in(&app, &idp, Alg::Ed, "k1", edit).await;
+        seen.push(body_text(r).await);
+    }
+    let r = sign_in(&app, &idp, Alg::Ed, "unknown-kid", |_| {}).await;
+    seen.push(body_text(r).await);
+    let login = begin(&app, "/ui/oidc/login").await;
+    let r = callback(&app, &login, "secret-looking-code-123", "x").await;
+    seen.push(body_text(r).await);
+
+    let log = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+    assert!(!log.is_empty(), "something was logged");
+    let code = &login.params["code_challenge"];
+    for (what, needle) in [
+        ("client secret", CLIENT_SECRET),
+        ("ID token", jwt.as_str()),
+        ("ID token body", jwt.split('.').nth(1).unwrap()),
+        ("access token", "\"at\""),
+        ("code", "secret-looking-code-123"),
+        (
+            "session cookie",
+            cookie.trim_start_matches("wayhouse_ui_session="),
+        ),
+        ("code challenge", code.as_str()),
+        ("password", "local-break-glass"),
+    ] {
+        assert!(!log.contains(needle), "{what} is in the log:\n{log}");
+        for page in &seen {
+            assert!(!page.contains(needle), "{what} is in a page");
+        }
+    }
+}

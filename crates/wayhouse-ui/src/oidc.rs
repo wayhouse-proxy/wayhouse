@@ -1175,6 +1175,32 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_login_cookie_does_not_open() {
+        // T11: sealed correctly, but past its ten minutes.
+        let o = Oidc::new(cfg());
+        let mut p = Pending {
+            state: "s".into(),
+            nonce: "n".into(),
+            verifier: "v".into(),
+            return_to: "/".into(),
+            provider: String::new(),
+            exp: unix_now() + 60,
+        };
+        assert!(o.open(&o.seal(&p)).is_some());
+        p.exp = unix_now() - 1;
+        assert!(o.open(&o.seal(&p)).is_none());
+    }
+
+    #[test]
+    fn an_id_token_sealed_for_logout_never_opens_as_a_login_cookie() {
+        let o = Oidc::new(cfg());
+        let sealed = o.seal_id_token("a.b.c").unwrap();
+        assert!(o.open(&sealed).is_none());
+        assert_eq!(o.open_bytes(ID_TOKEN_AAD, &sealed).unwrap(), b"a.b.c");
+        assert!(o.open_bytes(b"other", &sealed).is_none());
+    }
+
+    #[test]
     fn startup_rules() {
         assert!(cfg().validate(true, false).is_ok());
         assert!(

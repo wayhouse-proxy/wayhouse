@@ -5,7 +5,9 @@ sidebar:
     order: 4
 ---
 
-The console can sign people in through your identity provider (Keycloak, Authentik, Entra, Google Workspace or any other OpenID Connect provider) instead of, or next to, a local password. A signed-in user gets the same session as a password login, so roles, audit names and everything behind them work as before. Single sign-on only covers the browser console. Machine tokens for the API and the CLI are not affected.
+The console can sign people in through your identity provider (Keycloak, Authentik, Entra or any other OpenID Connect provider that puts groups in the token; Google needs a broker) instead of, or next to, a local password. A signed-in user gets the same session as a password login, so roles, audit names and everything behind them work as before. Single sign-on only covers the browser console. Machine tokens for the API and the CLI are not affected.
+
+Settings for Keycloak, Authentik, Entra and Google, and what to do when sign-in breaks, are on [the provider recipes and runbook page](single-sign-on-providers.md).
 
 ## What happens at sign-in
 
