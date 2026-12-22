@@ -46,10 +46,23 @@ The provider must put the user's groups into the ID token (a `groups` claim by d
 | `--oidc-session-max-age-secs`    | How long an SSO session lasts at most. Default 28800 (8 hours), never longer than `--session-max-age-secs`. Roles are read at sign-in, so a removed group takes effect by then.      |
 | `--oidc-clock-skew-secs`         | Clock difference to the provider that is tolerated. Default 60, at most 300.                                                                                                         |
 | `--oidc-state-key-file`          | File with 32 or more random bytes that seals the sign-in cookie. Give every UI instance the same file. Repeat the flag while rotating: the first file seals, all of them open.       |
+| `--oidc-allow-file`              | YAML allow-list. With it, a user must be listed **and** be in a mapped group. Re-read on `SIGHUP`; a file that no longer parses keeps the old list. See below.                       |
 | `--oidc-only`                    | Run with single sign-on as the only login. See below.                                                                                                                                |
 | `--oidc-allow-insecure-loopback` | Accept an `http://` issuer on a loopback address, and then only loopback addresses for every request to the provider. For trying it out on one machine; never for production.        |
 
 Without `--oidc-state-key-file` the console uses a random key per process. That is fine for one UI instance; with several, a login started on one cannot be finished on another.
+
+## Only let listed people in
+
+By default everyone the provider vouches for who is in a mapped group may sign in. To also require a name on a list, pass `--oidc-allow-file`:
+
+```yaml
+users:
+    - { iss: https://auth.example.com/realms/ops, sub: 7f3c2a, role: viewer }
+    - { email: ops@example.com }
+```
+
+An entry is either `iss` plus `sub` (the safe key: it never changes for a person) or `email`, which only matches when the token says `email_verified: true`, because an address can be reassigned. The optional `role` can only lower the role the groups give, never raise it. Remove a line and send `SIGHUP` to the UI to lock a person out for new sign-ins; sessions that already exist end at their own expiry.
 
 ## Keep a way back in
 

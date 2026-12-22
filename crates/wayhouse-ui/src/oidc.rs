@@ -91,6 +91,8 @@ pub struct OidcConfig {
     /// Sealing keys for the login cookie: the first seals, all open (rotation). Empty means a
     /// random key for this process (right for one replica).
     pub state_keys: Vec<[u8; 32]>,
+    /// `--oidc-allow-file`: when set, a user must be listed there as well (see `oidc_allow`).
+    pub allow_file: Option<std::path::PathBuf>,
 }
 
 impl OidcConfig {
@@ -203,6 +205,7 @@ pub struct Oidc {
     cookie_name: &'static str,
     secure: bool,
     loaded: tokio::sync::Mutex<Loaded>,
+    allow: std::sync::RwLock<Option<crate::oidc_allow::AllowList>>,
     refresh_gap: Duration,
     exchanges: Mutex<(Instant, u32)>,
 }
@@ -288,6 +291,7 @@ impl Oidc {
                 loaded_at: None,
                 last_attempt: None,
             }),
+            allow: std::sync::RwLock::new(None),
             refresh_gap: REFRESH_MIN_GAP,
             exchanges: Mutex::new((Instant::now(), 0)),
         }
@@ -298,6 +302,37 @@ impl Oidc {
     pub fn with_refresh_gap(mut self, gap: Duration) -> Self {
         self.refresh_gap = gap;
         self
+    }
+
+    /// Reads `--oidc-allow-file` (startup and `SIGHUP`). A file that does not parse leaves the list
+    /// in force as it was and says why; at startup the caller turns that into a refusal to start.
+    pub fn reload_allow(&self) -> anyhow::Result<()> {
+        let Some(path) = &self.cfg.allow_file else {
+            return Ok(());
+        };
+        let list = crate::oidc_allow::AllowList::load(path)?;
+        tracing::info!(entries = list.len(), "loaded the SSO allow-file");
+        *self
+            .allow
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(list);
+        Ok(())
+    }
+
+    /// Applies the allow-file to a user the group map already admitted. With the file set but
+    /// never loaded (cannot happen after startup) nobody is admitted.
+    fn allow(&self, claims: &serde_json::Value, subject: &str, mapped: Role) -> Option<Role> {
+        if self.cfg.allow_file.is_none() {
+            return Some(mapped);
+        }
+        let guard = self
+            .allow
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let list = guard.as_ref()?;
+        let email = claims.get("email").and_then(|v| v.as_str());
+        let verified = claims.get("email_verified") == Some(&serde_json::Value::Bool(true));
+        list.admit(&self.cfg.issuer, subject, email, verified, mapped)
     }
 
     pub fn session_max_age(&self) -> Duration {
@@ -780,6 +815,9 @@ async fn callback(
         Ok(x) => x,
         Err(code) => return fail(StatusCode::FORBIDDEN, code, "no mapped group"),
     };
+    let Some(role) = oidc.allow(&payload, &subject, role) else {
+        return fail(StatusCode::FORBIDDEN, "role", "not in the allow-file");
+    };
 
     let session = Session {
         role,
@@ -846,6 +884,7 @@ mod tests {
             clock_skew: Duration::from_secs(60),
             allow_insecure_loopback: false,
             state_keys: vec![],
+            allow_file: None,
         }
     }
 
