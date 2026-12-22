@@ -62,7 +62,7 @@ users:
     - { email: ops@example.com }
 ```
 
-An entry is either `iss` plus `sub` (the safe key: it never changes for a person) or `email`, which only matches when the token says `email_verified: true`, because an address can be reassigned. The optional `role` can only lower the role the groups give, never raise it. Remove a line and send `SIGHUP` to the UI to lock a person out for new sign-ins; sessions that already exist end at their own expiry.
+An entry is either `iss` plus `sub` (the safe key: it never changes for a person) or `email`, which only matches when the token says `email_verified: true`, because an address can be reassigned. The optional `role` can only lower the role the groups give, never raise it. Remove a line and send `SIGHUP` to the UI to lock a person out for new sign-ins; sessions that already exist end at their own expiry (restarting the UI ends all of them). The allow-file only applies to single sign-on; password logins (`--users-file`, `--ui-password-file`) are not checked against it. If several entries match one person, the lowest role wins.
 
 ## Keep a way back in
 

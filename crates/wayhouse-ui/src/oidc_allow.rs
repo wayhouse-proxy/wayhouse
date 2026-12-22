@@ -61,7 +61,7 @@ impl AllowList {
                 (Some(iss), Some(sub), None) if !iss.is_empty() && !sub.is_empty() => {
                     Key::Subject { iss, sub }
                 }
-                (None, None, Some(email)) if !email.is_empty() => Key::Email(email.to_lowercase()),
+                (None, None, Some(email)) if !email.is_empty() => Key::Email(email),
                 _ => anyhow::bail!("entry {at} needs either iss and sub, or email, not a mix"),
             };
             let role = match e.role.as_deref() {
@@ -94,15 +94,18 @@ impl AllowList {
         email_verified: bool,
         mapped: Role,
     ) -> Option<Role> {
-        self.entries.iter().find_map(|(key, cap)| {
-            let hit = match key {
+        // Every matching entry counts and the lowest outcome wins, so a second entry for the same
+        // person can never undo a restriction.
+        self.entries
+            .iter()
+            .filter(|(key, _)| match key {
                 Key::Subject { iss, sub } => iss == issuer && sub == subject,
                 Key::Email(want) => {
-                    email_verified && email.is_some_and(|e| e.to_lowercase() == *want)
+                    email_verified && email.is_some_and(|e| e.eq_ignore_ascii_case(want))
                 }
-            };
-            hit.then(|| cap.map_or(mapped, |c| c.min(mapped)))
-        })
+            })
+            .map(|(_, cap)| cap.map_or(mapped, |c| c.min(mapped)))
+            .min()
     }
 }
 
@@ -157,6 +160,19 @@ mod tests {
             .admit(ISS, "x", Some("other@example.com"), true, Role::Operator)
             .is_none());
         assert!(l.admit(ISS, "x", None, true, Role::Operator).is_none());
+    }
+
+    #[test]
+    fn several_matching_entries_give_the_lowest_role() {
+        let l = list("users:\n  - {iss: https://auth.example.com, sub: u1, role: viewer}\n  - {iss: https://auth.example.com, sub: u1}\n  - {email: a@example.com}\n");
+        assert_eq!(
+            l.admit(ISS, "u1", None, false, Role::Admin),
+            Some(Role::Viewer)
+        );
+        assert_eq!(
+            l.admit(ISS, "u1", Some("A@Example.com"), true, Role::Operator),
+            Some(Role::Viewer)
+        );
     }
 
     #[test]
