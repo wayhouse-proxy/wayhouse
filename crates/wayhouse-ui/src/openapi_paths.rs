@@ -32,10 +32,10 @@ async fn post_ui_login() {}
 #[utoipa::path(
     post, path = "/ui/logout", tag = "Session",
     summary = "Sign out",
-    description = "Revokes the session named by the cookie, if there is one, and expires the cookie. Signing out without a valid session is not an error.",
+    description = "Revokes the session named by the cookie, if there is one, and expires the cookie. Signing out without a valid session is not an error. For a single sign-on session whose provider has an `end_session_endpoint`, the body is instead JSON `{\"redirect\": url}`: the page sends the browser there to end the provider's own session too (the address is built by the server, never taken from the request).",
     security(()),
     responses(
-        (status = 200, description = "Signed out. Body: `ok` (plain text).", body = String, content_type = "text/plain")
+        (status = 200, description = "Signed out. Body: `ok` (plain text), or `{\"redirect\": url}` (JSON) to end the provider's session as well.", body = String, content_type = "text/plain")
     )
 )]
 #[allow(dead_code)]

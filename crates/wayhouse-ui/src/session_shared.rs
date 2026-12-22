@@ -938,7 +938,18 @@ mod tests {
             role: Role::Viewer,
             username: None,
         });
-        let sso = store.start_sso(admin(), DAY).await.unwrap();
+        let sso = store
+            .start_sso(
+                admin(),
+                DAY,
+                crate::session::SsoInfo {
+                    provider: String::new(),
+                    subject: String::new(),
+                    sealed: None,
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(store.lookup(&local).await.unwrap().role, Role::Viewer);
         assert_eq!(store.lookup(&sso).await.unwrap().role, Role::Admin);
         assert_eq!(lock(&m).records.len(), 1, "only the SSO session is shared");
@@ -1147,7 +1158,18 @@ mod tests {
         let base = serve(m.clone()).await;
         let limits = crate::session::SessionLimits::default();
         let store = crate::session::SessionStore::with_limits(limits).with_shared(quick(&base));
-        let id = store.start_sso(admin(), DAY).await.unwrap();
+        let id = store
+            .start_sso(
+                admin(),
+                DAY,
+                crate::session::SsoInfo {
+                    provider: String::new(),
+                    subject: String::new(),
+                    sealed: None,
+                },
+            )
+            .await
+            .unwrap();
         {
             let mut g = lock(&m);
             g.down = true;

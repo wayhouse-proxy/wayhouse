@@ -126,7 +126,7 @@ By default an SSO session lives in the memory of the UI instance that signed you
 
 ## Limits to know about
 
-- Signing out of the console does not sign you out of the provider, so **Sign in with SSO** may log you straight back in.
+- Signing out ends the provider's own session too, when the provider publishes an `end_session_endpoint` (OIDC RP-initiated logout). The browser is sent there with the ID token from sign-in as a hint, and comes back to `<public-url>/`: register that address as an allowed post-logout redirect at the provider. The ID token is kept sealed in the session record (never in the browser or the logs); if it is too large to keep, or the provider has no such endpoint, only the console session ends and **Sign in with SSO** may log you straight back in. Password logins never leave the console on sign-out.
 - Without `--session-store controller`, sessions are held in the memory of one UI instance: a request that lands on another instance is not signed in (the browser signs in again through the provider, which is usually silent) and a restart signs everyone out.
 - A provider that leaves groups out of the token for users with very many groups (Entra "overage") gives those users no role, so they are refused. Entra's UserInfo endpoint does not return groups either; its overage answer points to the Graph API, which the console does not call.
 - Every configured provider is trusted to say who is an admin if the role map allows it.
