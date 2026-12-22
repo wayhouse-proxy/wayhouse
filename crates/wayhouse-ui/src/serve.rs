@@ -630,3 +630,98 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn args(extra: &[&str]) -> Args {
+        let mut v = vec!["wayhouse-ui"];
+        v.extend_from_slice(extra);
+        Args::try_parse_from(v).unwrap()
+    }
+
+    fn providers_file(yaml: &str) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("providers.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let p = path.to_str().unwrap().to_owned();
+        (dir, p)
+    }
+
+    const TWO: &str = "providers:\n  - {name: corp, issuer: 'https://a.example', client_id: c, role_map: ['admin=g']}\n  - {name: partner, issuer: 'https://b.example', client_id: d, role_map: ['viewer=h']}\n";
+
+    #[test]
+    fn a_providers_file_builds_one_named_provider_each() {
+        let (_d, f) = providers_file(TWO);
+        let a = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        let built = build_oidc(&a, true).unwrap();
+        let names: Vec<_> = built.iter().map(|o| o.name().map(str::to_owned)).collect();
+        assert_eq!(names, [Some("corp".into()), Some("partner".into())]);
+    }
+
+    #[test]
+    fn the_two_ways_of_configuring_are_not_mixed() {
+        let (_d, f) = providers_file(TWO);
+        let both = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-issuer",
+            "https://x.example",
+        ]);
+        assert!(build_oidc(&both, true).is_err());
+        for flag in [
+            ["--oidc-client-id", "c"],
+            ["--oidc-role-map", "admin=g"],
+            ["--oidc-client-secret-file", "/nonexistent"],
+            ["--oidc-allow-file", "/nonexistent"],
+        ] {
+            let a = args(&[
+                "--oidc-providers-file",
+                &f,
+                "--oidc-public-url",
+                "https://ui.example",
+                flag[0],
+                flag[1],
+            ]);
+            assert!(build_oidc(&a, true).is_err(), "{}", flag[0]);
+        }
+    }
+
+    #[test]
+    fn a_provider_file_needs_the_shared_rules_too() {
+        let (_d, f) = providers_file(TWO);
+        // No public url.
+        assert!(build_oidc(&args(&["--oidc-providers-file", &f]), true).is_err());
+        // No local login and no --oidc-only: the provider is named in the message.
+        let a = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        let e = build_oidc(&a, false).err().unwrap().to_string();
+        assert!(e.contains("corp"), "{e}");
+        // An http issuer is refused per provider.
+        let (_d2, bad) = providers_file("providers:\n  - {name: a, issuer: 'http://a.example', client_id: c, role_map: ['admin=g']}\n");
+        let a = args(&[
+            "--oidc-providers-file",
+            &bad,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        assert!(build_oidc(&a, true).is_err());
+    }
+
+    #[test]
+    fn without_a_source_the_oidc_flags_stand_alone_nowhere() {
+        assert!(build_oidc(&args(&[]), true).unwrap().is_empty());
+        assert!(build_oidc(&args(&["--oidc-public-url", "https://ui.example"]), true).is_err());
+    }
+}

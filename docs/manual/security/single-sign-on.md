@@ -9,7 +9,7 @@ The console can sign people in through your identity provider (Keycloak, Authent
 
 ## What happens at sign-in
 
-1. The login page shows **Sign in with SSO** when `--oidc-issuer` is set.
+1. The login page shows **Sign in with SSO** when `--oidc-issuer` is set (one button per provider with `--oidc-providers-file`).
 2. The browser goes to your provider (authorization code flow with PKCE, a `state` and a `nonce`). The attempt is kept in a short-lived sealed cookie in the browser, so the server stores nothing and any UI instance can finish the login.
 3. The provider sends the browser back to `<public-url>/ui/oidc/callback`. The console checks the `state`, trades the code for an ID token and verifies it: signature (RS256, ES256 or EdDSA only), issuer, audience, expiry and nonce. A token signed with a shared secret (HS256) or with no signature is refused.
 4. The user's groups decide the role. The highest matching role wins. A user in none of the mapped groups is **refused**, not made a viewer.
@@ -36,6 +36,7 @@ The provider must put the user's groups into the ID token (a `groups` claim by d
 | Flag                             | What it does                                                                                                                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--oidc-issuer`                  | The provider's issuer URL. Must be https. Turns single sign-on on. The console finds the rest through `/.well-known/openid-configuration`.                                           |
+| `--oidc-providers-file`          | Several providers instead of `--oidc-issuer`: a YAML file, see "Several identity providers" below. Use one or the other.                                                             |
 | `--oidc-client-id`               | The client id registered at the provider.                                                                                                                                            |
 | `--oidc-client-secret-file`      | File holding the client secret (or `$CREDENTIALS_DIRECTORY/oidc-client-secret`). There is no value flag. Omit it for a public client that uses PKCE only, if the provider allows it. |
 | `--oidc-public-url`              | How browsers reach the console. Must be https, except for `localhost`. The redirect URI is this plus `/ui/oidc/callback`.                                                            |
@@ -51,6 +52,36 @@ The provider must put the user's groups into the ID token (a `groups` claim by d
 | `--oidc-allow-insecure-loopback` | Accept an `http://` issuer on a loopback address, and then only loopback addresses for every request to the provider. For trying it out on one machine; never for production.        |
 
 Without `--oidc-state-key-file` the console uses a random key per process. That is fine for one UI instance; with several, a login started on one cannot be finished on another.
+
+## Several identity providers
+
+To offer more than one provider (a company directory and a partner's, say), list them in a YAML file and pass it as `--oidc-providers-file` instead of `--oidc-issuer`:
+
+```yaml
+providers:
+    - name: corp # a-z, 0-9 and '-', up to 32 characters
+      issuer: https://auth.example.com/realms/ops
+      client_id: wayhouse-ui
+      client_secret_file: /etc/wayhouse/corp-oidc-secret # omit for a public client
+      role_map: [admin=wayhouse-admins, viewer=wayhouse-viewers]
+      scopes: [profile, email, groups] # optional, default profile and email
+      groups_claim: groups # optional
+      display_claim: preferred_username # optional
+      allow_file: /etc/wayhouse/corp-allow.yaml # optional
+    - name: partner
+      issuer: https://login.partner.example
+      client_id: wayhouse
+      role_map: [viewer=guests]
+```
+
+`--oidc-public-url`, `--oidc-state-key-file`, `--oidc-session-max-age-secs`, `--oidc-clock-skew-secs` and `--oidc-only` stay flags and apply to all of them. The client, role map and allow-file are set per provider, and a client secret is only ever read from its own file, so one provider never sees another's. The flags `--oidc-client-id`, `--oidc-client-secret-file`, `--oidc-role-map` and `--oidc-allow-file` are refused next to the file.
+
+- The login page shows one button per provider, and each provider has its own redirect URI to register: `https://<console-host>/ui/oidc/<name>/callback`.
+- The user's audit name is `sso:<name>:<user>`, so equal user names at two providers never collide in the audit log. The identity is the provider plus the subject.
+- The sign-in cookie records which provider the login started at. A callback that arrives at another provider is refused and no code is sent anywhere, so a code or token from one provider can never be redeemed at another (the OAuth "mix-up" attack).
+- Each provider has its own discovery, key set and role map. One provider being down does not affect the others.
+- Every configured provider is trusted to say who is an admin if its own role map allows it. Map only the groups you mean to, and give a less trusted provider no `admin` entry at all.
+- `SIGHUP` re-reads every provider's allow-file.
 
 ## Only let listed people in
 
