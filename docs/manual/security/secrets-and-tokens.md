@@ -65,6 +65,74 @@ Secrets that a config refers to as `{ secret: name }` are sealed by the controll
 
 The sealed form that proxies fetch is not reachable through the UI.
 
+## Keep secrets in an external store
+
+wayhouse does not talk to Vault or another secret store itself. It does not need to: every secret it takes is a file, a systemd credential or an environment variable, so a tool that fetches from your store can hand it over. The store's own login stays with that tool, not with wayhouse.
+
+Two things hold for every tool below:
+
+- **A new token needs a restart.** Tokens and passwords are read once, at start, so have the tool restart the program when a value changes.
+- **Keep files private.** `wayhouse-certsync` and the cluster keyring (`--secret-key-file`) refuse a file that group or others can read.
+
+### Vault Agent or OpenBao Agent, with systemd
+
+[Vault Agent templates](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template) render a secret into a file. Set `perms`, because a new file is otherwise created with mode 0644. For a KV version 2 secret at `kv/wayhouse`:
+
+```hcl
+template {
+  contents    = "{{ with secret \"kv/data/wayhouse\" }}{{ .Data.data.controller_token }}{{ end }}"
+  destination = "/run/vault-agent/controller-token"
+  perms       = "0600"
+  exec {
+    command = ["systemctl", "try-restart", "wayhouse.service"]
+  }
+}
+```
+
+Then pass the file to the service as a credential with the secret's name, and the program finds it without a flag:
+
+```ini
+[Service]
+LoadCredential=controller-token:/run/vault-agent/controller-token
+```
+
+systemd reads credentials when the service starts, so the restart in `exec` is what picks up a new value. The agent checks a KV secret for changes every 5 minutes unless you set [`static_secret_render_interval`](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template). The user the agent runs as needs permission to restart the service.
+
+### External Secrets Operator, on Kubernetes
+
+The [External Secrets Operator](https://external-secrets.io/) copies values from your store into a Kubernetes `Secret`. The manifests in `deploy/k8s` read their tokens from the Secret `wayhouse-tokens`, so let the operator create it. Give the entry in your store the same keys as `deploy/k8s/base/10-secrets.example.yaml`:
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+    name: wayhouse-tokens
+    namespace: wayhouse
+spec:
+    refreshInterval: 1h
+    secretStoreRef:
+        name: my-store # your SecretStore
+        kind: SecretStore
+    target:
+        name: wayhouse-tokens
+        creationPolicy: Owner
+    dataFrom:
+        - extract:
+              key: wayhouse
+```
+
+Restart the workloads after a value changes (`kubectl -n wayhouse rollout restart ...`), or let a tool that watches Secrets do it.
+
+### SOPS
+
+To keep an encrypted file next to your deployment, store the values under their environment names (`WAYHOUSE_CONTROLLER_TOKEN: ...`) and start the program with [`sops exec-env`](https://getsops.io/docs/usage/advanced/):
+
+```sh
+sops exec-env secrets.enc.yaml 'wayhouse --controller https://controller.example:9901'
+```
+
+`wayhouse-control` refuses these shared names. Give it files instead.
+
 ## Related
 
 - [Protect a listener](protect-a-listener.md) for limits and filters on the data path.
