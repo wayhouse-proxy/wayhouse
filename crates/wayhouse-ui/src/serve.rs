@@ -12,6 +12,9 @@
 use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use wayhouse_http::live_secret;
+use wayhouse_http::policy::check_secret;
+use wayhouse_http::rotating::Token;
 
 use axum::routing::get;
 use axum::Router;
@@ -46,7 +49,7 @@ struct Args {
     /// Resolved from `--ui-password-file`, `$CREDENTIALS_DIRECTORY/ui-password` or `$WAYHOUSE_UI_PASSWORD`;
     /// never a command-line value.
     #[arg(skip)]
-    ui_password: Option<String>,
+    ui_password: Token,
 
     /// Multi-operator accounts (phase 12 slice 8): a YAML file of
     /// `{username, password_hash, role}` entries — see `crate::users`'s
@@ -65,7 +68,7 @@ struct Args {
     /// Resolved from `--metrics-token-file`, `$CREDENTIALS_DIRECTORY/metrics-token` or `$WAYHOUSE_METRICS_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    metrics_token: Option<String>,
+    metrics_token: Token,
 
     /// Allow a non-loopback `--listen` with neither `--ui-password` nor
     /// `--users-file` (an open UI). Only for deployments where the network
@@ -120,7 +123,7 @@ struct Args {
     /// Resolved from `--aggregator-token-file`, `$CREDENTIALS_DIRECTORY/aggregator-token` or `$WAYHOUSE_AGGREGATOR_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    aggregator_token: Option<String>,
+    aggregator_token: Token,
 
     /// `wayhouse-web-sync` metrics base URL (e.g. "http://127.0.0.1:9904"), read by the Web sites
     /// page for the last sync. Omitted: the page says the sync is not connected.
@@ -134,7 +137,7 @@ struct Args {
     /// Resolved from `--web-sync-token-file`, `$CREDENTIALS_DIRECTORY/web-sync-token` or `$WAYHOUSE_WEB_SYNC_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    web_sync_token: Option<String>,
+    web_sync_token: Token,
 
     /// `wayhouse-controller` base URL (e.g. "http://127.0.0.1:9901") that
     /// structural-config actions proxy to. Omitted: those routes return 503.
@@ -154,7 +157,7 @@ struct Args {
     /// Resolved from `--controller-token-file`, `$CREDENTIALS_DIRECTORY/controller-token` or `$WAYHOUSE_CONTROLLER_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    controller_token: Option<String>,
+    controller_token: Token,
 
     /// Admin API base URL of a proxy that runs from a config file (e.g. "http://127.0.0.1:9100"),
     /// for the config editor when there is no `--controller-url`: it reads and saves that proxy's
@@ -170,7 +173,7 @@ struct Args {
     /// Resolved from `--proxy-token-file`, `$CREDENTIALS_DIRECTORY/proxy-token` or `$WAYHOUSE_PROXY_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    proxy_token: Option<String>,
+    proxy_token: Token,
 
     /// Directory holding the built frontend (`web/`'s `npm run build`
     /// output — `make ui`). Default assumes the process runs from the repo
@@ -418,35 +421,6 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         argv.clone(),
     );
     let mut args = Args::parse_from(&layered.argv);
-    args.ui_password =
-        wayhouse_http::secret_arg::resolve("ui-password", args.ui_password_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.metrics_token =
-        wayhouse_http::secret_arg::resolve("metrics-token", args.metrics_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.aggregator_token = wayhouse_http::secret_arg::resolve(
-        "aggregator-token",
-        args.aggregator_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    args.web_sync_token =
-        wayhouse_http::secret_arg::resolve("web-sync-token", args.web_sync_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.controller_token = wayhouse_http::secret_arg::resolve(
-        "controller-token",
-        args.controller_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-
-    args.proxy_token =
-        wayhouse_http::secret_arg::resolve("proxy-token", args.proxy_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.oidc_client_secret = wayhouse_http::secret_arg::resolve(
-        "oidc-client-secret",
-        args.oidc_client_secret_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-
     if args.hash_password {
         // No server, no logging setup — a one-shot CLI utility mode.
         let mut password = String::new();
@@ -455,17 +429,48 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    args.ui_password = live_secret::watch("ui-password", args.ui_password_file.as_deref(), |v| {
+        check_secret("--ui-password", v)
+    })
+    .await
+    .map_err(anyhow::Error::msg)?;
+    args.metrics_token =
+        live_secret::watch("metrics-token", args.metrics_token_file.as_deref(), |v| {
+            check_secret("--metrics-token", v)
+        })
+        .await
+        .map_err(anyhow::Error::msg)?;
+    for (name, file, token) in [
+        (
+            "aggregator-token",
+            &args.aggregator_token_file,
+            &mut args.aggregator_token,
+        ),
+        (
+            "web-sync-token",
+            &args.web_sync_token_file,
+            &mut args.web_sync_token,
+        ),
+        (
+            "controller-token",
+            &args.controller_token_file,
+            &mut args.controller_token,
+        ),
+        ("proxy-token", &args.proxy_token_file, &mut args.proxy_token),
+    ] {
+        *token = live_secret::watch(name, file.as_deref(), |_| Ok(()))
+            .await
+            .map_err(anyhow::Error::msg)?;
+    }
+    args.oidc_client_secret = wayhouse_http::secret_arg::resolve(
+        "oidc-client-secret",
+        args.oidc_client_secret_file.as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
+
     if args.ui_password.is_some() && args.users_file.is_some() {
         anyhow::bail!("--ui-password-file and --users-file are mutually exclusive");
     }
-    for (flag, secret) in [
-        ("--ui-password", args.ui_password.as_deref()),
-        ("--metrics-token", args.metrics_token.as_deref()),
-    ] {
-        wayhouse_http::policy::check_optional_secret(flag, secret)
-            .map_err(|e| anyhow::anyhow!(e))?;
-    }
-
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_env("WAYHOUSE_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
@@ -619,7 +624,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     if args.metrics_token.is_some() || !login_required {
         app = app.merge(wayhouse_http::metrics::router(
             prometheus,
-            wayhouse_http::server::BearerAuth::new(args.metrics_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(args.metrics_token),
         ));
     } else {
         tracing::info!("/metrics is not served: a login is configured and no --metrics-token");

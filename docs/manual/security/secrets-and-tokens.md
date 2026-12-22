@@ -19,9 +19,11 @@ A trailing newline in a file is dropped. An empty secret is an **error**, never 
 
 ## Change a token without a restart
 
-`wayhouse`, `wayhouse-controller`, `wayhouse-aggregator`, `wayhouse-agent` and `wayhouse-certsync` read their token files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). `wayhouse-ui`, `wayhouse-web-sync` and `wayhouse-control` still read them once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart. Keys, certificates and one-time values such as `--ha-join-proof-file` are not tokens, and this section is not about them.
+The programs read their token and password files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). The OIDC client secret of `wayhouse-ui` is the exception: it is read once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart. Keys, certificates and one-time values such as `--ha-join-proof-file` are not tokens, and this section is not about them.
 
 A new value takes over after two reads in a row agree. For five more intervals the program still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. `wayhouse-certsync` is the exception: the controller issues its token, so it sends a new one at once. `wayhouse-agent` tries the old value first and sends the new one when the old is refused, because re-enrolling an origin ends its old token at once. Everyone who shares a token therefore has to get the new one within five intervals. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
+
+The login password of `wayhouse-ui` (`--ui-password-file`) has no such window: once the new one is taken over, the old one is refused. Sessions that are already open stay until they expire or the UI restarts.
 
 A proxy takes a new `settings.admin.auth_token` on a reload and accepts the old one for 600 seconds.
 
@@ -37,7 +39,7 @@ For an ordinary change, do not restart replicas one by one until five intervals 
 
 ## Read a token from Vault or OpenBao
 
-`wayhouse`, `wayhouse-controller`, `wayhouse-aggregator`, `wayhouse-agent` and `wayhouse-certsync` also take a reference where they take a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
+Where a program takes a token or password file, it also takes a reference: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. `--oidc-client-secret-file` does not.
 
 ```sh
 export WAYHOUSE_VAULT_ADDR=https://vault.example:8200
@@ -53,7 +55,7 @@ wayhouse-aggregator --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token
 | `vault-token`                         | The login token, or                                                   |
 | `vault-role-id` and `vault-secret-id` | an AppRole login, at the default `approle` mount.                     |
 
-The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE` (and so on), a systemd credential of that name, or the variable itself: `WAYHOUSE_VAULT_TOKEN`, `WAYHOUSE_VAULT_ROLE_ID` or `WAYHOUSE_VAULT_SECRET_ID`. `wayhouse-control` accepts the `WAYHOUSE_VAULT_` variables, although it refuses other tokens from the environment. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself. systemd does not change a credential while the service runs, so give a token that expires as a normal file with `WAYHOUSE_VAULT_TOKEN_FILE`, or updates stop when it does (the program keeps the last values and logs a warning).
+The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE`, `WAYHOUSE_VAULT_ROLE_ID_FILE` or `WAYHOUSE_VAULT_SECRET_ID_FILE`, a systemd credential of that name, or the variable itself: `WAYHOUSE_VAULT_TOKEN`, `WAYHOUSE_VAULT_ROLE_ID` or `WAYHOUSE_VAULT_SECRET_ID`. `wayhouse-control` accepts the `WAYHOUSE_VAULT_` variables, although it refuses other tokens from the environment. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself. systemd does not change a credential while the service runs, so give a token that expires as a normal file with `WAYHOUSE_VAULT_TOKEN_FILE`, or updates stop when it does (the program keeps the last values and logs a warning).
 
 With AppRole the process logs in once for all its references, and again when the login runs out, so the SecretID must allow repeated logins: a single-use one works only until the first login expires. If a read is still refused after a new login, for example because the policy does not allow it, the next login for that reason waits 10 minutes.
 

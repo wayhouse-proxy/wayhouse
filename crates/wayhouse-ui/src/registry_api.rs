@@ -364,7 +364,7 @@ pub(crate) async fn installs_allowed(state: &AppState) -> Result<(), Response> {
         .get(format!("{}/features", controller.base_url))
         .timeout(std::time::Duration::from_secs(5));
     if let Some(token) = &controller.token {
-        req = req.bearer_auth(token);
+        req = req.bearer_auth(token.signing());
     }
     let on = async {
         let resp = req
@@ -970,7 +970,7 @@ mod tests {
     ) -> Harness {
         let regs = Arc::new(Registries::load(None, false).unwrap());
         let reg = regs.add_unchecked(&format!("{registry_base}/index.json"), official);
-        let mut state = AppState::new(Some("secret".into()))
+        let mut state = AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_aggregator(aggregator.to_string(), None)
             .with_registries(regs, false)
             .with_registry_client(RegistryClient::for_tests().with_rewrite(registry_base));
@@ -1882,7 +1882,7 @@ mod tests {
                 first = r.id;
             }
         }
-        let state = AppState::new(Some("secret".into()))
+        let state = AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_aggregator(aggregator.to_string(), None)
             .with_registries(regs, false)
             .with_registry_client(RegistryClient::for_tests());

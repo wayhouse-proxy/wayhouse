@@ -18,7 +18,7 @@ use crate::api::AppState;
 #[derive(Clone)]
 pub struct WebSyncTarget {
     pub base_url: String,
-    pub token: Option<String>,
+    pub token: wayhouse_http::rotating::Token,
 }
 
 pub fn viewer_router() -> Router<AppState> {
@@ -68,7 +68,7 @@ async fn status(State(state): State<AppState>) -> Response {
         .http
         .get(format!("{}/metrics", target.base_url.trim_end_matches('/')));
     if let Some(t) = &target.token {
-        req = req.bearer_auth(t);
+        req = req.bearer_auth(t.signing());
     }
     let unreachable = |why: String| {
         Json(json!({ "configured": true, "reachable": false, "error": why })).into_response()
@@ -168,8 +168,10 @@ mod tests {
     #[tokio::test]
     async fn it_reads_the_sync_with_its_token() {
         let url = serve_metrics(Some("t0ken-t0ken")).await;
-        let (_, body) =
-            get_status(AppState::new(None).with_web_sync(url, Some("t0ken-t0ken".into()))).await;
+        let (_, body) = get_status(
+            AppState::new(None).with_web_sync(url, wayhouse_http::rotating::fixed("t0ken-t0ken")),
+        )
+        .await;
         assert_eq!(
             (body["reachable"].clone(), body["loads"].clone()),
             (json!(true), json!(7))
@@ -179,8 +181,10 @@ mod tests {
     #[tokio::test]
     async fn a_refusing_or_absent_sync_is_reported_not_hidden() {
         let url = serve_metrics(Some("right-token")).await;
-        let (_, body) =
-            get_status(AppState::new(None).with_web_sync(url, Some("wrong".into()))).await;
+        let (_, body) = get_status(
+            AppState::new(None).with_web_sync(url, wayhouse_http::rotating::fixed("wrong")),
+        )
+        .await;
         assert_eq!(body["reachable"], false);
         assert!(
             body["error"].as_str().unwrap().contains("answered 401"),

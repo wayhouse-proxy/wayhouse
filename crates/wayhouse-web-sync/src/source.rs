@@ -2,6 +2,7 @@
 //! `GET /pools` (backends for `via: direct`).
 
 use std::time::Duration;
+use wayhouse_http::rotating::Token;
 
 use wayhouse_config::WebView;
 
@@ -44,12 +45,12 @@ fn is_loopback(url: &reqwest::Url) -> bool {
 
 pub struct HttpSource {
     base: String,
-    token: Option<String>,
+    token: Token,
     client: reqwest::Client,
 }
 
 impl HttpSource {
-    pub fn new(base: &str, token: Option<String>, timeout: Duration) -> Result<Self, SourceError> {
+    pub fn new(base: &str, token: Token, timeout: Duration) -> Result<Self, SourceError> {
         let client = wayhouse_http::builder()
             .timeout(timeout)
             .build()
@@ -64,7 +65,7 @@ impl HttpSource {
     async fn get(&self, path: &str) -> Result<reqwest::Response, SourceError> {
         let mut req = self.client.get(format!("{}{path}", self.base));
         if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
+            req = req.bearer_auth(t.signing());
         }
         req.send()
             .await

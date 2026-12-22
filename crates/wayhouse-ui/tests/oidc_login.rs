@@ -277,7 +277,7 @@ fn config(issuer: &str) -> OidcConfig {
 fn app(idp: &Idp) -> Router {
     let issuer = idp.url.lock().unwrap().clone();
     router(
-        AppState::new(Some("local-break-glass".into()))
+        AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
             .with_oidc(Oidc::new(config(&issuer)), false),
     )
 }
@@ -293,7 +293,7 @@ fn app_roomy(idp: &Idp) -> Router {
         ..Default::default()
     };
     router(
-        AppState::new(Some("local-break-glass".into()))
+        AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
             .with_login_limits(limits)
             .with_oidc(Oidc::new(config(&issuer)), false),
     )
@@ -650,7 +650,8 @@ async fn a_tampered_cookie_or_one_sealed_with_another_key_is_refused() {
     // Another instance with a different key cannot open it.
     let mut cfg = config(&idp.url.lock().unwrap());
     cfg.state_keys = vec![[9u8; 32]];
-    let other = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    let other =
+        router(AppState::new(wayhouse_http::rotating::fixed("x")).with_oidc(Oidc::new(cfg), false));
     assert_refused(
         &callback(&other, &login, "c1", &state).await,
         StatusCode::BAD_REQUEST,
@@ -690,7 +691,8 @@ async fn a_rotated_key_list_still_opens_the_old_cookie() {
     );
     let mut cfg = config(&idp.url.lock().unwrap());
     cfg.state_keys = vec![[8u8; 32], [7u8; 32]];
-    let rotated = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    let rotated =
+        router(AppState::new(wayhouse_http::rotating::fixed("x")).with_oidc(Oidc::new(cfg), false));
     assert_signed_in(&callback(&rotated, &login, "c1", &login.params["state"].clone()).await);
 }
 
@@ -807,7 +809,7 @@ async fn a_rotated_signing_key_is_picked_up_once_and_a_flood_does_not_refetch() 
         ..Default::default()
     };
     let app = router(
-        AppState::new(Some("x".into()))
+        AppState::new(wayhouse_http::rotating::fixed("x"))
             .with_login_limits(limits)
             .with_oidc(oidc, false),
     );
@@ -890,7 +892,8 @@ async fn login_while_the_provider_is_down_is_503_and_password_login_still_works(
         format!("http://{}", l.local_addr().unwrap())
     };
     let app = router(
-        AppState::new(Some("local-break-glass".into())).with_oidc(Oidc::new(config(&dead)), false),
+        AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
+            .with_oidc(Oidc::new(config(&dead)), false),
     );
     let resp = get_path(&app, "/ui/oidc/login", None).await;
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -911,7 +914,8 @@ async fn login_while_the_provider_is_down_is_503_and_password_login_still_works(
 async fn a_private_issuer_is_refused_without_connecting() {
     let mut cfg = config("https://169.254.169.254");
     cfg.allow_insecure_loopback = false;
-    let app = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    let app =
+        router(AppState::new(wayhouse_http::rotating::fixed("x")).with_oidc(Oidc::new(cfg), false));
     assert_eq!(
         get_path(&app, "/ui/oidc/login", None).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -1072,7 +1076,7 @@ fn app_with_allow(idp: &Idp, yaml: &str) -> (Router, tempfile::TempDir, Arc<Oidc
     cfg.allow_file = Some(file);
     let oidc = Oidc::new(cfg);
     oidc.reload_allow().unwrap();
-    let state = AppState::new(Some("x".into())).with_oidc(oidc, false);
+    let state = AppState::new(wayhouse_http::rotating::fixed("x")).with_oidc(oidc, false);
     let oidc = state.oidc[0].clone();
     (router(state), dir, oidc)
 }
@@ -1206,7 +1210,7 @@ async fn start_slow_controller() -> (
 fn app_sharing(idp: &Idp, controller: &str) -> Router {
     let issuer = idp.url.lock().unwrap().clone();
     router(
-        AppState::new(Some("local-break-glass".into()))
+        AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
             .with_oidc(Oidc::new(config(&issuer)), false)
             .with_controller(controller.to_owned(), None)
             .with_shared_sessions(),
@@ -1416,7 +1420,7 @@ fn app_email_display(idp: &Idp) -> (Router, tempfile::TempDir) {
         },
         ..Default::default()
     };
-    let state = AppState::new(Some("x".into()))
+    let state = AppState::new(wayhouse_http::rotating::fixed("x"))
         .with_login_limits(limits)
         .with_oidc(oidc, false);
     (router(state), dir)
@@ -1485,7 +1489,8 @@ fn app_providers(providers: &[(&str, &Idp, &str)]) -> Router {
         },
         ..Default::default()
     };
-    let mut state = AppState::new(Some("local-break-glass".into())).with_login_limits(limits);
+    let mut state = AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
+        .with_login_limits(limits);
     for (name, idp, admin_group) in providers {
         let issuer = idp.url.lock().unwrap().clone();
         let mut cfg = config(&issuer);
@@ -1992,7 +1997,7 @@ async fn the_last_good_provider_settings_keep_working_while_it_is_down() {
     let issuer = idp.url.lock().unwrap().clone();
     let oidc = Oidc::new(config(&issuer)).with_refresh_gap(Duration::from_millis(100));
     let app = router(
-        AppState::new(Some("x".into()))
+        AppState::new(wayhouse_http::rotating::fixed("x"))
             .with_login_limits(roomy())
             .with_oidc(oidc, false),
     );
@@ -2049,7 +2054,8 @@ async fn a_private_issuer_is_never_connected_to() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut cfg = config(&format!("https://{}", listener.local_addr().unwrap()));
     cfg.allow_insecure_loopback = false;
-    let app = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    let app =
+        router(AppState::new(wayhouse_http::rotating::fixed("x")).with_oidc(Oidc::new(cfg), false));
     assert_eq!(
         get_path(&app, "/ui/oidc/login", None).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -2066,7 +2072,7 @@ async fn clock_skew_is_capped_whatever_is_configured() {
     let mut cfg = config(&issuer);
     cfg.clock_skew = Duration::from_secs(3600);
     let app = router(
-        AppState::new(Some("x".into()))
+        AppState::new(wayhouse_http::rotating::fixed("x"))
             .with_login_limits(roomy())
             .with_oidc(Oidc::new(cfg), false),
     );

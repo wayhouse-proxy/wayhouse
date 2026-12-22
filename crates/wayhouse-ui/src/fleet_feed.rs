@@ -55,10 +55,11 @@ impl FleetFeed {
 /// event into `feed`, reconnects with capped exponential backoff on
 /// disconnect. `tokio::spawn`ed from `main.rs`; never returns under normal
 /// operation.
-pub async fn run(base_url: String, token: Option<String>, feed: Arc<FleetFeed>) {
+pub async fn run(base_url: String, token: wayhouse_http::rotating::Token, feed: Arc<FleetFeed>) {
     let mut backoff = RECONNECT_MIN;
     loop {
-        match subscribe_once(&base_url, token.as_deref(), &feed).await {
+        let now = wayhouse_http::rotating::signing_of(&token);
+        match subscribe_once(&base_url, now.as_deref(), &feed).await {
             Ok(()) => {
                 backoff = RECONNECT_MIN;
                 tracing::warn!(

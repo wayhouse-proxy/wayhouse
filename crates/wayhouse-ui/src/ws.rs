@@ -228,7 +228,8 @@ mod tests {
 
         let feed = crate::fleet_feed::FleetFeed::new();
         feed.set_latest(r#"[{"instance":"h2"}]"#.to_string());
-        let state = crate::api::AppState::new(Some("secret".into())).with_fleet_feed(feed);
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
+            .with_fleet_feed(feed);
         let session = state.sessions.create(crate::session::Session {
             role: crate::role::Role::Viewer,
             username: None,
@@ -302,7 +303,7 @@ mod tests {
 
         let feed = crate::fleet_feed::FleetFeed::new();
         feed.set_latest(r#"[{"instance":"a"}]"#.to_string());
-        let state = crate::api::AppState::new(Some("secret".into()))
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_fleet_feed(feed.clone())
             .with_ws_session_recheck(recheck);
         let id = state.sessions.create(crate::session::Session {
@@ -377,7 +378,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let feed = crate::fleet_feed::FleetFeed::new();
         feed.set_latest(r#"[{"instance":"a"}]"#.to_string());
-        let state = crate::api::AppState::new(Some("secret".into()))
+        let state = crate::api::AppState::new(wayhouse_http::rotating::fixed("secret"))
             .with_session_limits(limits)
             .with_fleet_feed(feed)
             .with_ws_session_recheck(std::time::Duration::from_millis(50));
