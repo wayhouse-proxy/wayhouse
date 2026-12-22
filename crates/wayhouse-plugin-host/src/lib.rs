@@ -6,6 +6,7 @@ pub mod bindings;
 pub mod bounds;
 pub mod caps;
 pub mod conformance;
+pub mod fleet_nodes;
 pub mod http;
 pub mod manifest;
 pub mod module;
@@ -24,6 +25,7 @@ pub use caps::{
     Capabilities, HttpCap, HttpHost, SecretSlot, StateCap, Triggers, MAX_STATE_BYTES,
     MAX_TICK_INTERVAL_SECS, SUSPENDABLE,
 };
+pub use fleet_nodes::{FleetNode, FleetNodes, FleetNodesCap};
 pub use http::{HttpEngine, Transport};
 pub use manifest::{BindingDecl, BindingKind, Manifest, OptionsSchema};
 pub use module::{inspect, AbiVersion, ModuleError, ModuleInfo, HOST_ABI, MAX_MODULE_BYTES};

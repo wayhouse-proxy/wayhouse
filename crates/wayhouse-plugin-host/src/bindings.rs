@@ -51,10 +51,14 @@ const POSITIONS: &[(&str, BindingKind)] = &[
     ("routes.hosts[]", BindingKind::RouteHostPattern),
     ("routes.backends[]", BindingKind::Cidr),
     ("port_routes.backends[]", BindingKind::Cidr),
+    ("backends.networks[]", BindingKind::Cidr),
+    ("fleet_nodes.networks[]", BindingKind::Cidr),
     ("port_routes.ports[]", BindingKind::PortRange),
     ("http.hosts[].port", BindingKind::Int),
     ("routes.max_entries", BindingKind::Int),
     ("port_routes.max_entries", BindingKind::Int),
+    ("backends.max_entries", BindingKind::Int),
+    ("fleet_nodes.max_entries", BindingKind::Int),
 ];
 
 fn contains_placeholder(v: &Value) -> bool {
@@ -268,6 +272,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, literal);
+    }
+
+    #[test]
+    fn backends_and_fleet_nodes_networks_and_limits_can_be_install_options() {
+        let d = declared(json!({
+            "backends":{"networks":["${opt:net}"],"max_entries":"${opt:n}"},
+            "fleet_nodes":{"networks":["${opt:net}"],"max_entries":"${opt:n}"}}));
+        let mut v = good_values();
+        v.insert("n".into(), json!(8));
+        let got = resolve_caps(&d, Some(&all_bound()), &v).unwrap();
+        assert_eq!(got.backends.as_ref().unwrap().networks, ["10.0.0.0/8"]);
+        assert_eq!(got.fleet_nodes.as_ref().unwrap().max_entries, 8);
     }
 
     #[test]

@@ -30,6 +30,21 @@ describe("describeCapabilities", () => {
     ]);
   });
 
+  it("words backends and fleet_nodes, and ignores capabilities sent as null", () => {
+    const lines = describeCapabilities({
+      ...base,
+      backends: { networks: ["10.0.0.0/16"], max_entries: 64 },
+      fleet_nodes: { networks: ["203.0.113.0/24"], max_entries: 16 },
+    });
+    expect(lines).toEqual([
+      "Reads the health of up to 64 backends in 10.0.0.0/16",
+      "Reads up to 16 edge nodes with a public address in 203.0.113.0/24",
+    ]);
+    const nulls = { ...base, backends: null, fleet_nodes: null, gpu: null } as unknown as PluginCapabilities;
+    expect(unknownCapabilityKeys(nulls)).toEqual([]);
+    expect(describeCapabilities(nulls)).toEqual(["Asks for nothing"]);
+  });
+
   it("still shows what it has no wording for", () => {
     const caps = { ...base, gpu: true, triggers: { on_timer: false, on_gpu: true } } as unknown as PluginCapabilities;
     expect(unknownCapabilityKeys(caps)).toEqual(["gpu", "triggers.on_gpu"]);

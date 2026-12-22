@@ -172,7 +172,7 @@ protocol 1.2, config schema 3 (`web:` needs every proxy on 0.3.0 first), plugin 
   first schema 2 revision exists gets the newest schema 1 revision, not the newer ones, and
   keeps it until it is upgraded.
 - **Plugin ABI.** The version table has no plugin column: the plugin ABI was 0.1 in 0.2.0 and the host
-  requires an exact minor match while the major is 0 (0.3 since 0.4.0).
+  requires an exact minor match while the major is 0 (0.3 since 0.4.0, 0.4 since 0.6.0).
 
 ## Order of operations
 

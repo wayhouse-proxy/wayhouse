@@ -53,11 +53,23 @@ pub struct Capabilities {
     /// networks (ABI 0.3).
     #[serde(default)]
     pub backends: Option<crate::backends::BackendsCap>,
+    /// May call `fleet_nodes_get`: the edge nodes whose public addresses lie in these
+    /// networks (ABI 0.4).
+    #[serde(default)]
+    pub fleet_nodes: Option<crate::fleet_nodes::FleetNodesCap>,
 }
 
 /// The capabilities an operator can switch off for an install without revoking its approval
 /// (`Capabilities::suspend`). Triggers are not here: an install's `enabled` flag covers them.
-pub const SUSPENDABLE: &[&str] = &["log", "state", "http", "routes", "port_routes", "backends"];
+pub const SUSPENDABLE: &[&str] = &[
+    "log",
+    "state",
+    "http",
+    "routes",
+    "port_routes",
+    "backends",
+    "fleet_nodes",
+];
 
 impl Capabilities {
     /// Clears the named capabilities (names from [`SUSPENDABLE`]; others are ignored), so
@@ -72,6 +84,7 @@ impl Capabilities {
                 "routes" => self.routes = None,
                 "port_routes" => self.port_routes = None,
                 "backends" => self.backends = None,
+                "fleet_nodes" => self.fleet_nodes = None,
                 _ => {}
             }
         }
@@ -254,6 +267,15 @@ impl Capabilities {
                 return over("backends (a network or count beyond the approval)");
             }
         }
+        if let Some(want) = &self.fleet_nodes {
+            if !approved
+                .fleet_nodes
+                .as_ref()
+                .is_some_and(|a| want.within(a))
+            {
+                return over("fleet_nodes (a network or count beyond the approval)");
+            }
+        }
         if let Some(want) = &self.port_routes {
             if !approved
                 .port_routes
@@ -333,6 +355,9 @@ impl Capabilities {
         }
         if let Some(backends) = &caps.backends {
             backends.validate().map_err(ModuleError::CapsInvalid)?;
+        }
+        if let Some(fleet) = &caps.fleet_nodes {
+            fleet.validate().map_err(ModuleError::CapsInvalid)?;
         }
         if caps.backends.is_none() && caps.triggers.on_event.iter().any(|k| k == "backend_health") {
             return Err(ModuleError::CapsInvalid(

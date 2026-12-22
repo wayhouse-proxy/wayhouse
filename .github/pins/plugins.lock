@@ -2,4 +2,4 @@
 # conformance check (`wayhouse-plugin-check`), pinned by commit of the plugins repository.
 # Move it with the plugins repo's ABI pin whenever the plugin ABI changes (docs/plugins.md).
 repo = "wayhouse-proxy/plugins"
-rev = "cfe603ecff3f8931111ad1e29ebbbb1586e26841"
+rev = "5c9132db752f0d1d32d237c29b96d5d75403a53d"

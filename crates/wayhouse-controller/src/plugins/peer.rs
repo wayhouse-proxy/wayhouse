@@ -654,7 +654,10 @@ mod tests {
         // Level 6 predates the `backends` capability and `web` route kind (ABI 0.3).
         let old = check_support_answers(&[(2, Ok(who(6)))]).unwrap_err();
         assert!(old.contains("node 2") && old.contains("upgrade"), "{old}");
-        assert_eq!(PLUGIN_SUPPORT, 7);
+        // Level 7 predates the `fleet_nodes` capability (ABI 0.4).
+        let old = check_support_answers(&[(2, Ok(who(7)))]).unwrap_err();
+        assert!(old.contains("node 2") && old.contains("upgrade"), "{old}");
+        assert_eq!(PLUGIN_SUPPORT, 8);
     }
 
     fn unreachable() -> WhoamiError {
@@ -714,7 +717,7 @@ mod tests {
     fn module(tag: &str) -> Vec<u8> {
         wat::parse_str(format!(
             r#"(module
-  (@custom "wayhouse.plugin-abi" "\00\00\03\00")
+  (@custom "wayhouse.plugin-abi" "\00\00\04\00")
   (@custom "wayhouse.plugin-caps" "{{\"log\":true}}")
   (@custom "tag" "{tag}")
   (import "wayhouse" "log" (func $log (param i32 i32 i32)))
