@@ -59,6 +59,10 @@ struct Idp {
     token_uri: Mutex<Option<String>>,
     big_jwks: std::sync::atomic::AtomicBool,
     token_calls: Mutex<Vec<(HeaderMap, HashMap<String, String>)>>,
+    /// The UserInfo answer (status, content type, body); the endpoint is advertised only if set.
+    userinfo: Mutex<Option<(u16, &'static str, String)>>,
+    userinfo_uri: Mutex<Option<String>>,
+    userinfo_calls: Mutex<Vec<HeaderMap>>,
 }
 
 fn jwk_ed(kid: &str, kp: &Ed25519KeyPair) -> Value {
@@ -122,7 +126,20 @@ async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
         "jwks_uri": idp.jwks_uri.lock().unwrap().clone().unwrap_or(format!("{u}/jwks")),
         "response_types_supported": ["code"], "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA", "RS256"],
+        "userinfo_endpoint": idp.userinfo.lock().unwrap().as_ref().map(|_| {
+            idp.userinfo_uri.lock().unwrap().clone().unwrap_or(format!("{u}/userinfo"))
+        }),
     }))
+}
+
+async fn userinfo(State(idp): State<Arc<Idp>>, headers: HeaderMap) -> Response {
+    idp.userinfo_calls.lock().unwrap().push(headers);
+    let (status, ctype, body) = idp.userinfo.lock().unwrap().clone().unwrap();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, ctype)
+        .body(Body::from(body))
+        .unwrap()
 }
 
 async fn jwks(State(idp): State<Arc<Idp>>) -> Json<Value> {
@@ -189,11 +206,15 @@ async fn start_idp() -> Arc<Idp> {
         token_uri: Mutex::default(),
         big_jwks: std::sync::atomic::AtomicBool::new(false),
         token_calls: Mutex::default(),
+        userinfo: Mutex::default(),
+        userinfo_uri: Mutex::default(),
+        userinfo_calls: Mutex::default(),
     });
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/jwks", get(jwks))
         .route("/token", post(token))
+        .route("/userinfo", get(userinfo))
         .with_state(idp.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     *idp.url.lock().unwrap() = format!("http://{}", listener.local_addr().unwrap());
@@ -227,6 +248,23 @@ fn app(idp: &Idp) -> Router {
     let issuer = idp.url.lock().unwrap().clone();
     router(
         AppState::new(Some("local-break-glass".into()))
+            .with_oidc(Oidc::new(config(&issuer)), false),
+    )
+}
+
+/// Like [`app`], with a login throttle that does not get in the way of a long sequence.
+fn app_roomy(idp: &Idp) -> Router {
+    let issuer = idp.url.lock().unwrap().clone();
+    let limits = wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    };
+    router(
+        AppState::new(Some("local-break-glass".into()))
+            .with_login_limits(limits)
             .with_oidc(Oidc::new(config(&issuer)), false),
     )
 }
@@ -1151,4 +1189,220 @@ async fn a_shared_sso_session_works_on_another_replica_and_ends_on_logout() {
         "logout deletes the record"
     );
     assert_eq!(role_of(&first, &cookie).await, None);
+}
+
+fn serve_userinfo(idp: &Idp, status: u16, ctype: &'static str, body: &Value) {
+    *idp.userinfo.lock().unwrap() = Some((status, ctype, body.to_string()));
+}
+
+/// Claims without groups or a display name, as a provider that keeps them at UserInfo sends.
+fn bare(c: &mut Value) {
+    c.as_object_mut().unwrap().remove("groups");
+    c.as_object_mut().unwrap().remove("preferred_username");
+}
+
+#[tokio::test]
+async fn groups_missing_from_the_token_are_read_from_userinfo() {
+    let idp = start_idp().await;
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json; charset=utf-8",
+        &json!({"sub":"u-1","groups":["wayhouse-ops"],"preferred_username":"bob"}),
+    );
+    let app = app(&idp);
+    let cookie = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", bare).await);
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(
+        (me["role"].as_str(), me["username"].as_str()),
+        (Some("operator"), Some("sso:bob"))
+    );
+    let calls = idp.userinfo_calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0][header::AUTHORIZATION],
+        "Bearer at",
+        "the access token, nothing else"
+    );
+}
+
+#[tokio::test]
+async fn a_userinfo_answer_for_another_subject_is_refused_even_when_groups_were_in_the_token() {
+    let idp = start_idp().await;
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"someone-else","groups":["wayhouse-admins"]}),
+    );
+    let app = app(&idp);
+    // Groups are in the token; only the display name is missing, which still asks UserInfo.
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+    })
+    .await;
+    assert_refused(&resp, StatusCode::UNAUTHORIZED);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", bare).await;
+    assert_refused(&resp, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn no_group_in_either_place_is_still_default_deny() {
+    let idp = start_idp().await;
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","name":"x"}),
+    );
+    let app = app(&idp);
+    assert_refused(
+        &sign_in(&app, &idp, Alg::Ed, "k1", bare).await,
+        StatusCode::FORBIDDEN,
+    );
+}
+
+#[tokio::test]
+async fn a_failing_or_signed_userinfo_costs_the_login_only_when_groups_are_missing() {
+    let idp = start_idp().await;
+    let app = app_roomy(&idp);
+    for (status, ctype, body) in [
+        (500, "application/json", json!({})),
+        (200, "application/jwt", json!("eyJ.x.y")),
+        (
+            200,
+            "text/html",
+            json!({"sub":"u-1","groups":["wayhouse-admins"]}),
+        ),
+    ] {
+        serve_userinfo(&idp, status, ctype, &body);
+        assert_refused(
+            &sign_in(&app, &idp, Alg::Ed, "k1", bare).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+        // Groups came in the token: only the display name is lost, the login goes through.
+        let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+            c.as_object_mut().unwrap().remove("preferred_username");
+        })
+        .await;
+        assert_signed_in(&resp);
+    }
+}
+
+#[tokio::test]
+async fn userinfo_is_not_asked_when_the_token_has_what_is_needed_and_never_overrides_it() {
+    let idp = start_idp().await;
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","groups":["wayhouse-admins"],"preferred_username":"mallory"}),
+    );
+    let app = app(&idp);
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert!(
+        idp.userinfo_calls.lock().unwrap().is_empty(),
+        "nothing missing, nothing asked"
+    );
+    // Display name missing: asked, but the token's viewer group is not replaced by UserInfo's admin.
+    let cookie = assert_signed_in(
+        &sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+            c["groups"] = json!(["wayhouse-viewers"]);
+            c.as_object_mut().unwrap().remove("preferred_username");
+        })
+        .await,
+    );
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(me["role"], "viewer");
+    assert_eq!(me["username"], "sso:mallory");
+}
+
+#[tokio::test]
+async fn a_userinfo_endpoint_on_a_private_address_makes_the_provider_unusable() {
+    let idp = start_idp().await;
+    serve_userinfo(&idp, 200, "application/json", &json!({"sub":"u-1"}));
+    *idp.userinfo_uri.lock().unwrap() = Some("http://169.254.169.254/userinfo".into());
+    let app = app(&idp);
+    let resp = get_path(&app, "/ui/oidc/login", None).await;
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// An app whose display name comes from `email` and whose allow-file lists a person by email.
+fn app_email_display(idp: &Idp) -> (Router, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("allow.yaml");
+    std::fs::write(&file, "users:\n  - {email: carol@example.com}\n").unwrap();
+    let issuer = idp.url.lock().unwrap().clone();
+    let mut cfg = config(&issuer);
+    cfg.display_claim = "email".into();
+    cfg.allow_file = Some(file);
+    let oidc = Oidc::new(cfg);
+    oidc.reload_allow().unwrap();
+    let limits = wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    };
+    let state = AppState::new(Some("x".into()))
+        .with_login_limits(limits)
+        .with_oidc(oidc, false);
+    (router(state), dir)
+}
+
+#[tokio::test]
+async fn an_email_from_userinfo_never_arrives_without_its_verified_flag() {
+    let idp = start_idp().await;
+    let (app, _d) = app_email_display(&idp);
+    // The token has the groups but no email at all; UserInfo has the address but not the flag.
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com"}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+    // The token carries a verified flag but no address: UserInfo's address must not pair with it.
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com"}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+        c["email_verified"] = json!(true);
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_verified_email_pair_from_userinfo_is_taken_together() {
+    let idp = start_idp().await;
+    let (app, _d) = app_email_display(&idp);
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com","email_verified":true}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+    })
+    .await;
+    let cookie = assert_signed_in(&resp);
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(me["username"], "sso:carol@example.com");
 }
