@@ -309,7 +309,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let state = ProxyPeersState::new(store, Some("secret".into()), book);
+        let state = ProxyPeersState::new(store, crate::fixed_token("secret"), book);
         let app = router(state);
         let resp = app
             .oneshot(

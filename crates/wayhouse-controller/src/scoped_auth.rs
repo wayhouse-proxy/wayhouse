@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
+use wayhouse_http::rotating::RotatingSecret;
 
 /// What a scoped token may call. `*` stands for exactly one path segment.
 type Allowed = &'static [(&'static Method, &'static str)];
@@ -169,27 +170,27 @@ pub fn check(
 
 #[derive(Clone)]
 pub struct ScopedTokens {
-    admin: HeaderValue,
-    scoped: Vec<(Arc<str>, Allowed, Caller)>,
+    admin: Arc<RotatingSecret>,
+    scoped: Vec<(Arc<RotatingSecret>, Allowed, Caller)>,
     origins: Option<OriginLookup>,
 }
 
 impl ScopedTokens {
     /// `None` when there is nothing to promote (no admin token, or no scoped token set).
     pub fn new(
-        admin: Option<&str>,
-        proxy: Option<&str>,
-        agent: Option<&str>,
-        ui: Option<&str>,
+        admin: crate::Token,
+        proxy: crate::Token,
+        agent: crate::Token,
+        ui: crate::Token,
     ) -> Option<Self> {
-        let admin = HeaderValue::from_str(&format!("Bearer {}", admin?)).ok()?;
+        let admin = admin?;
         let scoped: Vec<_> = [
             (proxy, PROXY, Caller::Proxy),
             (agent, AGENT, Caller::SharedAgent),
             (ui, UI, Caller::Ui),
         ]
         .into_iter()
-        .filter_map(|(t, a, c)| Some((Arc::from(t?), a, c)))
+        .filter_map(|(t, a, c)| Some((t?, a, c)))
         .collect();
         (!scoped.is_empty()).then_some(Self {
             admin,
@@ -249,11 +250,7 @@ pub async fn promote(State(t): State<ScopedTokens>, mut req: Request, next: Next
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    let scope = presented.and_then(|p| {
-        t.scoped
-            .iter()
-            .find(|(tok, _, _)| wayhouse_http::token_eq(p, tok))
-    });
+    let scope = presented.and_then(|p| t.scoped.iter().find(|(tok, _, _)| tok.accepts(p)));
     let caller = match (scope, presented, &t.origins) {
         (Some((_, allowed, caller)), _, _) => {
             allows(allowed, req.method(), req.uri().path()).then(|| caller.clone())
@@ -265,9 +262,10 @@ pub async fn promote(State(t): State<ScopedTokens>, mut req: Request, next: Next
         }
         _ => None,
     };
-    if let Some(caller) = caller {
-        req.headers_mut()
-            .insert(header::AUTHORIZATION, t.admin.clone());
+    // The value the inner layers accept and, on a follower, forward to the leader.
+    let admin = HeaderValue::from_str(&format!("Bearer {}", t.admin.signing())).ok();
+    if let (Some(caller), Some(admin)) = (caller, admin) {
+        req.headers_mut().insert(header::AUTHORIZATION, admin);
         req.extensions_mut().insert(caller);
     }
     next.run(req).await
@@ -276,6 +274,7 @@ pub async fn promote(State(t): State<ScopedTokens>, mut req: Request, next: Next
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixed_token;
     use axum::body::Body;
     use axum::http::StatusCode;
     use axum::middleware;
@@ -291,12 +290,17 @@ mod tests {
     /// A stand-in for the real routers: everything sits behind the admin bearer check, and the
     /// scoped-token layer wraps the whole thing exactly as `main.rs` does.
     fn app() -> Router {
-        let tokens =
-            ScopedTokens::new(Some(ADMIN), Some(PROXY_T), Some(AGENT_T), Some(UI_T)).unwrap();
+        let tokens = ScopedTokens::new(
+            fixed_token(ADMIN),
+            fixed_token(PROXY_T),
+            fixed_token(AGENT_T),
+            fixed_token(UI_T),
+        )
+        .unwrap();
         Router::new()
             .route("/{*any}", any(|| async { "ok" }))
             .route_layer(middleware::from_fn_with_state(
-                wayhouse_http::server::BearerAuth::new(Some(ADMIN)),
+                wayhouse_http::server::BearerAuth::maybe_rotating(fixed_token(ADMIN)),
                 wayhouse_http::server::require_bearer,
             ))
             .layer(middleware::from_fn_with_state(tokens, promote))
@@ -471,9 +475,14 @@ mod tests {
     /// The same stand-in, with one enrolled origin ("home") and a handler that echoes who the
     /// layer says is calling.
     async fn origin_call(method: &str, path: &str, token: &str) -> (StatusCode, String) {
-        let tokens = ScopedTokens::new(Some(ADMIN), Some(PROXY_T), Some(AGENT_T), Some(UI_T))
-            .unwrap()
-            .with_origin_tokens(Arc::new(|t| (t == ORIGIN_T).then(|| "home".to_string())));
+        let tokens = ScopedTokens::new(
+            fixed_token(ADMIN),
+            fixed_token(PROXY_T),
+            fixed_token(AGENT_T),
+            fixed_token(UI_T),
+        )
+        .unwrap()
+        .with_origin_tokens(Arc::new(|t| (t == ORIGIN_T).then(|| "home".to_string())));
         let app =
             Router::new()
                 .route(
@@ -483,7 +492,7 @@ mod tests {
                     }),
                 )
                 .route_layer(middleware::from_fn_with_state(
-                    wayhouse_http::server::BearerAuth::new(Some(ADMIN)),
+                    wayhouse_http::server::BearerAuth::maybe_rotating(fixed_token(ADMIN)),
                     wayhouse_http::server::require_bearer,
                 ))
                 .layer(middleware::from_fn_with_state(tokens, promote));
@@ -587,7 +596,7 @@ mod tests {
 
     #[test]
     fn nothing_to_promote_without_both_an_admin_and_a_scoped_token() {
-        assert!(ScopedTokens::new(None, Some(PROXY_T), None, None).is_none());
-        assert!(ScopedTokens::new(Some(ADMIN), None, None, None).is_none());
+        assert!(ScopedTokens::new(None, fixed_token(PROXY_T), None, None).is_none());
+        assert!(ScopedTokens::new(fixed_token(ADMIN), None, None, None).is_none());
     }
 }

@@ -6,13 +6,16 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::routing::get;
 use axum::Router;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
+use wayhouse_http::live_secret;
+use wayhouse_http::policy::check_secret;
+use wayhouse_http::rotating::RotatingSecret;
 
 use crate::adopt::AdoptState;
 use crate::api::{self, AppState};
@@ -51,31 +54,16 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     auth_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--auth-token-file`, `$CREDENTIALS_DIRECTORY/auth-token` or `$WAYHOUSE_AUTH_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    auth_token: Option<String>,
-
     /// Bearer token for proxies: unlocks only what a proxy calls (config fetch and subscribe,
     /// sealed secrets, plugin routes, intent, tunnel peers), so a compromised proxy cannot
     /// administer the fleet. At least 16 bytes. Required with `--auth-token`.
     #[arg(long, value_name = "PATH")]
     proxy_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--proxy-token-file`, `$CREDENTIALS_DIRECTORY/proxy-token` or `$WAYHOUSE_PROXY_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    proxy_token: Option<String>,
-
     /// Bearer token for tunnel agents: unlocks only peer registration and the proxy-peers
     /// stream. At least 16 bytes. Required with `--auth-token`.
     #[arg(long, value_name = "PATH")]
     agent_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--agent-token-file`, `$CREDENTIALS_DIRECTORY/agent-token` or `$WAYHOUSE_AGENT_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    agent_token: Option<String>,
 
     /// Bearer token for the operator console (`wayhouse-ui`): unlocks only the routes the UI
     /// proxies, not sealed secrets, tunnel keys or the machine streams. At least 16 bytes. Needs
@@ -83,20 +71,10 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     ui_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--ui-token-file`, `$CREDENTIALS_DIRECTORY/ui-token` or `$WAYHOUSE_UI_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    ui_token: Option<String>,
-
     /// Token handed to a redeemed aggregator or proxy enrollment code, so it can accept (or
     /// push) telemetry. The same secret as the aggregator's `--ingest-token`. At least 16 bytes.
     #[arg(long, value_name = "PATH")]
     ingest_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--ingest-token-file`, `$CREDENTIALS_DIRECTORY/ingest-token` or `$WAYHOUSE_INGEST_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    ingest_token: Option<String>,
 
     /// The public half of the step-up key (`wayhouse-controller step-up init` makes it): the
     /// salt and the verifying key, one line. Minting a code for a role that receives the cluster
@@ -118,11 +96,6 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     metrics_token_file: Option<std::path::PathBuf>,
 
-    /// Resolved from `--metrics-token-file`, `$CREDENTIALS_DIRECTORY/metrics-token` or `$WAYHOUSE_METRICS_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    metrics_token: Option<String>,
-
     /// `standalone` (default) accepts writes directly. `slave` never does —
     /// it relays a parent controller's revision stream instead; requires
     /// `--parent-url` (phase 12 slice 1, see `docs/10` "Fleet topology").
@@ -136,11 +109,6 @@ struct Args {
     /// Bearer token this tier presents to its parent's `/config*` API.
     #[arg(long, value_name = "PATH")]
     parent_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--parent-token-file`, `$CREDENTIALS_DIRECTORY/parent-token` or `$WAYHOUSE_PARENT_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    parent_token: Option<String>,
 
     /// This node's own ID within its tier's Raft group. Required with
     /// `--ha-peers` (phase 12 slice 6, see `docs/10` "Intra-tier HA
@@ -200,11 +168,6 @@ struct Args {
     /// credential in this fleet.
     #[arg(long, value_name = "PATH")]
     ha_token_file: Option<std::path::PathBuf>,
-
-    /// Resolved from `--ha-token-file`, `$CREDENTIALS_DIRECTORY/ha-token` or `$WAYHOUSE_HA_TOKEN`;
-    /// never a command-line value.
-    #[arg(skip)]
-    ha_token: Option<String>,
 
     /// Allow a non-loopback `--listen` with no `--auth-token`. Without it the
     /// controller refuses that combination at startup. Only for deployments
@@ -410,6 +373,105 @@ only this route, so a scraper need not hold the admin token; without it the admi
 #[allow(dead_code)]
 async fn metrics_doc() {}
 
+/// A rotated token may not become another role's, or that role's holders would gain its rights.
+fn differs(
+    flag: &str,
+    value: &str,
+    others: &[&OnceLock<Arc<RotatingSecret>>],
+) -> Result<(), String> {
+    if others
+        .iter()
+        .any(|o| o.get().is_some_and(|o| o.accepts(value)))
+    {
+        return Err(format!(
+            "{flag} is another role's token: --auth-token, --proxy-token, --agent-token and \
+             --ui-token must all differ"
+        ));
+    }
+    Ok(())
+}
+
+/// Every token the controller holds, each following its source while it runs.
+struct Tokens {
+    auth: crate::Token,
+    proxy: crate::Token,
+    agent: crate::Token,
+    ui: crate::Token,
+    ingest: crate::Token,
+    metrics: crate::Token,
+    parent: crate::Token,
+    ha: crate::Token,
+}
+
+impl Tokens {
+    /// Reads them all; a rotation is held to the same rules as the start.
+    async fn watch(args: &Args) -> Result<Self, String> {
+        async fn strong(
+            name: &'static str,
+            flag: &'static str,
+            file: Option<&std::path::Path>,
+        ) -> Result<crate::Token, String> {
+            live_secret::watch(name, file, move |v| check_secret(flag, v)).await
+        }
+        // The four that must differ: each rotation is compared with the others.
+        let slots: Arc<[OnceLock<Arc<RotatingSecret>>; 4]> = Arc::default();
+        let names = [
+            ("auth-token", "--auth-token", &args.auth_token_file),
+            ("proxy-token", "--proxy-token", &args.proxy_token_file),
+            ("agent-token", "--agent-token", &args.agent_token_file),
+            ("ui-token", "--ui-token", &args.ui_token_file),
+        ];
+        let mut four: [crate::Token; 4] = Default::default();
+        for (i, (name, flag, file)) in names.into_iter().enumerate() {
+            let held = slots.clone();
+            four[i] = live_secret::watch(name, file.as_deref(), move |v| {
+                check_secret(flag, v)?;
+                let others: Vec<_> = (0..held.len())
+                    .filter(|j| *j != i)
+                    .map(|j| &held[j])
+                    .collect();
+                differs(flag, v, &others)
+            })
+            .await?;
+            if let Some(t) = &four[i] {
+                let _ = slots[i].set(t.clone());
+            }
+        }
+        let [auth, proxy, agent, ui] = four;
+        let first = |t: &crate::Token| t.as_deref().map(RotatingSecret::current);
+        crate::scoped_auth::check(
+            first(&auth).as_deref(),
+            first(&proxy).as_deref(),
+            first(&agent).as_deref(),
+            first(&ui).as_deref(),
+        )?;
+        Ok(Self {
+            auth,
+            proxy,
+            agent,
+            ui,
+            ingest: strong(
+                "ingest-token",
+                "--ingest-token",
+                args.ingest_token_file.as_deref(),
+            )
+            .await?,
+            metrics: strong(
+                "metrics-token",
+                "--metrics-token",
+                args.metrics_token_file.as_deref(),
+            )
+            .await?,
+            parent: live_secret::watch("parent-token", args.parent_token_file.as_deref(), |_| {
+                Ok(())
+            })
+            .await?,
+            // Required only with HA; `check_ha_token` says so at start.
+            ha: strong("ha-token", "--ha-token", args.ha_token_file.as_deref()).await?,
+        })
+    }
+}
+
 pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     let layered = wayhouse_settings::layer(
         "controller",
@@ -417,37 +479,15 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         argv.clone(),
     );
     let mut args = Args::parse_from(&layered.argv);
-    args.metrics_token =
-        wayhouse_http::secret_arg::resolve("metrics-token", args.metrics_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.proxy_token =
-        wayhouse_http::secret_arg::resolve("proxy-token", args.proxy_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.agent_token =
-        wayhouse_http::secret_arg::resolve("agent-token", args.agent_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.ui_token = wayhouse_http::secret_arg::resolve("ui-token", args.ui_token_file.as_deref())
-        .map_err(anyhow::Error::msg)?;
-    args.ingest_token =
-        wayhouse_http::secret_arg::resolve("ingest-token", args.ingest_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
     args.enroll_step_up_pubkey = wayhouse_http::secret_arg::resolve(
         "enroll-step-up-pubkey",
         args.enroll_step_up_pubkey_file.as_deref(),
     )
     .map_err(anyhow::Error::msg)?;
-    args.parent_token =
-        wayhouse_http::secret_arg::resolve("parent-token", args.parent_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-    args.ha_token = wayhouse_http::secret_arg::resolve("ha-token", args.ha_token_file.as_deref())
-        .map_err(anyhow::Error::msg)?;
     args.ha_join_proof =
         wayhouse_http::secret_arg::resolve("ha-join-proof", args.ha_join_proof_file.as_deref())
             .map_err(anyhow::Error::msg)?;
-    args.auth_token =
-        wayhouse_http::secret_arg::resolve("auth-token", args.auth_token_file.as_deref())
-            .map_err(anyhow::Error::msg)?;
-
+    let tokens = Tokens::watch(&args).await.map_err(anyhow::Error::msg)?;
     if args.role == Role::Slave && args.parent_url.is_none() {
         anyhow::bail!("--role slave requires --parent-url");
     }
@@ -457,7 +497,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         wayhouse_http::bearer::check_bearer_transport(
             "--parent-url",
             url,
-            args.parent_token.is_some(),
+            tokens.parent.is_some(),
             args.allow_insecure_controller,
         )
         .map_err(anyhow::Error::msg)?;
@@ -477,28 +517,15 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!(e))?;
     ha::check_ha_token(
         !args.ha_peers.is_empty() || args.ha_join,
-        args.ha_token.as_deref(),
+        tokens.ha.as_deref().map(RotatingSecret::current).as_deref(),
     )
     .map_err(|e| anyhow::anyhow!(e))?;
-    wayhouse_http::policy::check_optional_secret("--auth-token", args.auth_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
-    crate::scoped_auth::check(
-        args.auth_token.as_deref(),
-        args.proxy_token.as_deref(),
-        args.agent_token.as_deref(),
-        args.ui_token.as_deref(),
-    )
-    .map_err(|e| anyhow::anyhow!(e))?;
-    wayhouse_http::policy::check_optional_secret("--ingest-token", args.ingest_token.as_deref())
-        .map_err(anyhow::Error::msg)?;
     let step_up_key = args
         .enroll_step_up_pubkey
         .as_deref()
         .map(wayhouse_enroll::step_up::StepUpKey::parse)
         .transpose()
         .map_err(|e| anyhow::anyhow!("--enroll-step-up-pubkey-file: {e}"))?;
-    wayhouse_http::policy::check_optional_secret("--metrics-token", args.metrics_token.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
     let (tunnel_network, stale_after) = crate::addresses::resolve_flags(
         args.tunnel_network.as_deref(),
         &args.tunnel_stale_after,
@@ -525,7 +552,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     wayhouse_http::policy::check_exposure(
         "wayhouse-controller",
         args.listen,
-        args.auth_token.is_some(),
+        tokens.auth.is_some(),
         args.insecure_no_auth,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
@@ -607,7 +634,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     tracing::info!(
         data_dir = %args.data_dir.display(),
         ?current_revision,
-        auth = args.auth_token.is_some(),
+        auth = tokens.auth.is_some(),
         role = %args.role,
         "controller store opened"
     );
@@ -666,7 +693,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         Some(n) => tracing::info!(network = %n, "tunnel address allocation enabled"),
         None => tracing::info!("no --tunnel-network: pin-only tunnel addresses (no allocation)"),
     }
-    let mut peers_state = PeersState::new(peers_store, args.auth_token.clone(), book.clone());
+    let mut peers_state = PeersState::new(peers_store, tokens.auth.clone(), book.clone());
 
     // A fourth separate database (phase 14 slice 7) — the proxy-peers
     // registry, the mirror image of the backend-peers one above (see
@@ -682,21 +709,18 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         "proxy-peers store opened"
     );
     let mut proxy_peers_state =
-        ProxyPeersState::new(proxy_peers_store, args.auth_token.clone(), book.clone());
-    let mut addresses_state = crate::addresses::api::AddressesState::new(
-        book.clone(),
-        args.auth_token.clone(),
-        stale_after,
-    );
+        ProxyPeersState::new(proxy_peers_store, tokens.auth.clone(), book.clone());
+    let mut addresses_state =
+        crate::addresses::api::AddressesState::new(book.clone(), tokens.auth.clone(), stale_after);
 
     // Shared, mutable across `AppState` and `IntentState` — `adopt` flips
     // this one cell and both write gates see it instantly (see
     // `role::RoleHandle`'s doc for why a plain `Role` field per state
     // wouldn't work once adoption exists).
     let role_handle = RoleHandle::new(args.role);
-    let mut config_state = AppState::try_new(store, args.auth_token.clone(), role_handle.clone())?;
+    let mut config_state = AppState::try_new(store, tokens.auth.clone(), role_handle.clone())?;
     let mut intent_state_val =
-        IntentState::try_new(intent_store, role_handle.clone(), args.auth_token.clone())?;
+        IntentState::try_new(intent_store, role_handle.clone(), tokens.auth.clone())?;
 
     // Intra-tier HA (phase 12 slice 6): one Raft group per tier replicating
     // both the config and intent logs together — see `crate::ha`'s
@@ -717,7 +741,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             ha::peers::check_peer_transport(&node.addr).map_err(anyhow::Error::msg)?;
         }
         // `--ha-join` leaves `peers` empty: this node never initializes.
-        let ha_token: Option<Arc<str>> = args.ha_token.clone().map(Arc::from);
+        let ha_token = tokens.ha.clone();
 
         let ha_dir = args.data_dir.join("ha");
         let db = crate::kv::Db::open(&ha_dir)
@@ -889,12 +913,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         // `intent::relay`'s doc) — its relay just subscribes from its stored
         // cursor.
         if state.ha.is_none() {
-            if let Err(e) = crate::parent_client::seed_if_cold(
-                &parent_url,
-                args.parent_token.as_deref(),
-                &state,
-            )
-            .await
+            let signing = tokens.parent.as_deref().map(RotatingSecret::signing);
+            if let Err(e) =
+                crate::parent_client::seed_if_cold(&parent_url, signing.as_deref(), &state).await
             {
                 tracing::warn!(
                     error = %e, parent = %parent_url,
@@ -905,22 +926,22 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
 
         tokio::spawn(crate::parent_client::run(
             parent_url.clone(),
-            args.parent_token.clone(),
+            tokens.parent.clone(),
             state.clone(),
         ));
         tokio::spawn(crate::intent::relay::run(
             parent_url,
-            args.parent_token,
+            tokens.parent.clone(),
             intent_state.clone(),
         ));
     }
 
-    let admin_token: Option<Arc<str>> = args.auth_token.as_deref().map(Arc::from);
+    let admin_token = tokens.auth.clone();
     let adopt_state = AdoptState {
         role: role_handle,
         config: state.clone(),
         intent: intent_state.clone(),
-        auth_token: args.auth_token.clone().map(Arc::from),
+        auth_token: tokens.auth.clone(),
     };
 
     let (ui_store, ui_ha) = match &ha_handle {
@@ -937,8 +958,8 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         .route("/healthz", get(healthz))
         .merge(wayhouse_http::metrics::router(
             prometheus,
-            wayhouse_http::server::BearerAuth::new(
-                args.metrics_token.as_deref().or(admin_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(
+                tokens.metrics.clone().or_else(|| admin_token.clone()),
             ),
         ))
         .merge(api::router((*state).clone()))
@@ -951,7 +972,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                     crate::origin::guard,
                 ))
                 .route_layer(axum::middleware::from_fn_with_state(
-                    wayhouse_http::server::BearerAuth::new(admin_token.as_deref()),
+                    wayhouse_http::server::BearerAuth::maybe_rotating(admin_token.clone()),
                     wayhouse_http::server::require_bearer,
                 )),
         )
@@ -1068,7 +1089,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
                 if let Some(reconciler) = reconciler {
                     plugin_routes = plugin_routes.merge(crate::plugins::declared::router(
                         reconciler.clone(),
-                        admin_token.as_deref(),
+                        &admin_token,
                     ));
                     drop(crate::plugins::declared::spawn(reconciler));
                 }
@@ -1189,10 +1210,10 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         .merge(crate::enroll::router(
             ui_state.clone(),
             crate::enroll::Grants {
-                agent_token: args.agent_token.as_deref().map(std::sync::Arc::from),
-                ui_token: args.ui_token.as_deref().map(std::sync::Arc::from),
-                proxy_token: args.proxy_token.as_deref().map(std::sync::Arc::from),
-                ingest_token: args.ingest_token.as_deref().map(std::sync::Arc::from),
+                agent_token: tokens.agent.clone(),
+                ui_token: tokens.ui.clone(),
+                proxy_token: tokens.proxy.clone(),
+                ingest_token: tokens.ingest.clone(),
                 step_up: step_up_key,
                 tunnel_network: args.tunnel_network.as_deref().map(std::sync::Arc::from),
             },
@@ -1207,10 +1228,10 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     }
 
     if let Some(t) = crate::scoped_auth::ScopedTokens::new(
-        args.auth_token.as_deref(),
-        args.proxy_token.as_deref(),
-        args.agent_token.as_deref(),
-        args.ui_token.as_deref(),
+        tokens.auth.clone(),
+        tokens.proxy.clone(),
+        tokens.agent.clone(),
+        tokens.ui.clone(),
     ) {
         let t = t.with_origin_tokens(crate::origin::lookup(ui_store.clone()));
         app = app.layer(axum::middleware::from_fn_with_state(

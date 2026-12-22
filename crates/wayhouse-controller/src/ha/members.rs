@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
+use wayhouse_http::rotating::RotatingSecret;
 
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -48,7 +49,7 @@ const FORWARDED: &str = "x-wayhouse-forwarded";
 struct MembersState {
     ha: Arc<HaHandle>,
     /// Same posture as `/admin/adopt`: `None` leaves the routes open.
-    auth_token: Option<Arc<str>>,
+    auth_token: crate::Token,
     /// Carries a forwarded add, bounded by [`MEMBER_ADD_TIMEOUT`].
     add_client: reqwest::Client,
 }
@@ -90,7 +91,7 @@ struct MembersOut {
 )]
 pub(crate) struct MembersDoc;
 
-pub fn router(ha: Arc<HaHandle>, auth_token: Option<Arc<str>>) -> Router {
+pub fn router(ha: Arc<HaHandle>, auth_token: crate::Token) -> Router {
     let state = MembersState {
         ha,
         auth_token,
@@ -100,7 +101,7 @@ pub fn router(ha: Arc<HaHandle>, auth_token: Option<Arc<str>>) -> Router {
         .route("/admin/ha/members", get(list).post(add))
         .route("/admin/ha/members/{id}", delete(remove).put(readdress))
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(state)
@@ -520,7 +521,10 @@ async fn add_member(
         &ha.forward,
         addr,
         id,
-        ha.ha_token.as_deref(),
+        ha.ha_token
+            .as_deref()
+            .map(RotatingSecret::signing)
+            .as_deref(),
         !already_learner,
     )
     .await
@@ -665,7 +669,17 @@ async fn readdress(
     if !members.voters.contains_key(&id) && !members.learners.contains_key(&id) {
         return error(StatusCode::NOT_FOUND, format!("node {id} is not a member"));
     }
-    if let Err(e) = verify_identity(&ha.forward, &req.addr, id, ha.ha_token.as_deref(), false).await
+    if let Err(e) = verify_identity(
+        &ha.forward,
+        &req.addr,
+        id,
+        ha.ha_token
+            .as_deref()
+            .map(RotatingSecret::signing)
+            .as_deref(),
+        false,
+    )
+    .await
     {
         return e.into_response();
     }
@@ -859,7 +873,7 @@ mod tests {
     #[tokio::test]
     async fn the_routes_need_the_auth_token_when_one_is_set() {
         let (ha, _cluster, _dir) = single_node(1, "127.0.0.1:1").await;
-        let app = router(ha, Some(Arc::from("s3cret")));
+        let app = router(ha, crate::fixed_token("s3cret"));
         let (status, _) = call(&app, "GET", "/admin/ha/members", serde_json::json!({})).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }

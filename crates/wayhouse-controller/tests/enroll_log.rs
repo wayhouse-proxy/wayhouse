@@ -96,7 +96,7 @@ async fn no_secret_reaches_the_log_even_at_trace() {
     let store = UiStore::open(&wayhouse_controller::kv::Db::open(dir.path()).unwrap()).unwrap();
     let ui = UiState {
         store,
-        auth_token: Some(Arc::from(ADMIN)),
+        auth_token: wayhouse_controller::fixed_token(ADMIN),
         ha: None,
         keyring: wayhouse_secrets::KeyringHandle::new(
             wayhouse_secrets::Keyring::parse(KEY).unwrap(),
@@ -105,10 +105,10 @@ async fn no_secret_reaches_the_log_even_at_trace() {
     let app = wayhouse_controller::enroll::router(
         ui,
         wayhouse_controller::enroll::Grants {
-            agent_token: Some(Arc::from(AGENT)),
+            agent_token: wayhouse_controller::fixed_token(AGENT),
             ui_token: None,
-            proxy_token: Some(Arc::from(PROXY)),
-            ingest_token: Some(Arc::from(INGEST)),
+            proxy_token: wayhouse_controller::fixed_token(PROXY),
+            ingest_token: wayhouse_controller::fixed_token(INGEST),
             step_up: Some(wayhouse_enroll::step_up::StepUpKey {
                 salt: salt(),
                 public: signing_key().verifying_key().to_bytes(),

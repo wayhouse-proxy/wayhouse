@@ -19,7 +19,7 @@ use crate::ha::cluster_state::ClusterState;
 pub struct AddressesState {
     book: Arc<AddressBook>,
     /// Same posture as the registries: `None` leaves the API open.
-    auth_token: Option<Arc<str>>,
+    auth_token: crate::Token,
     stale_after: Duration,
     /// Under HA the network is the one the cluster recorded, not the book's
     /// (the state machine hands the book the network with each entry).
@@ -29,10 +29,10 @@ pub struct AddressesState {
 }
 
 impl AddressesState {
-    pub fn new(book: Arc<AddressBook>, auth_token: Option<String>, stale_after: Duration) -> Self {
+    pub fn new(book: Arc<AddressBook>, auth_token: crate::Token, stale_after: Duration) -> Self {
         AddressesState {
             book,
-            auth_token: auth_token.map(Arc::from),
+            auth_token,
             stale_after,
             cluster: None,
             peers: None,
@@ -96,7 +96,7 @@ pub fn router(state: AddressesState) -> Router {
     let routes = Router::new()
         .route("/tunnel/addresses", get(list))
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "controller").with_state(state)
@@ -302,7 +302,7 @@ mod tests {
         );
         let s = AddressesState::new(
             book.clone(),
-            token.map(str::to_string),
+            token.and_then(crate::fixed_token),
             Duration::from_secs(86400),
         );
         (s, book, dir)

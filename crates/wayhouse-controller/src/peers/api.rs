@@ -301,7 +301,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let state = PeersState::new(store, Some("secret".into()), book);
+        let state = PeersState::new(store, crate::fixed_token("secret"), book);
         let app = router(state);
         let resp = app
             .oneshot(
@@ -610,7 +610,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let app = router(PeersState::new(store, Some("secret".into()), book));
+        let app = router(PeersState::new(store, crate::fixed_token("secret"), book));
         let resp = app
             .oneshot(
                 Request::delete("/peers/x")

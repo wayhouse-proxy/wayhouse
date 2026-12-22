@@ -200,7 +200,7 @@ pub struct RegistryState<R: Registration> {
     /// Bearer token every request must present, or `None` to leave the API
     /// open — same posture as `crate::api::AppState`'s and
     /// `crate::intent::api::IntentState`'s own `auth_token`.
-    auth_token: Option<Arc<str>>,
+    auth_token: crate::Token,
     /// The shared tunnel-address book every registration claims from.
     book: Arc<AddressBook>,
     /// Serialises POST (claim -> register) against DELETE (check -> remove ->
@@ -247,7 +247,7 @@ impl PubkeyIndex {
 }
 
 impl<R: Registration> RegistryState<R> {
-    pub fn new(store: Arc<Store>, auth_token: Option<String>, book: Arc<AddressBook>) -> Self {
+    pub fn new(store: Arc<Store>, auth_token: crate::Token, book: Arc<AddressBook>) -> Self {
         let (updates, _rx) = broadcast::channel(UPDATES_CAPACITY);
         let current = store
             .db()
@@ -258,7 +258,7 @@ impl<R: Registration> RegistryState<R> {
             current,
             updates,
             subscribers: Arc::new(tokio::sync::Semaphore::new(MAX_SUBSCRIBERS)),
-            auth_token: auth_token.map(Arc::from),
+            auth_token,
             book,
             write_lock: Arc::new(std::sync::Mutex::new(())),
             ha: None,
@@ -603,7 +603,7 @@ pub fn router<R: Registration>(state: RegistryState<R>, base: &str) -> Router {
             get(get_one::<R>).delete(delete_one::<R>),
         )
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "controller").with_state(state)

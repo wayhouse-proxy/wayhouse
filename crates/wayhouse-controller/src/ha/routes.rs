@@ -45,7 +45,7 @@ pub fn router(ha: Arc<HaHandle>) -> Router {
     // unauthenticated request never reaches the gate (which logs and counts mismatches).
     wayhouse_http::protocol::gate(routes, "raft")
         .layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(ha.ha_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(ha.ha_token.clone()),
             wayhouse_http::server::require_bearer,
         ))
         .with_state(ha)
@@ -246,7 +246,7 @@ mod tests {
         let ha = Arc::new(HaHandle {
             raft: ha.raft.clone(),
             node_id: ha.node_id,
-            ha_token: Some("t".repeat(32).into()),
+            ha_token: crate::fixed_token(&"t".repeat(32)),
             forward: ha.forward.clone(),
             pre_ha: ha.pre_ha.clone(),
             secret_keys: ha.secret_keys.clone(),

@@ -38,7 +38,7 @@ pub struct IntentState {
     /// `auth_token`, deliberately a separate field/check (not shared
     /// middleware) since `IntentState` and `crate::api::AppState` are
     /// distinct `axum` states.
-    pub auth_token: Option<Arc<str>>,
+    pub auth_token: crate::Token,
     /// `Some` when `--ha-peers` is set (phase 12 slice 6) — see
     /// `crate::api::AppState::ha`'s doc, the config side of the same knob.
     pub ha: Option<Arc<crate::ha::HaHandle>>,
@@ -52,7 +52,7 @@ impl IntentState {
     pub fn try_new(
         store: Arc<Store>,
         role: RoleHandle,
-        auth_token: Option<String>,
+        auth_token: crate::Token,
     ) -> Result<Self, StoreError> {
         let (updates, _rx) = broadcast::channel(UPDATES_CAPACITY);
         let relay = RelayCursor::open(store.db())?;
@@ -60,7 +60,7 @@ impl IntentState {
             store,
             updates,
             role,
-            auth_token: auth_token.map(Arc::from),
+            auth_token,
             ha: None,
             relay,
         })
@@ -68,7 +68,7 @@ impl IntentState {
 
     /// Test convenience: [`Self::try_new`] on a store that is known to open.
     #[cfg(test)]
-    pub fn new(store: Arc<Store>, role: RoleHandle, auth_token: Option<String>) -> Self {
+    pub fn new(store: Arc<Store>, role: RoleHandle, auth_token: crate::Token) -> Self {
         Self::try_new(store, role, auth_token).expect("opening the relay cursor tree")
     }
 
@@ -187,7 +187,7 @@ pub fn router(state: IntentState) -> Router {
         .route("/intent", axum::routing::post(submit_intent))
         .route("/intent/subscribe", get(subscribe))
         .route_layer(axum::middleware::from_fn_with_state(
-            wayhouse_http::server::BearerAuth::new(state.auth_token.as_deref()),
+            wayhouse_http::server::BearerAuth::maybe_rotating(state.auth_token.clone()),
             wayhouse_http::server::require_bearer,
         ));
     wayhouse_http::protocol::gate(routes, "controller").with_state(state)

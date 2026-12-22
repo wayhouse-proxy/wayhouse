@@ -45,6 +45,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use wayhouse_http::rotating::RotatingSecret;
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
@@ -136,10 +137,10 @@ fn ip_key(ip: IpAddr) -> String {
 /// minted (agents still enroll on a controller without auth tokens, as before).
 #[derive(Clone, Default)]
 pub struct Grants {
-    pub agent_token: Option<Arc<str>>,
-    pub ui_token: Option<Arc<str>>,
-    pub proxy_token: Option<Arc<str>>,
-    pub ingest_token: Option<Arc<str>>,
+    pub agent_token: crate::Token,
+    pub ui_token: crate::Token,
+    pub proxy_token: crate::Token,
+    pub ingest_token: crate::Token,
     /// The public half of the step-up key; `None` means no mint that needs a step-up can be made.
     pub step_up: Option<wayhouse_enroll::step_up::StepUpKey>,
     /// This controller's `--tunnel-network`, given to a replica (it must match the cluster's).
@@ -167,7 +168,7 @@ pub(crate) struct EnrollDoc;
 
 pub fn router(ui: UiState, grants: Grants) -> Router {
     let auth = middleware::from_fn_with_state(
-        wayhouse_http::server::BearerAuth::new(ui.auth_token.as_deref()),
+        wayhouse_http::server::BearerAuth::maybe_rotating(ui.auth_token.clone()),
         wayhouse_http::server::require_bearer,
     );
     let st = EnrollState {
@@ -1344,6 +1345,8 @@ async fn grant_files(
     stored_psk: Option<Zeroizing<String>>,
 ) -> Result<std::collections::BTreeMap<String, String>, Response> {
     let g = &st.grants;
+    // The newest value: whoever enrolls now has no older one to be compatible with.
+    let now = |t: &crate::Token| t.as_deref().map(RotatingSecret::current);
     let mut f = std::collections::BTreeMap::new();
     let mut put = |k: &str, v: Option<&str>| {
         if let Some(v) = v {
@@ -1373,31 +1376,33 @@ async fn grant_files(
                 "agent-token",
                 own.as_deref()
                     .map(String::as_str)
-                    .or(g.agent_token.as_deref()),
+                    .or(now(&g.agent_token).as_deref()),
             );
         }
         Role::Proxy => {
-            put("controller-token", g.proxy_token.as_deref());
-            put("aggregator-token", g.ingest_token.as_deref());
+            put("controller-token", now(&g.proxy_token).as_deref());
+            put("aggregator-token", now(&g.ingest_token).as_deref());
             put("secret.keys", Some(&st.ui.keyring.current().export()));
         }
-        Role::Aggregator => put("ingest-token", g.ingest_token.as_deref()),
+        Role::Aggregator => put("ingest-token", now(&g.ingest_token).as_deref()),
         // The scoped UI token when the controller has one; the admin token otherwise.
         Role::Ui => put(
             "controller-token",
-            g.ui_token.as_deref().or(st.ui.auth_token.as_deref()),
+            now(&g.ui_token)
+                .or_else(|| now(&st.ui.auth_token))
+                .as_deref(),
         ),
         Role::Controller => {
             put(
                 "ha-token",
-                st.ui.ha.as_ref().and_then(|h| h.ha_token.as_deref()),
+                st.ui.ha.as_ref().and_then(|h| now(&h.ha_token)).as_deref(),
             );
             put("secret.keys", Some(&st.ui.keyring.current().export()));
-            put("auth-token", st.ui.auth_token.as_deref());
-            put("proxy-token", g.proxy_token.as_deref());
-            put("agent-token", g.agent_token.as_deref());
-            put("ui-token", g.ui_token.as_deref());
-            put("ingest-token", g.ingest_token.as_deref());
+            put("auth-token", now(&st.ui.auth_token).as_deref());
+            put("proxy-token", now(&g.proxy_token).as_deref());
+            put("agent-token", now(&g.agent_token).as_deref());
+            put("ui-token", now(&g.ui_token).as_deref());
+            put("ingest-token", now(&g.ingest_token).as_deref());
             put(
                 "enroll-step-up-pubkey",
                 g.step_up
@@ -1575,7 +1580,7 @@ mod tests {
         );
         let ui = UiState {
             store: store.clone(),
-            auth_token: admin.map(Arc::from),
+            auth_token: admin.and_then(crate::fixed_token),
             ha: None,
             keyring: keyring.clone(),
         };
@@ -1583,10 +1588,10 @@ mod tests {
             app: router(
                 ui,
                 Grants {
-                    agent_token: Some(Arc::from(AGENT)),
-                    ui_token: ui_token.map(Arc::from),
-                    proxy_token: Some(Arc::from(PROXY)),
-                    ingest_token: Some(Arc::from(INGEST)),
+                    agent_token: crate::fixed_token(AGENT),
+                    ui_token: ui_token.and_then(crate::fixed_token),
+                    proxy_token: crate::fixed_token(PROXY),
+                    ingest_token: crate::fixed_token(INGEST),
                     step_up: Some(step_up_key().1.clone()),
                     tunnel_network: Some(Arc::from("10.60.0.0/24")),
                 },
@@ -1970,7 +1975,7 @@ mod tests {
         put(&t, Kind::Enrollment, "cccccccc".into(), held);
         let ui = UiState {
             store: t.store.clone(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: None,
             keyring: t.keyring.clone(),
         };
@@ -2042,7 +2047,7 @@ mod tests {
         let t = setup(Some(KEY));
         let ui = UiState {
             store: t.store.clone(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: None,
             keyring: t.keyring.clone(),
         };
@@ -2089,7 +2094,7 @@ mod tests {
         let t = setup(Some(KEY));
         let ui = UiState {
             store: t.store.clone(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: None,
             keyring: t.keyring.clone(),
         };
@@ -2657,15 +2662,15 @@ mod tests {
         router(
             UiState {
                 store: t.store.clone(),
-                auth_token: Some(Arc::from(ADMIN)),
+                auth_token: crate::fixed_token(ADMIN),
                 ha: None,
                 keyring: t.keyring.clone(),
             },
             Grants {
-                agent_token: Some(Arc::from(AGENT)),
-                ui_token: Some(Arc::from(UI)),
-                proxy_token: Some(Arc::from(PROXY)),
-                ingest_token: Some(Arc::from(INGEST)),
+                agent_token: crate::fixed_token(AGENT),
+                ui_token: crate::fixed_token(UI),
+                proxy_token: crate::fixed_token(PROXY),
+                ingest_token: crate::fixed_token(INGEST),
                 step_up: Some(step_up_key().1.clone()),
                 tunnel_network: Some(Arc::from("10.60.0.0/24")),
             },
@@ -2742,7 +2747,7 @@ mod tests {
         put(&t, Kind::Enrollment, uri[13..].to_owned(), rec);
         let ui = UiState {
             store: t.store.clone(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: None,
             keyring: t.keyring.clone(),
         };
@@ -2963,7 +2968,7 @@ mod tests {
             wayhouse_secrets::KeyringHandle::new(wayhouse_secrets::Keyring::parse(KEY).unwrap());
         let ui = UiState {
             store: store.clone(),
-            auth_token: Some(Arc::from(ADMIN)),
+            auth_token: crate::fixed_token(ADMIN),
             ha: Some(ha.clone()),
             keyring: keyring.clone(),
         };
@@ -2971,10 +2976,10 @@ mod tests {
             app: router(
                 ui,
                 Grants {
-                    agent_token: Some(Arc::from(AGENT)),
+                    agent_token: crate::fixed_token(AGENT),
                     ui_token: None,
-                    proxy_token: Some(Arc::from(PROXY)),
-                    ingest_token: Some(Arc::from(INGEST)),
+                    proxy_token: crate::fixed_token(PROXY),
+                    ingest_token: crate::fixed_token(INGEST),
                     step_up: Some(step_up_key().1.clone()),
                     tunnel_network: Some(Arc::from("10.60.0.0/24")),
                 },

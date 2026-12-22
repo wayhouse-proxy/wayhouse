@@ -17,6 +17,7 @@ api /release-feed.json.sig
 api /slow
 api /v1/auth/approle/login
 api /v1/kv/data/a
+api /v1/kv/data/closed
 api /v1/kv/data/moved
 api /v1/kv/data/wayhouse/proxy
 api /sniffers/demo.json

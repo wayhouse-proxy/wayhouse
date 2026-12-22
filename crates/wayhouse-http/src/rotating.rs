@@ -70,6 +70,13 @@ impl RotatingSecret {
         }
     }
 
+    /// The newest value: what to give someone who does not hold it yet.
+    #[must_use]
+    pub fn current(&self) -> Arc<str> {
+        let s = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        s.current.clone()
+    }
+
     /// Every value that is acceptable now: the current one, then the old one inside its window.
     #[must_use]
     pub fn accepted(&self) -> Vec<Arc<str>> {
