@@ -43,7 +43,7 @@ pub enum FetchError {
 pub struct Rotation {
     pub client: reqwest::Client,
     pub controller_url: String,
-    pub token: Option<String>,
+    pub token: wayhouse_http::rotating::Token,
     pub reg: Registration,
     /// The key file; the generation lives beside it.
     pub psk_file: PathBuf,
@@ -60,7 +60,7 @@ impl Rotation {
         );
         let mut req = self.client.get(&url);
         if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
+            req = req.bearer_auth(t.signing());
         }
         let resp = req
             .send()
@@ -122,7 +122,7 @@ impl Rotation {
             let acked = register::register_once(
                 &self.client,
                 &self.controller_url,
-                self.token.as_deref(),
+                wayhouse_http::rotating::signing_of(&self.token).as_deref(),
                 &self.reg,
             )
             .await;
@@ -232,7 +232,9 @@ mod tests {
         let rot = Rotation {
             client: register::http_client(),
             controller_url: url,
-            token: Some("token".into()),
+            token: Some(Arc::new(wayhouse_http::rotating::RotatingSecret::new(
+                "token",
+            ))),
             reg: Registration {
                 name: "home".into(),
                 pubkey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),

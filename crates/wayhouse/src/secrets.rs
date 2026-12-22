@@ -170,7 +170,7 @@ pub async fn resolve_config(
 #[derive(Default, Clone)]
 pub struct SecretSource {
     /// The controller URL and the token to reach it with.
-    pub controller: Option<(String, Option<String>)>,
+    pub controller: Option<(String, wayhouse_http::rotating::Token)>,
     /// `--secrets-file`, for a file-config proxy.
     pub file: Option<std::path::PathBuf>,
     pub key_file: Option<std::path::PathBuf>,
@@ -181,8 +181,12 @@ impl SecretSource {
         &self,
         cfg: wayhouse_config::Config,
     ) -> anyhow::Result<wayhouse_config::Config> {
+        let token = self
+            .controller
+            .as_ref()
+            .and_then(|(_, t)| wayhouse_http::rotating::signing_of(t));
         let store = match (&self.controller, &self.file) {
-            (Some((url, token)), _) => Store::Controller(url, token.as_deref()),
+            (Some((url, _)), _) => Store::Controller(url, token.as_deref()),
             (None, Some(path)) => Store::File(path),
             (None, None) => Store::None,
         };

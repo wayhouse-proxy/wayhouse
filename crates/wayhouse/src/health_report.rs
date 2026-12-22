@@ -88,7 +88,12 @@ fn picture(handle: &RuntimeHandle) -> Vec<Item> {
 }
 
 /// Runs forever.
-pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle, info: NodeInfo) {
+pub async fn run(
+    base_url: String,
+    token: wayhouse_http::rotating::Token,
+    handle: RuntimeHandle,
+    info: NodeInfo,
+) {
     let name = proxy_name();
     let instance = info.instance.clone().unwrap_or_else(|| name.clone());
     let url = format!("{base_url}/backend-health");
@@ -124,7 +129,7 @@ pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle,
             .header("content-type", "application/json")
             .body(json);
         if let Some(token) = &token {
-            req = req.bearer_auth(token);
+            req = req.bearer_auth(token.signing());
         }
         match req.send().await {
             Ok(r) if r.status().is_success() => {

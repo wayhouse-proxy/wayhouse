@@ -191,7 +191,11 @@ fn remove_peer(wg: &(dyn WireguardInterfaceApi + Send + Sync), name: &str, pubke
 /// `defguard_boringtun`'s userspace backend panics on a same-pubkey
 /// `configure_peer`, and re-registering on a fixed interval would otherwise
 /// tear down a just-established handshake every cycle).
-pub async fn run(controller_url: String, token: Option<String>, live: Arc<LiveInterface>) {
+pub async fn run(
+    controller_url: String,
+    token: wayhouse_http::rotating::Token,
+    live: Arc<LiveInterface>,
+) {
     let wg = live.api();
     let mut backoff = RECONNECT_MIN;
     let mut last_applied: HashMap<String, ProxyRegistration> = HashMap::new();
@@ -199,7 +203,7 @@ pub async fn run(controller_url: String, token: Option<String>, live: Arc<LiveIn
     loop {
         match subscribe_once(
             &controller_url,
-            token.as_deref(),
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
             wg.as_ref(),
             &live,
             &mut last_applied,

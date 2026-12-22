@@ -238,14 +238,21 @@ impl AddressSync {
 pub async fn run(
     client: reqwest::Client,
     controller_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     reg: Registration,
     interval: Duration,
     sync: AddressSync,
 ) {
     let sync = Arc::new(sync);
     loop {
-        match register_once(&client, &controller_url, token.as_deref(), &reg).await {
+        match register_once(
+            &client,
+            &controller_url,
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
+            &reg,
+        )
+        .await
+        {
             Ok(r) => {
                 tracing::info!(revision = r.revision, "registered with the controller");
                 // Moving the interface makes blocking netlink calls: keep it

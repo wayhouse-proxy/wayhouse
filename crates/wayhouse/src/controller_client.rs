@@ -89,7 +89,7 @@ pub async fn fetch_current(base_url: &str, token: Option<&str>) -> anyhow::Resul
 #[allow(clippy::too_many_arguments)] // mirrors reload::apply_config's shape; a struct doesn't earn its keep for one call site
 pub async fn run(
     base_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     since: u64,
     handle: RuntimeHandle,
     resolvers: Arc<Resolvers>,
@@ -106,7 +106,7 @@ pub async fn run(
     loop {
         match subscribe_once(
             &base_url,
-            token.as_deref(),
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
             &mut cursor,
             &handle,
             &resolvers,
@@ -328,7 +328,7 @@ where
 /// not a hot path.
 pub async fn watch_admin_reloads(
     base_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     handle: RuntimeHandle,
     resolvers: Arc<Resolvers>,
     sniffer_loader: Option<Arc<SnifferLoader>>,
@@ -343,8 +343,9 @@ pub async fn watch_admin_reloads(
         // coalescing `reload::run` does for its own triggers.
         let _ = tokio::time::timeout(Duration::ZERO, admin.notified()).await;
 
+        let signing = wayhouse_http::rotating::signing_of(&token);
         let (revision, text) =
-            fetch_with_retry(|| fetch_current(&base_url, token.as_deref())).await;
+            fetch_with_retry(|| fetch_current(&base_url, signing.as_deref())).await;
         match wayhouse_config::parse_str(&crate::plugin_overlay::merge(&text)) {
             Ok(cfg) => {
                 let applied = crate::reload::apply_config(

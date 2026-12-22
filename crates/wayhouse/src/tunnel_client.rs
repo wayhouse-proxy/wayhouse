@@ -245,7 +245,7 @@ fn to_wg_peer(reg: &PeerRegistration) -> anyhow::Result<Peer> {
 /// one just completed.
 pub async fn run(
     controller_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     wg: std::sync::Arc<dyn WireguardInterfaceApi + Send + Sync>,
     keyring: Option<wayhouse_secrets::KeyringHandle>,
 ) {
@@ -256,7 +256,7 @@ pub async fn run(
     loop {
         match subscribe_once(
             &controller_url,
-            token.as_deref(),
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
             wg.as_ref(),
             keyring.as_ref(),
             &mut last_applied,

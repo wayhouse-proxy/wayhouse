@@ -2,7 +2,9 @@
 //! across the configured controller URLs.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+use wayhouse_http::rotating::RotatingSecret;
 
 use reqwest::{header, StatusCode, Url};
 use serde::Deserialize;
@@ -65,14 +67,19 @@ pub enum Fetched {
 
 pub struct Controller {
     urls: Vec<Url>,
-    token: String,
+    /// Sent as it is now: a gateway token is issued by the controller, so the newest is right.
+    token: Arc<RotatingSecret>,
     client: reqwest::Client,
     /// The URL that answered last; tried first next time.
     preferred: AtomicUsize,
 }
 
 impl Controller {
-    pub fn new(urls: Vec<Url>, token: String, timeout: Duration) -> Result<Self, FetchError> {
+    pub fn new(
+        urls: Vec<Url>,
+        token: Arc<RotatingSecret>,
+        timeout: Duration,
+    ) -> Result<Self, FetchError> {
         // No redirects: the bearer token and the private key must go only where they were sent.
         let client = wayhouse_http::builder()
             .timeout(timeout)
@@ -101,7 +108,10 @@ impl Controller {
             let idx = (start + i) % n;
             let url = &self.urls[idx];
             let target = format!("{}{path}", url.as_str().trim_end_matches('/'));
-            let mut req = self.client.get(&target).bearer_auth(&self.token);
+            let mut req = self
+                .client
+                .get(&target)
+                .bearer_auth(self.token.current().trim());
             if let Some(v) = if_none_match {
                 req = req.header(header::IF_NONE_MATCH, format!("\"{v}\""));
             }
@@ -224,7 +234,12 @@ mod tests {
     #[tokio::test]
     async fn a_chunked_body_past_the_cap_is_refused_while_reading() {
         let url = streaming(17).await; // 17 * 64 KiB > 1 MiB, and no Content-Length
-        let c = Controller::new(vec![url], "t".into(), Duration::from_secs(5)).unwrap();
+        let c = Controller::new(
+            vec![url],
+            std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new("t")),
+            Duration::from_secs(5),
+        )
+        .unwrap();
         let err = c.fetch("web", None).await.unwrap_err();
         assert!(err.to_string().contains("too large"), "{err}");
     }
@@ -254,7 +269,12 @@ mod tests {
             .into_boxed_str(),
         ))
         .await;
-        let c = Controller::new(vec![limited, ok], "t".into(), Duration::from_secs(5)).unwrap();
+        let c = Controller::new(
+            vec![limited, ok],
+            std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new("t")),
+            Duration::from_secs(5),
+        )
+        .unwrap();
         assert!(c.list().await.unwrap().is_empty());
     }
 }

@@ -140,7 +140,7 @@ fn set_overrides(next: Overrides) -> bool {
 /// An unreachable controller keeps the last document; a 404/501 (an older controller) clears it.
 pub async fn run(
     base_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     handle: wayhouse_core::RuntimeHandle,
     saved: std::path::PathBuf,
 ) {
@@ -165,7 +165,7 @@ pub async fn run(
         publish(&handle.snapshot().features, &handle);
         let mut req = wayhouse_http::client().get(&url);
         if let Some(t) = &token {
-            req = req.bearer_auth(t);
+            req = req.bearer_auth(t.signing());
         }
         // An old controller (or an ingress hiccup) answering 404/501 clears the live set but
         // must not wipe the saved copy a later restart relies on.

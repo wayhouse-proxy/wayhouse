@@ -206,6 +206,7 @@ pub fn build_fleet_bins() -> Result<()> {
         "wayhouse-ui",
         "wayhouse-agent",
         "wayhouse-control",
+        "wayhouse-certsync",
     ])
 }
 
