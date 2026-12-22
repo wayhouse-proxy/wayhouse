@@ -73,6 +73,10 @@ const MAX_DISPLAY: usize = 64;
 
 /// Everything the login needs from the command line. No `Debug`: it holds the client secret.
 pub struct OidcConfig {
+    /// `None` for the single provider set with the `--oidc-*` flags (login at `/ui/oidc/login`).
+    /// A name puts the provider at `/ui/oidc/<name>/login`, prefixes its users `sso:<name>:` and
+    /// keeps its login cookie from being used at another provider.
+    pub name: Option<String>,
     pub issuer: String,
     pub client_id: String,
     pub client_secret: Option<String>,
@@ -93,6 +97,15 @@ pub struct OidcConfig {
     pub state_keys: Vec<[u8; 32]>,
     /// `--oidc-allow-file`: when set, a user must be listed there as well (see `oidc_allow`).
     pub allow_file: Option<std::path::PathBuf>,
+}
+
+/// A provider name is a URL path segment and part of the audit name: short and plain.
+pub fn valid_provider_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
 }
 
 impl OidcConfig {
@@ -188,6 +201,10 @@ struct Pending {
     nonce: String,
     verifier: String,
     return_to: String,
+    /// The provider the login started at (empty for the unnamed one). The callback at another
+    /// provider refuses it, so a code or cookie from one provider is never redeemed at another.
+    #[serde(default)]
+    provider: String,
     /// Unix seconds.
     exp: u64,
 }
@@ -339,8 +356,21 @@ impl Oidc {
         self.cfg.session_max_age
     }
 
+    /// Whether an allow-file is configured (so a `SIGHUP` has something to reload).
+    pub fn has_allow_file(&self) -> bool {
+        self.cfg.allow_file.is_some()
+    }
+
+    /// The provider's name; `None` for the one set with the plain flags.
+    pub fn name(&self) -> Option<&str> {
+        self.cfg.name.as_deref()
+    }
+
     fn redirect_uri(&self) -> String {
-        format!("{}/ui/oidc/callback", self.cfg.public_url)
+        match &self.cfg.name {
+            Some(n) => format!("{}/ui/oidc/{n}/callback", self.cfg.public_url),
+            None => format!("{}/ui/oidc/callback", self.cfg.public_url),
+        }
     }
 
     // ---- the identity provider's metadata -------------------------------------------------
@@ -371,7 +401,7 @@ impl Oidc {
                 Ok(meta)
             }
             Err(e) => {
-                tracing::warn!(error = %e, "OIDC discovery failed");
+                tracing::warn!(provider = self.cfg.name.as_deref().unwrap_or(""), error = %e, "OIDC discovery failed");
                 match (&g.meta, age) {
                     (Some(meta), Some(age)) if age < STALE_LIMIT => Ok(meta.clone()),
                     _ => Err(()),
@@ -507,7 +537,7 @@ impl Oidc {
                     .flatten()
             })
             .unwrap_or(subject);
-        Ok((role, display_name(name)))
+        Ok((role, display_name(self.cfg.name.as_deref(), name)))
     }
 
     /// The UserInfo answer for `access_token` (D5B): the claims the ID token left out. The
@@ -603,7 +633,7 @@ impl Oidc {
 
 /// The audit name of an SSO user: `sso:` keeps it apart from a local user of the same name.
 /// Printable ASCII only and short, since it goes out as the `X-Actor` header.
-fn display_name(name: &str) -> String {
+fn display_name(provider: Option<&str>, name: &str) -> String {
     let clean: String = name
         .chars()
         .take(MAX_DISPLAY)
@@ -615,7 +645,10 @@ fn display_name(name: &str) -> String {
             }
         })
         .collect();
-    format!("sso:{clean}")
+    match provider {
+        Some(p) => format!("sso:{p}:{clean}"),
+        None => format!("sso:{clean}"),
+    }
 }
 
 fn unix_now() -> u64 {
@@ -643,15 +676,74 @@ pub fn safe_return_to(raw: &str) -> String {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ui/oidc/status", get(status))
-        .route("/ui/oidc/login", get(login))
-        .route("/ui/oidc/callback", get(callback))
+        .route("/ui/oidc/login", get(login_unnamed))
+        .route("/ui/oidc/callback", get(callback_unnamed))
+        .route("/ui/oidc/{name}/login", get(login_named))
+        .route("/ui/oidc/{name}/callback", get(callback_named))
+}
+
+type Peer = Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>;
+type LoginParams = Result<Query<LoginQuery>, axum::extract::rejection::QueryRejection>;
+type CallbackParams = Result<Query<CallbackQuery>, axum::extract::rejection::QueryRejection>;
+
+async fn login_unnamed(
+    State(state): State<AppState>,
+    peer: Peer,
+    headers: HeaderMap,
+    q: LoginParams,
+) -> Response {
+    let oidc = state.oidc_named(None);
+    login(state, oidc, peer, headers, q).await
+}
+
+async fn login_named(
+    State(state): State<AppState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    peer: Peer,
+    headers: HeaderMap,
+    q: LoginParams,
+) -> Response {
+    let oidc = state.oidc_named(Some(&name));
+    login(state, oidc, peer, headers, q).await
+}
+
+async fn callback_unnamed(
+    State(state): State<AppState>,
+    peer: Peer,
+    headers: HeaderMap,
+    q: CallbackParams,
+) -> Response {
+    let oidc = state.oidc_named(None);
+    callback(state, oidc, peer, headers, q).await
+}
+
+async fn callback_named(
+    State(state): State<AppState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    peer: Peer,
+    headers: HeaderMap,
+    q: CallbackParams,
+) -> Response {
+    let oidc = state.oidc_named(Some(&name));
+    callback(state, oidc, peer, headers, q).await
 }
 
 /// `GET /ui/oidc/status`: whether the login page should offer "Sign in with SSO", and whether it
 /// still shows the password form (not with `--oidc-only`).
 async fn status(State(state): State<AppState>) -> Response {
     let local = !(state.oidc_only && state.ui_password.is_none() && state.users.is_none());
-    Json(serde_json::json!({ "enabled": state.oidc.is_some(), "local": local })).into_response()
+    let providers: Vec<_> = state
+        .oidc
+        .iter()
+        .map(|o| match o.name() {
+            Some(n) => {
+                serde_json::json!({ "name": n, "label": n, "login": format!("/ui/oidc/{n}/login") })
+            }
+            None => serde_json::json!({ "name": "", "label": "SSO", "login": "/ui/oidc/login" }),
+        })
+        .collect();
+    Json(serde_json::json!({ "enabled": !providers.is_empty(), "local": local, "providers": providers }))
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -673,12 +765,13 @@ fn failure(status: StatusCode, code: &str, clear_cookie: Option<String>) -> Resp
 }
 
 async fn login(
-    State(state): State<AppState>,
-    peer: Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>,
+    state: AppState,
+    oidc: Option<std::sync::Arc<Oidc>>,
+    peer: Peer,
     headers: HeaderMap,
-    q: Result<Query<LoginQuery>, axum::extract::rejection::QueryRejection>,
+    q: LoginParams,
 ) -> Response {
-    let Some(oidc) = state.oidc.clone() else {
+    let Some(oidc) = oidc else {
         return (StatusCode::NOT_FOUND, "SSO is not configured").into_response();
     };
     let Ok(Query(q)) = q else {
@@ -717,6 +810,7 @@ async fn login(
         nonce: nonce.secret().clone(),
         verifier: verifier.secret().clone(),
         return_to: safe_return_to(q.return_to.as_deref().unwrap_or("/")),
+        provider: oidc.cfg.name.clone().unwrap_or_default(),
         exp: unix_now() + LOGIN_TTL.as_secs(),
     });
     let mut resp = Redirect::to(url.as_str()).into_response();
@@ -749,12 +843,13 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 async fn callback(
-    State(state): State<AppState>,
-    peer: Option<axum::Extension<axum::extract::ConnectInfo<wayhouse_http::tls::PeerAddr>>>,
+    state: AppState,
+    oidc: Option<std::sync::Arc<Oidc>>,
+    peer: Peer,
     headers: HeaderMap,
-    q: Result<Query<CallbackQuery>, axum::extract::rejection::QueryRejection>,
+    q: CallbackParams,
 ) -> Response {
-    let Some(oidc) = state.oidc.clone() else {
+    let Some(oidc) = oidc else {
         return (StatusCode::NOT_FOUND, "SSO is not configured").into_response();
     };
     let Ok(Query(q)) = q else {
@@ -769,7 +864,12 @@ async fn callback(
     let fail = |status, code: &str, why: &str| {
         // A failed callback costs a second token, so guessing is slower than signing in.
         let _ = state.login_limiter.check(ip, None);
-        tracing::warn!(code, why, "SSO sign-in refused");
+        tracing::warn!(
+            provider = oidc.cfg.name.as_deref().unwrap_or(""),
+            code,
+            why,
+            "SSO sign-in refused"
+        );
         failure(status, code, clear.clone())
     };
 
@@ -780,6 +880,14 @@ async fn callback(
             "missing or invalid login cookie",
         );
     };
+    // Mix-up defence (T25): the login started at this very provider, or it is refused.
+    if pending.provider != oidc.cfg.name.as_deref().unwrap_or_default() {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "request",
+            "login started at another provider",
+        );
+    }
     if let Some(e) = &q.error {
         // The provider's own refusal (e.g. the user said no); the text is not echoed.
         return fail(
@@ -980,6 +1088,7 @@ mod tests {
 
     fn cfg() -> OidcConfig {
         OidcConfig {
+            name: None,
             issuer: "https://auth.example.com".into(),
             client_id: "c".into(),
             client_secret: None,
@@ -1083,8 +1192,13 @@ mod tests {
 
     #[test]
     fn display_names_are_prefixed_and_header_safe() {
-        assert_eq!(display_name("alice"), "sso:alice");
-        assert_eq!(display_name("a\r\nb"), "sso:a??b");
-        assert_eq!(display_name(&"x".repeat(500)).len(), 4 + MAX_DISPLAY);
+        assert_eq!(display_name(None, "alice"), "sso:alice");
+        assert_eq!(display_name(None, "a\r\nb"), "sso:a??b");
+        assert_eq!(display_name(None, &"x".repeat(500)).len(), 4 + MAX_DISPLAY);
+        assert_eq!(display_name(Some("corp"), "alice"), "sso:corp:alice");
+        assert!(valid_provider_name("corp-2") && !valid_provider_name("Corp"));
+        assert!(
+            !valid_provider_name("") && !valid_provider_name("a/b") && !valid_provider_name("-x")
+        );
     }
 }

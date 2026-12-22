@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, getSsoStatus, login } from "../api";
+import { ApiError, getSsoStatus, login, type SsoStatus } from "../api";
 import { ErrorState } from "./shell/States";
 import { Button, buttonClass, Input } from "./ui/Button";
 
@@ -7,7 +7,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sso, setSso] = useState({ enabled: false, local: true });
+  const [sso, setSso] = useState<SsoStatus>({ enabled: false, local: true, providers: [] });
 
   useEffect(() => {
     void getSsoStatus().then(setSso);
@@ -40,14 +40,15 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
           <span aria-hidden className="h-2 w-2 bg-ink" />
           <h1 className="text-lg font-semibold">wayhouse</h1>
         </div>
-        {sso.enabled && (
+        {sso.providers.map((p, i) => (
           <a
-            href={`/ui/oidc/login?return_to=${returnTo}`}
-            className={buttonClass({ variant: "primary" })}
+            key={p.login}
+            href={`${p.login}?return_to=${returnTo}`}
+            className={buttonClass({ variant: i === 0 ? "primary" : "secondary" })}
           >
-            Sign in with SSO
+            Sign in with {p.label}
           </a>
-        )}
+        ))}
         {sso.local && (
           <>
             <label className="flex flex-col gap-1 text-sm font-medium">

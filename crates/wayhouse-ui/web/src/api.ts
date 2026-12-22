@@ -100,15 +100,33 @@ export async function login(password: string): Promise<void> {
   });
 }
 
-/** Whether the server offers single sign-on, and whether the password form still applies. */
-export async function getSsoStatus(): Promise<{ enabled: boolean; local: boolean }> {
+export type SsoProvider = { name: string; label: string; login: string };
+export type SsoStatus = { enabled: boolean; local: boolean; providers: SsoProvider[] };
+
+/** Which single sign-on buttons the server offers, and whether the password form still applies. */
+export async function getSsoStatus(): Promise<SsoStatus> {
+  const off: SsoStatus = { enabled: false, local: true, providers: [] };
   try {
     const resp = await request("/ui/oidc/status");
-    if (!resp.ok) return { enabled: false, local: true };
+    if (!resp.ok) return off;
     const body = await resp.json();
-    return { enabled: body.enabled === true, local: body.local !== false };
+    // Only this console's own sign-in paths are ever linked to.
+    const providers: SsoProvider[] = (Array.isArray(body.providers) ? body.providers : [])
+      .filter(
+        (p: SsoProvider) =>
+          typeof p?.login === "string" &&
+          typeof p?.label === "string" &&
+          p.login.startsWith("/ui/oidc/") &&
+          !p.login.startsWith("//"),
+      )
+      .map((p: SsoProvider) => ({ name: String(p.name ?? ""), label: p.label, login: p.login }));
+    return {
+      enabled: body.enabled === true && providers.length > 0,
+      local: body.local !== false,
+      providers,
+    };
   } catch {
-    return { enabled: false, local: true };
+    return off;
   }
 }
 

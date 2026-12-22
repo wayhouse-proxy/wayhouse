@@ -224,6 +224,7 @@ async fn start_idp() -> Arc<Idp> {
 
 fn config(issuer: &str) -> OidcConfig {
     OidcConfig {
+        name: None,
         issuer: issuer.to_string(),
         client_id: CLIENT_ID.into(),
         client_secret: Some(CLIENT_SECRET.into()),
@@ -352,9 +353,14 @@ fn register(idp: &Idp, login: &Login, code: &str, claims: Value, alg: Alg, kid: 
 }
 
 async fn callback(app: &Router, login: &Login, code: &str, state: &str) -> Response {
+    callback_at(app, "/ui/oidc", login, code, state).await
+}
+
+/// The callback of the provider whose routes start with `base` (`/ui/oidc` or `/ui/oidc/<name>`).
+async fn callback_at(app: &Router, base: &str, login: &Login, code: &str, state: &str) -> Response {
     get_path(
         app,
-        &format!("/ui/oidc/callback?code={code}&state={state}"),
+        &format!("{base}/callback?code={code}&state={state}"),
         Some(&login.cookie),
     )
     .await
@@ -927,14 +933,22 @@ async fn the_callback_is_throttled_per_address() {
 #[tokio::test]
 async fn status_tells_the_login_page_whether_sso_is_on() {
     let idp = start_idp().await;
-    let on = get_path(&app(&idp), "/ui/oidc/status", None).await;
-    assert_eq!(body_text(on).await, r#"{"enabled":true,"local":true}"#);
-    let off = get_path(&router(AppState::new(None)), "/ui/oidc/status", None).await;
-    assert_eq!(body_text(off).await, r#"{"enabled":false,"local":true}"#);
+    let status =
+        |resp| async move { serde_json::from_str::<Value>(&body_text(resp).await).unwrap() };
+    let on = status(get_path(&app(&idp), "/ui/oidc/status", None).await).await;
+    assert_eq!(
+        on,
+        json!({"enabled":true,"local":true,"providers":[{"name":"","label":"SSO","login":"/ui/oidc/login"}]})
+    );
+    let off = status(get_path(&router(AppState::new(None)), "/ui/oidc/status", None).await).await;
+    assert_eq!(off, json!({"enabled":false,"local":true,"providers":[]}));
     let issuer = idp.url.lock().unwrap().clone();
     let only = router(AppState::new(None).with_oidc(Oidc::new(config(&issuer)), true));
-    let only = get_path(&only, "/ui/oidc/status", None).await;
-    assert_eq!(body_text(only).await, r#"{"enabled":true,"local":false}"#);
+    let only = status(get_path(&only, "/ui/oidc/status", None).await).await;
+    assert_eq!(
+        (only["enabled"].clone(), only["local"].clone()),
+        (json!(true), json!(false))
+    );
     let gone = get_path(&router(AppState::new(None)), "/ui/oidc/login", None).await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 }
@@ -1030,7 +1044,7 @@ fn app_with_allow(idp: &Idp, yaml: &str) -> (Router, tempfile::TempDir, Arc<Oidc
     let oidc = Oidc::new(cfg);
     oidc.reload_allow().unwrap();
     let state = AppState::new(Some("x".into())).with_oidc(oidc, false);
-    let oidc = state.oidc.clone().unwrap();
+    let oidc = state.oidc[0].clone();
     (router(state), dir, oidc)
 }
 
@@ -1405,4 +1419,167 @@ async fn a_verified_email_pair_from_userinfo_is_taken_together() {
         serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
             .unwrap();
     assert_eq!(me["username"], "sso:carol@example.com");
+}
+
+// ---- several providers (#923, D7B) -------------------------------------------------------
+
+/// An app with one named provider per `(name, idp, admin group)`; the password login stays on.
+fn app_providers(providers: &[(&str, &Idp, &str)]) -> Router {
+    let limits = wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    };
+    let mut state = AppState::new(Some("local-break-glass".into())).with_login_limits(limits);
+    for (name, idp, admin_group) in providers {
+        let issuer = idp.url.lock().unwrap().clone();
+        let mut cfg = config(&issuer);
+        cfg.name = Some((*name).to_string());
+        cfg.role_map = vec![(Role::Admin, (*admin_group).to_string())];
+        state = state.with_oidc(Oidc::new(cfg), false);
+    }
+    router(state)
+}
+
+/// A sign-in at the provider `name`, with the groups its map expects.
+async fn sign_in_at(
+    app: &Router,
+    idp: &Idp,
+    name: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Response {
+    let base = format!("/ui/oidc/{name}");
+    let login = begin(app, &format!("{base}/login")).await;
+    let mut claims = good_claims(idp, &login.params["nonce"]);
+    edit(&mut claims);
+    register(idp, &login, "c1", claims, Alg::Ed, "k1");
+    callback_at(app, &base, &login, "c1", &login.params["state"].clone()).await
+}
+
+async fn who(app: &Router, cookie: &str) -> Value {
+    serde_json::from_str(&body_text(get_path(app, "/ui/session", Some(cookie)).await).await)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_provider_has_its_own_button_and_audit_prefix() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "two-admins"),
+    ]);
+    let status: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/oidc/status", None).await).await)
+            .unwrap();
+    assert_eq!(
+        status["providers"],
+        json!([
+            {"name":"one","label":"one","login":"/ui/oidc/one/login"},
+            {"name":"two","label":"two","login":"/ui/oidc/two/login"},
+        ])
+    );
+    let c1 = assert_signed_in(&sign_in_at(&app, &one, "one", |_| {}).await);
+    let c2 = assert_signed_in(
+        &sign_in_at(&app, &two, "two", |c| c["groups"] = json!(["two-admins"])).await,
+    );
+    // The same user name at two providers stays two different audit names.
+    assert_eq!(who(&app, &c1).await["username"], "sso:one:alice");
+    assert_eq!(who(&app, &c2).await["username"], "sso:two:alice");
+}
+
+#[tokio::test]
+async fn the_redirect_uri_names_the_provider() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "wayhouse-admins"),
+    ]);
+    let login = begin(&app, "/ui/oidc/two/login").await;
+    assert_eq!(
+        login.params["redirect_uri"],
+        format!("{PUBLIC_URL}/ui/oidc/two/callback")
+    );
+}
+
+#[tokio::test]
+async fn a_login_started_at_one_provider_is_refused_at_another() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "wayhouse-admins"),
+    ]);
+    let login = begin(&app, "/ui/oidc/one/login").await;
+    register(
+        &one,
+        &login,
+        "c1",
+        good_claims(&one, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    // The attacker sends the victim's browser to the other provider's callback (mix-up).
+    let resp = callback_at(
+        &app,
+        "/ui/oidc/two",
+        &login,
+        "c1",
+        &login.params["state"].clone(),
+    )
+    .await;
+    assert_refused(&resp, StatusCode::BAD_REQUEST);
+    assert!(
+        two.token_calls.lock().unwrap().is_empty(),
+        "no code went to the other provider"
+    );
+    assert!(
+        one.token_calls.lock().unwrap().is_empty(),
+        "and the code was not spent either"
+    );
+}
+
+#[tokio::test]
+async fn roles_come_from_each_providers_own_map() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "two-admins"),
+    ]);
+    // `wayhouse-admins` means nothing at provider two.
+    let resp = sign_in_at(&app, &two, "two", |_| {}).await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn one_provider_down_does_not_take_the_other_with_it() {
+    let (one, two) = (start_idp().await, start_idp().await);
+    *one.url.lock().unwrap() = "http://127.0.0.1:1".into();
+    let app = app_providers(&[
+        ("one", &one, "wayhouse-admins"),
+        ("two", &two, "wayhouse-admins"),
+    ]);
+    assert_eq!(
+        get_path(&app, "/ui/oidc/one/login", None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_signed_in(&sign_in_at(&app, &two, "two", |_| {}).await);
+}
+
+#[tokio::test]
+async fn unknown_names_and_the_unnamed_route_are_404_when_providers_are_named() {
+    let one = start_idp().await;
+    let app = app_providers(&[("one", &one, "wayhouse-admins")]);
+    for path in [
+        "/ui/oidc/login",
+        "/ui/oidc/callback",
+        "/ui/oidc/nope/login",
+        "/ui/oidc/nope/callback",
+    ] {
+        assert_eq!(
+            get_path(&app, path, None).await.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
 }

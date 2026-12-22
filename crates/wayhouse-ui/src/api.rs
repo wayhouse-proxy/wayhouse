@@ -116,7 +116,8 @@ pub struct AppState {
     /// `--settings-dir`: where the programs' process-flag files live ([`crate::process_api`]).
     pub settings_dir: Option<Arc<PathBuf>>,
     /// Single sign-on ([`crate::oidc`]); `None` when `--oidc-issuer` is not set.
-    pub oidc: Option<Arc<crate::oidc::Oidc>>,
+    /// The SSO providers: one set with the plain `--oidc-*` flags, or several named ones.
+    pub oidc: Vec<Arc<crate::oidc::Oidc>>,
     /// With SSO on and no local login configured (`--oidc-only`), `POST /ui/login` is refused.
     pub oidc_only: bool,
 }
@@ -161,13 +162,18 @@ impl AppState {
             loopback_host_only: false,
             ws_slots: Arc::new(tokio::sync::Semaphore::new(crate::ws::DEFAULT_MAX_SOCKETS)),
             settings_dir: None,
-            oidc: None,
+            oidc: Vec::new(),
             oidc_only: false,
         }
     }
 
+    /// The SSO provider called `name` (`None`: the one set with the plain flags).
+    pub fn oidc_named(&self, name: Option<&str>) -> Option<Arc<crate::oidc::Oidc>> {
+        self.oidc.iter().find(|o| o.name() == name).cloned()
+    }
+
     pub fn with_oidc(mut self, oidc: crate::oidc::Oidc, only: bool) -> Self {
-        self.oidc = Some(Arc::new(oidc));
+        self.oidc.push(Arc::new(oidc));
         self.oidc_only = only;
         self
     }
@@ -306,7 +312,7 @@ impl AppState {
     /// (`crate::auth::check_role`) — the fully-open posture every other
     /// optional-auth surface in this fleet has with no token configured.
     pub fn auth_configured(&self) -> bool {
-        self.ui_password.is_some() || self.users.is_some() || self.oidc.is_some()
+        self.ui_password.is_some() || self.users.is_some() || !self.oidc.is_empty()
     }
 }
 
@@ -483,7 +489,7 @@ async fn login(
 
 /// With SSO on, a password login is the break-glass path: make it visible in audit review.
 fn note_break_glass(state: &AppState, user: Option<&str>) {
-    if state.oidc.is_some() {
+    if !state.oidc.is_empty() {
         tracing::warn!(user, "break-glass login (password) while SSO is configured");
     }
 }

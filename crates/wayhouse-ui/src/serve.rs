@@ -209,6 +209,13 @@ struct Args {
     #[arg(long)]
     oidc_issuer: Option<String>,
 
+    /// Several identity providers instead of the single one set by `--oidc-issuer`: a YAML file
+    /// with a `providers:` list (name, issuer, client_id, role_map, ...; see the single sign-on
+    /// chapter). Each gets its own button and `/ui/oidc/<name>/callback`. Use either this or
+    /// `--oidc-issuer`. Shared settings (`--oidc-public-url`, `--oidc-state-key-file`, ...) stay flags.
+    #[arg(long, value_name = "PATH")]
+    oidc_providers_file: Option<PathBuf>,
+
     /// Client id this UI is registered under at the identity provider.
     #[arg(long)]
     oidc_client_id: Option<String>,
@@ -278,22 +285,24 @@ struct Args {
 
 /// Re-reads the allow-file on `SIGHUP`. A file that no longer parses keeps the old list.
 #[cfg(unix)]
-fn spawn_allow_reload(oidc: std::sync::Arc<crate::oidc::Oidc>) {
+fn spawn_allow_reload(providers: Vec<std::sync::Arc<crate::oidc::Oidc>>) {
     use tokio::signal::unix::{signal, SignalKind};
     let Ok(mut hup) = signal(SignalKind::hangup()) else {
         return;
     };
     tokio::spawn(async move {
         while hup.recv().await.is_some() {
-            if let Err(e) = oidc.reload_allow() {
-                tracing::error!(error = %e, "SIGHUP: the SSO allow-file was not reloaded, the old list stays");
+            for oidc in &providers {
+                if let Err(e) = oidc.reload_allow() {
+                    tracing::error!(error = %e, provider = oidc.name().unwrap_or(""), "SIGHUP: the SSO allow-file was not reloaded, the old list stays");
+                }
             }
         }
     });
 }
 
 #[cfg(not(unix))]
-fn spawn_allow_reload(_oidc: std::sync::Arc<crate::oidc::Oidc>) {}
+fn spawn_allow_reload(_providers: Vec<std::sync::Arc<crate::oidc::Oidc>>) {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum SessionStoreKind {
@@ -301,9 +310,13 @@ enum SessionStoreKind {
     Controller,
 }
 
-/// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
-fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
-    let Some(issuer) = args.oidc_issuer.clone() else {
+/// The SSO providers from the flags (one) or the providers file (one or more); none when neither
+/// `--oidc-issuer` nor `--oidc-providers-file` is set.
+fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Vec<crate::oidc::Oidc>> {
+    if args.oidc_issuer.is_some() && args.oidc_providers_file.is_some() {
+        anyhow::bail!("use either --oidc-issuer or --oidc-providers-file, not both");
+    }
+    if args.oidc_issuer.is_none() && args.oidc_providers_file.is_none() {
         if args.oidc_only
             || args.oidc_client_id.is_some()
             || args.oidc_public_url.is_some()
@@ -312,34 +325,85 @@ fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oi
             || args.oidc_allow_file.is_some()
             || !args.oidc_role_map.is_empty()
         {
-            anyhow::bail!("--oidc-* flags are set but --oidc-issuer is not");
+            anyhow::bail!(
+                "--oidc-* flags are set but neither --oidc-issuer nor --oidc-providers-file is"
+            );
         }
-        return Ok(None);
-    };
+        return Ok(Vec::new());
+    }
     let need = |v: &Option<String>, flag: &str| {
         v.clone()
-            .ok_or_else(|| anyhow::anyhow!("--oidc-issuer needs {flag}"))
+            .ok_or_else(|| anyhow::anyhow!("single sign-on needs {flag}"))
     };
-    let cfg = crate::oidc::OidcConfig {
-        issuer,
-        client_id: need(&args.oidc_client_id, "--oidc-client-id")?,
-        client_secret: args.oidc_client_secret.clone(),
-        scopes: args.oidc_scopes.clone(),
-        public_url: need(&args.oidc_public_url, "--oidc-public-url")?,
-        groups_claim: args.oidc_groups_claim.clone(),
-        role_map: crate::oidc::parse_role_map(&args.oidc_role_map)?,
-        display_claim: args.oidc_display_claim.clone(),
-        session_max_age: std::time::Duration::from_secs(args.oidc_session_max_age_secs),
-        clock_skew: std::time::Duration::from_secs(args.oidc_clock_skew_secs),
-        allow_insecure_loopback: args.oidc_allow_insecure_loopback,
-        state_keys: crate::oidc::load_state_keys(&args.oidc_state_key_file)?,
-        allow_file: args.oidc_allow_file.clone(),
-    };
-    cfg.validate(local_login, args.oidc_only)
-        .map_err(anyhow::Error::msg)?;
-    let oidc = crate::oidc::Oidc::new(cfg);
-    oidc.reload_allow()?;
-    Ok(Some(oidc))
+    let shared =
+        |name: Option<String>, issuer: String| -> anyhow::Result<crate::oidc::OidcConfig> {
+            Ok(crate::oidc::OidcConfig {
+                name,
+                issuer,
+                client_id: String::new(),
+                client_secret: None,
+                scopes: Vec::new(),
+                public_url: need(&args.oidc_public_url, "--oidc-public-url")?,
+                groups_claim: String::new(),
+                role_map: Vec::new(),
+                display_claim: String::new(),
+                session_max_age: std::time::Duration::from_secs(args.oidc_session_max_age_secs),
+                clock_skew: std::time::Duration::from_secs(args.oidc_clock_skew_secs),
+                allow_insecure_loopback: args.oidc_allow_insecure_loopback,
+                state_keys: crate::oidc::load_state_keys(&args.oidc_state_key_file)?,
+                allow_file: None,
+            })
+        };
+    let mut cfgs = Vec::new();
+    if let Some(issuer) = args.oidc_issuer.clone() {
+        let mut cfg = shared(None, issuer)?;
+        cfg.client_id = need(&args.oidc_client_id, "--oidc-client-id")?;
+        cfg.client_secret = args.oidc_client_secret.clone();
+        cfg.scopes = args.oidc_scopes.clone();
+        cfg.groups_claim = args.oidc_groups_claim.clone();
+        cfg.role_map = crate::oidc::parse_role_map(&args.oidc_role_map)?;
+        cfg.display_claim = args.oidc_display_claim.clone();
+        cfg.allow_file = args.oidc_allow_file.clone();
+        cfgs.push(cfg);
+    } else if let Some(path) = &args.oidc_providers_file {
+        if args.oidc_client_id.is_some()
+            || args.oidc_client_secret_file.is_some()
+            || !args.oidc_role_map.is_empty()
+            || args.oidc_allow_file.is_some()
+            || args.oidc_scopes != ["profile", "email"]
+            || args.oidc_groups_claim != "groups"
+            || args.oidc_display_claim != "preferred_username"
+        {
+            anyhow::bail!("with --oidc-providers-file, set the client, scopes, claims, role map and allow-file per provider in that file");
+        }
+        for e in crate::oidc_providers::load(path)? {
+            let mut cfg = shared(Some(e.name.clone()), e.issuer)?;
+            cfg.client_id = e.client_id;
+            // Only the file named here: the single-provider fallbacks (`$CREDENTIALS_DIRECTORY`)
+            // would hand one provider's secret to every other.
+            cfg.client_secret = match &e.client_secret_file {
+                Some(f) => wayhouse_http::secret_arg::resolve("oidc-client-secret", Some(f))
+                    .map_err(anyhow::Error::msg)?,
+                None => None,
+            };
+            cfg.scopes = e.scopes;
+            cfg.groups_claim = e.groups_claim;
+            cfg.role_map = crate::oidc::parse_role_map(&e.role_map)?;
+            cfg.display_claim = e.display_claim;
+            cfg.allow_file = e.allow_file;
+            cfgs.push(cfg);
+        }
+    }
+    let mut out = Vec::new();
+    for cfg in cfgs {
+        let label = cfg.name.clone().unwrap_or_else(|| "--oidc-issuer".into());
+        cfg.validate(local_login, args.oidc_only)
+            .map_err(|e| anyhow::anyhow!("provider {label}: {e}"))?;
+        let oidc = crate::oidc::Oidc::new(cfg);
+        oidc.reload_allow()?;
+        out.push(oidc);
+    }
+    Ok(out)
 }
 
 /// The flags this program takes, for `wayhouse-control` to route its own flags by.
@@ -437,7 +501,10 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     wayhouse_http::policy::check_exposure(
         "wayhouse-ui",
         args.listen,
-        args.ui_password.is_some() || args.users_file.is_some() || args.oidc_issuer.is_some(),
+        args.ui_password.is_some()
+            || args.users_file.is_some()
+            || args.oidc_issuer.is_some()
+            || args.oidc_providers_file.is_some(),
         args.insecure_no_auth,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
@@ -457,11 +524,11 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     let local_login = args.ui_password.is_some() || args.users_file.is_some();
     let oidc = build_oidc(&args, local_login)?;
     if args.session_store == SessionStoreKind::Controller
-        && (args.controller_url.is_none() || oidc.is_none())
+        && (args.controller_url.is_none() || oidc.is_empty())
     {
-        anyhow::bail!("--session-store controller needs --controller-url and --oidc-issuer");
+        anyhow::bail!("--session-store controller needs --controller-url and single sign-on");
     }
-    let login_required = local_login || oidc.is_some();
+    let login_required = local_login || !oidc.is_empty();
     let mut state = AppState::new(args.ui_password)
         // Open mode on a loopback bind is the DNS-rebinding setting: only answer
         // requests addressed to a loopback name. (`--insecure-no-auth` on another
@@ -474,11 +541,17 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             max_age: std::time::Duration::from_secs(args.session_max_age_secs),
             max_sessions: args.max_sessions,
         });
-    if let Some(oidc) = oidc {
-        tracing::info!(oidc_only = args.oidc_only, "SSO (OIDC) is configured");
-        state = state.with_oidc(oidc, args.oidc_only);
-        if args.oidc_allow_file.is_some() {
-            spawn_allow_reload(state.oidc.clone().expect("just set"));
+    if !oidc.is_empty() {
+        tracing::info!(
+            oidc_only = args.oidc_only,
+            providers = oidc.len(),
+            "SSO (OIDC) is configured"
+        );
+        for o in oidc {
+            state = state.with_oidc(o, args.oidc_only);
+        }
+        if state.oidc.iter().any(|o| o.has_allow_file()) {
+            spawn_allow_reload(state.oidc.clone());
         }
     }
     if let Some(users_file) = &args.users_file {
@@ -559,4 +632,119 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
         task.abort();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn args(extra: &[&str]) -> Args {
+        let mut v = vec!["wayhouse-ui"];
+        v.extend_from_slice(extra);
+        Args::try_parse_from(v).unwrap()
+    }
+
+    fn providers_file(yaml: &str) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("providers.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let p = path.to_str().unwrap().to_owned();
+        (dir, p)
+    }
+
+    const TWO: &str = "providers:\n  - {name: corp, issuer: 'https://a.example', client_id: c, role_map: ['admin=g']}\n  - {name: partner, issuer: 'https://b.example', client_id: d, role_map: ['viewer=h']}\n";
+
+    #[test]
+    fn provider_settings_on_the_command_line_are_refused_with_a_providers_file() {
+        let (_d, f) = providers_file(TWO);
+        for flag in [
+            ["--oidc-groups-claim", "roles"],
+            ["--oidc-scopes", "openid"],
+            ["--oidc-display-claim", "email"],
+        ] {
+            let a = args(&[
+                "--oidc-providers-file",
+                &f,
+                "--oidc-public-url",
+                "https://ui.example",
+                flag[0],
+                flag[1],
+            ]);
+            assert!(build_oidc(&a, true).is_err(), "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn a_providers_file_builds_one_named_provider_each() {
+        let (_d, f) = providers_file(TWO);
+        let a = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        let built = build_oidc(&a, true).unwrap();
+        let names: Vec<_> = built.iter().map(|o| o.name().map(str::to_owned)).collect();
+        assert_eq!(names, [Some("corp".into()), Some("partner".into())]);
+    }
+
+    #[test]
+    fn the_two_ways_of_configuring_are_not_mixed() {
+        let (_d, f) = providers_file(TWO);
+        let both = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-issuer",
+            "https://x.example",
+        ]);
+        assert!(build_oidc(&both, true).is_err());
+        for flag in [
+            ["--oidc-client-id", "c"],
+            ["--oidc-role-map", "admin=g"],
+            ["--oidc-client-secret-file", "/nonexistent"],
+            ["--oidc-allow-file", "/nonexistent"],
+        ] {
+            let a = args(&[
+                "--oidc-providers-file",
+                &f,
+                "--oidc-public-url",
+                "https://ui.example",
+                flag[0],
+                flag[1],
+            ]);
+            assert!(build_oidc(&a, true).is_err(), "{}", flag[0]);
+        }
+    }
+
+    #[test]
+    fn a_provider_file_needs_the_shared_rules_too() {
+        let (_d, f) = providers_file(TWO);
+        // No public url.
+        assert!(build_oidc(&args(&["--oidc-providers-file", &f]), true).is_err());
+        // No local login and no --oidc-only: the provider is named in the message.
+        let a = args(&[
+            "--oidc-providers-file",
+            &f,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        let e = build_oidc(&a, false).err().unwrap().to_string();
+        assert!(e.contains("corp"), "{e}");
+        // An http issuer is refused per provider.
+        let (_d2, bad) = providers_file("providers:\n  - {name: a, issuer: 'http://a.example', client_id: c, role_map: ['admin=g']}\n");
+        let a = args(&[
+            "--oidc-providers-file",
+            &bad,
+            "--oidc-public-url",
+            "https://ui.example",
+        ]);
+        assert!(build_oidc(&a, true).is_err());
+    }
+
+    #[test]
+    fn without_a_source_the_oidc_flags_stand_alone_nowhere() {
+        assert!(build_oidc(&args(&[]), true).unwrap().is_empty());
+        assert!(build_oidc(&args(&["--oidc-public-url", "https://ui.example"]), true).is_err());
+    }
 }

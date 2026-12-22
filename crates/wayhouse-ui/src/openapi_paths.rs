@@ -44,10 +44,10 @@ async fn post_ui_logout() {}
 #[utoipa::path(
     get, path = "/ui/oidc/status", tag = "Session",
     summary = "Is single sign-on on",
-    description = "Tells the login page whether to offer \"Sign in with SSO\" (`--oidc-issuer` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
+    description = "Tells the login page which single sign-on buttons to offer (`providers`: `name`, `label` and the `login` path of each; empty unless `--oidc-issuer` or `--oidc-providers-file` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
     security(()),
     responses(
-        (status = 200, description = "`{\"enabled\": true, \"local\": true}`.", body = String, content_type = "application/json")
+        (status = 200, description = "`{\"enabled\": true, \"local\": true, \"providers\": [{\"name\": \"corp\", \"label\": \"corp\", \"login\": \"/ui/oidc/corp/login\"}]}`.", body = String, content_type = "application/json")
     )
 )]
 #[allow(dead_code)]
@@ -92,6 +92,48 @@ async fn get_ui_oidc_login() {}
 )]
 #[allow(dead_code)]
 async fn get_ui_oidc_callback() {}
+
+#[utoipa::path(
+    get, path = "/ui/oidc/{name}/login", tag = "Session",
+    summary = "Start the login at one named provider",
+    description = "Redirects the browser to the identity provider (authorization code flow with PKCE, `state` and `nonce`) and sets a short-lived sealed cookie that holds the attempt. The optional `return_to` is a path on this console to open after sign-in; anything else is replaced by `/`. Throttled per client address. Answers `404` when SSO is not configured and `503` while the provider cannot be reached.",
+    security(()),
+    params(
+        ("name" = String, Path, description = "The provider's name in `--oidc-providers-file`."),("return_to" = Option<String>, Query, description = "Path on this console to open after sign-in, e.g. `/fleet`.")),
+    responses(
+        (status = 303, description = "Redirect to the identity provider."),
+        (status = 404, description = "SSO is not configured."),
+        (status = 429, description = "Too many attempts from this address."),
+        (status = 503, description = "The identity provider cannot be reached.")
+    )
+)]
+#[allow(dead_code)]
+async fn get_ui_oidc_named_login() {}
+
+#[utoipa::path(
+    get, path = "/ui/oidc/{name}/callback", tag = "Session",
+    summary = "Finish the login at one named provider",
+    description = "Where the identity provider sends the browser back. Opens the sealed cookie, checks `state`, exchanges the code (with the PKCE verifier), verifies the ID token (signature, issuer, audience, expiry, nonce), maps the user's groups to a role and sets the session cookie. A user in none of the mapped groups is refused. Every failure answers one generic page with a short code; the reason is only in the log.",
+    security(()),
+    params(
+        ("name" = String, Path, description = "The provider's name in `--oidc-providers-file`."),
+        ("code" = Option<String>, Query, description = "The authorization code."),
+        ("state" = Option<String>, Query, description = "Must match the sealed cookie."),
+        ("error" = Option<String>, Query, description = "The provider's refusal, if any."),
+        ("iss" = Option<String>, Query, description = "The issuer (RFC 9207), checked when present.")
+    ),
+    responses(
+        (status = 303, description = "Signed in. Redirect to the page asked for; `Set-Cookie` carries the session."),
+        (status = 400, description = "Missing, expired or tampered login cookie, or a wrong `state`."),
+        (status = 401, description = "The provider refused, or the token failed verification."),
+        (status = 403, description = "The user is in none of the mapped groups."),
+        (status = 404, description = "SSO is not configured."),
+        (status = 429, description = "Too many attempts."),
+        (status = 503, description = "The identity provider cannot be reached, or the session store is full.")
+    )
+)]
+#[allow(dead_code)]
+async fn get_ui_oidc_named_callback() {}
 
 #[utoipa::path(
     get, path = "/ui/session", tag = "Session",
@@ -2305,6 +2347,8 @@ async fn get_api_web_sync() {}
     get_ui_oidc_status,
     get_ui_oidc_login,
     get_ui_oidc_callback,
+    get_ui_oidc_named_login,
+    get_ui_oidc_named_callback,
     get_ui_session,
     get_api_release,
     get_ws_fleet,

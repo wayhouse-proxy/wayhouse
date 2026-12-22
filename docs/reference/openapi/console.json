@@ -9368,7 +9368,7 @@
     },
     "/ui/oidc/status": {
       "get": {
-        "description": "Tells the login page whether to offer \"Sign in with SSO\" (`--oidc-issuer` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
+        "description": "Tells the login page which single sign-on buttons to offer (`providers`: `name`, `label` and the `login` path of each; empty unless `--oidc-issuer` or `--oidc-providers-file` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
         "operationId": "get_ui_oidc_status",
         "responses": {
           "200": {
@@ -9379,13 +9379,143 @@
                 }
               }
             },
-            "description": "`{\"enabled\": true, \"local\": true}`."
+            "description": "`{\"enabled\": true, \"local\": true, \"providers\": [{\"name\": \"corp\", \"label\": \"corp\", \"login\": \"/ui/oidc/corp/login\"}]}`."
           }
         },
         "security": [
           {}
         ],
         "summary": "Is single sign-on on",
+        "tags": [
+          "Session"
+        ]
+      }
+    },
+    "/ui/oidc/{name}/callback": {
+      "get": {
+        "description": "Where the identity provider sends the browser back. Opens the sealed cookie, checks `state`, exchanges the code (with the PKCE verifier), verifies the ID token (signature, issuer, audience, expiry, nonce), maps the user's groups to a role and sets the session cookie. A user in none of the mapped groups is refused. Every failure answers one generic page with a short code; the reason is only in the log.",
+        "operationId": "get_ui_oidc_named_callback",
+        "parameters": [
+          {
+            "description": "The provider's name in `--oidc-providers-file`.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The authorization code.",
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must match the sealed cookie.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The provider's refusal, if any.",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The issuer (RFC 9207), checked when present.",
+            "in": "query",
+            "name": "iss",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Signed in. Redirect to the page asked for; `Set-Cookie` carries the session."
+          },
+          "400": {
+            "description": "Missing, expired or tampered login cookie, or a wrong `state`."
+          },
+          "401": {
+            "description": "The provider refused, or the token failed verification."
+          },
+          "403": {
+            "description": "The user is in none of the mapped groups."
+          },
+          "404": {
+            "description": "SSO is not configured."
+          },
+          "429": {
+            "description": "Too many attempts."
+          },
+          "503": {
+            "description": "The identity provider cannot be reached, or the session store is full."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Finish the login at one named provider",
+        "tags": [
+          "Session"
+        ]
+      }
+    },
+    "/ui/oidc/{name}/login": {
+      "get": {
+        "description": "Redirects the browser to the identity provider (authorization code flow with PKCE, `state` and `nonce`) and sets a short-lived sealed cookie that holds the attempt. The optional `return_to` is a path on this console to open after sign-in; anything else is replaced by `/`. Throttled per client address. Answers `404` when SSO is not configured and `503` while the provider cannot be reached.",
+        "operationId": "get_ui_oidc_named_login",
+        "parameters": [
+          {
+            "description": "The provider's name in `--oidc-providers-file`.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Path on this console to open after sign-in, e.g. `/fleet`.",
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the identity provider."
+          },
+          "404": {
+            "description": "SSO is not configured."
+          },
+          "429": {
+            "description": "Too many attempts from this address."
+          },
+          "503": {
+            "description": "The identity provider cannot be reached."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Start the login at one named provider",
         "tags": [
           "Session"
         ]
