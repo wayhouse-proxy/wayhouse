@@ -21,6 +21,8 @@ pub const PREFIX: &str = "vault://";
 
 const MAX_BODY: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// A new AppRole login did not cure a 403: how long until the next try.
+const LOGIN_PAUSE: Duration = Duration::from_secs(600);
 
 /// A parsed `vault://` reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +69,8 @@ enum Login {
         secret_id: Source,
         /// The login token and when to get a new one.
         session: Option<(String, Instant)>,
+        /// No login for a 403 before this.
+        paused_until: Option<Instant>,
     },
 }
 
@@ -110,6 +114,7 @@ impl Vault {
                 role_id,
                 secret_id,
                 session: None,
+                paused_until: None,
             },
             _ => {
                 return Err(
@@ -124,7 +129,12 @@ impl Vault {
             None => Vec::new(),
         };
         // No redirects: reqwest would take the token header along to wherever they point.
-        let client = crate::builder_with(&roots)
+        let mut builder = crate::builder_with(&roots);
+        // Plain http only goes to loopback, with the token in the clear: no `HTTP_PROXY` may see it.
+        if base.scheme() == "http" {
+            builder = builder.no_proxy();
+        }
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
             .build()
@@ -138,7 +148,7 @@ impl Vault {
     }
 
     /// The field `secret` names, as it is now.
-    pub async fn read(&mut self, secret: &VaultRef) -> Result<String, String> {
+    pub async fn read(&mut self, name: &str, secret: &VaultRef) -> Result<String, String> {
         let url = self.url(
             ["v1", &secret.mount, "data"]
                 .into_iter()
@@ -150,23 +160,33 @@ impl Vault {
             let response = self
                 .send(self.client.get(url.clone()), Some(&token))
                 .await?;
-            // An AppRole token may be revoked before its lease ends: log in once more.
+            // An AppRole token may be revoked before its lease ends: log in once more. A
+            // policy that forbids the read answers 403 too, and each login leaves a token
+            // behind on the server, so a 403 that survives one pauses further logins.
             match &mut self.login {
-                Login::AppRole { session, .. }
-                    if response.status() == StatusCode::FORBIDDEN && !retried =>
-                {
-                    *session = None;
-                    retried = true;
+                Login::AppRole {
+                    session,
+                    paused_until,
+                    ..
+                } if response.status() == StatusCode::FORBIDDEN => {
+                    if retried {
+                        *paused_until = Some(Instant::now() + LOGIN_PAUSE);
+                    } else if paused_until.is_none_or(|until| Instant::now() >= until) {
+                        *session = None;
+                        retried = true;
+                        continue;
+                    }
+                    break response;
                 }
                 _ => break response,
             }
         };
         let body = json(response, &secret.to_string()).await?;
-        body["data"]["data"][&secret.field]
+        let value = body["data"]["data"][&secret.field]
             .as_str()
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| format!("{secret}: no text field of that name, or it is empty"))
+            .ok_or_else(|| format!("{secret}: no text field of that name"))?;
+        // Cleaned like a file: `vault kv put key=@file` stores the line break too.
+        secret_arg::clean(name, &secret.to_string(), value.to_owned())
     }
 
     async fn token(&mut self) -> Result<String, String> {
@@ -258,6 +278,8 @@ mod tests {
         logins: AtomicUsize,
         /// The first read with a login token is answered 403, as for a revoked one.
         revoke_once: bool,
+        /// Every read is refused, as for a policy that does not allow it.
+        forbid: bool,
         reads: AtomicUsize,
     }
 
@@ -277,7 +299,7 @@ mod tests {
         if token != "the-token" && !token.starts_with("login-") {
             return (StatusCode::FORBIDDEN, "leak-me".to_string());
         }
-        if f.reads.fetch_add(1, Ordering::SeqCst) == 0 && f.revoke_once {
+        if f.reads.fetch_add(1, Ordering::SeqCst) == 0 && f.revoke_once || f.forbid {
             return (StatusCode::FORBIDDEN, String::new());
         }
         let ns = headers
@@ -348,7 +370,9 @@ mod tests {
             ("WAYHOUSE_VAULT_TOKEN", "the-token"),
         ])
         .unwrap();
-        let got = v.read(&secret("vault://kv/wayhouse/proxy#token")).await;
+        let got = v
+            .read("auth-token", &secret("vault://kv/wayhouse/proxy#token"))
+            .await;
         assert_eq!(got.unwrap(), "value-for-team");
     }
 
@@ -358,7 +382,7 @@ mod tests {
         let base = [("WAYHOUSE_VAULT_ADDR", addr.as_str())];
         let mut wrong = client(&[base[0], ("WAYHOUSE_VAULT_TOKEN", "nope")]).unwrap();
         let e = wrong
-            .read(&secret("vault://kv/wayhouse/proxy#token"))
+            .read("auth-token", &secret("vault://kv/wayhouse/proxy#token"))
             .await
             .unwrap_err();
         assert!(
@@ -374,7 +398,7 @@ mod tests {
             // A redirect would carry the token to wherever it points.
             ("vault://kv/moved#token", "307"),
         ] {
-            let e = v.read(&secret(path)).await.unwrap_err();
+            let e = v.read("auth-token", &secret(path)).await.unwrap_err();
             assert!(e.contains(want), "{path}: {e}");
         }
     }
@@ -393,9 +417,88 @@ mod tests {
         ])
         .unwrap();
         let r = secret("vault://kv/wayhouse/proxy#token");
-        assert_eq!(v.read(&r).await.unwrap(), "value-for-none");
-        assert_eq!(v.read(&r).await.unwrap(), "value-for-none");
+        assert_eq!(v.read("auth-token", &r).await.unwrap(), "value-for-none");
+        assert_eq!(v.read("auth-token", &r).await.unwrap(), "value-for-none");
         assert_eq!(fake.logins.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_line_break_at_the_end_of_a_value_is_dropped_as_for_a_file() {
+        let app = axum::Router::new().route(
+            "/v1/kv/data/a",
+            get(|| async { r#"{"data":{"data":{"token":"from-a-file\r\n","nl":"\n"}}}"# }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut v = client(&[
+            ("WAYHOUSE_VAULT_ADDR", &addr),
+            ("WAYHOUSE_VAULT_TOKEN", "the-token"),
+        ])
+        .unwrap();
+        let got = v.read("auth-token", &secret("vault://kv/a#token")).await;
+        assert_eq!(got.unwrap(), "from-a-file");
+        assert!(v
+            .read("auth-token", &secret("vault://kv/a#nl"))
+            .await
+            .is_err());
+    }
+
+    /// A refused policy looks like a revoked token: one more login, then no more for a while.
+    #[tokio::test]
+    async fn a_lasting_403_does_not_log_in_again_and_again() {
+        let fake = Arc::new(Fake {
+            forbid: true,
+            ..Fake::default()
+        });
+        let addr = serve(fake.clone()).await;
+        let mut v = client(&[
+            ("WAYHOUSE_VAULT_ADDR", &addr),
+            ("WAYHOUSE_VAULT_ROLE_ID", "the-role"),
+            ("WAYHOUSE_VAULT_SECRET_ID", "the-secret"),
+        ])
+        .unwrap();
+        let r = secret("vault://kv/wayhouse/proxy#token");
+        for _ in 0..5 {
+            assert!(v.read("auth-token", &r).await.unwrap_err().contains("403"));
+        }
+        assert_eq!(fake.logins.load(Ordering::SeqCst), 2);
+    }
+
+    /// Run by the test below, in a process of its own because the proxy comes from the
+    /// environment.
+    #[tokio::test]
+    #[ignore = "needs HTTP_PROXY"]
+    async fn read_with_a_proxy_in_the_environment() {
+        let addr = serve(Arc::default()).await;
+        let mut v = client(&[
+            ("WAYHOUSE_VAULT_ADDR", &addr),
+            ("WAYHOUSE_VAULT_TOKEN", "the-token"),
+        ])
+        .unwrap();
+        v.read("auth-token", &secret("vault://kv/wayhouse/proxy#token"))
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn a_plain_http_address_never_goes_through_a_proxy() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "vault::tests::read_with_a_proxy_in_the_environment",
+                "--exact",
+                "--ignored",
+            ])
+            // Nothing listens there, so a request sent to the proxy fails.
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("http_proxy", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("REQUEST_METHOD")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && out.contains("1 passed"), "{out}");
     }
 
     #[test]

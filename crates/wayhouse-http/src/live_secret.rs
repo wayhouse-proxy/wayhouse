@@ -15,6 +15,20 @@ use crate::rotating::RotatingSecret;
 use crate::secret_arg::{self, Source};
 use crate::vault::{Vault, VaultRef};
 
+/// One login for every reference of the process: a `SecretID` or login per token would leave as
+/// many tokens on the server.
+type SharedVault = Arc<tokio::sync::Mutex<Vault>>;
+
+async fn shared_vault() -> Result<SharedVault, String> {
+    static VAULT: tokio::sync::OnceCell<SharedVault> = tokio::sync::OnceCell::const_new();
+    let vault = VAULT
+        .get_or_try_init(|| async {
+            Vault::from_env().map(|v| Arc::new(tokio::sync::Mutex::new(v)))
+        })
+        .await?;
+    Ok(vault.clone())
+}
+
 /// How often a file is read again, unless `WAYHOUSE_SECRET_REFRESH_SEC` says otherwise.
 const INTERVAL: Duration = Duration::from_secs(60);
 
@@ -52,7 +66,7 @@ pub async fn watch(
         return Err("WAYHOUSE_SECRET_REFRESH_SEC must be at most 60".to_string());
     }
     let vault = match source {
-        Source::Vault(_) => Some(Vault::from_env()?),
+        Source::Vault(_) => Some(shared_vault().await?),
         _ => None,
     };
     start(name, source, vault, interval, check).await.map(Some)
@@ -61,11 +75,11 @@ pub async fn watch(
 async fn start(
     name: &'static str,
     source: Source,
-    mut vault: Option<Vault>,
+    vault: Option<SharedVault>,
     interval: Duration,
     check: impl Fn(&str) -> Result<(), String> + Send + 'static,
 ) -> Result<Arc<RotatingSecret>, String> {
-    let value = read(name, &source, vault.as_mut()).await?;
+    let value = read(name, &source, vault.as_ref()).await?;
     check(&value)?;
     // A pipe or device can be read once; reading it again would block a worker for good.
     let follow = match &source {
@@ -87,9 +101,15 @@ async fn start(
 }
 
 /// The value of `source` now; `vault` is `Some` for a Vault source.
-async fn read(name: &str, source: &Source, vault: Option<&mut Vault>) -> Result<String, String> {
+async fn read(name: &str, source: &Source, vault: Option<&SharedVault>) -> Result<String, String> {
     match (source, vault) {
-        (Source::Vault(reference), Some(vault)) => vault.read(&VaultRef::parse(reference)?).await,
+        (Source::Vault(reference), Some(vault)) => {
+            vault
+                .lock()
+                .await
+                .read(name, &VaultRef::parse(reference)?)
+                .await
+        }
         _ => source.read(name),
     }
 }
@@ -97,7 +117,7 @@ async fn read(name: &str, source: &Source, vault: Option<&mut Vault>) -> Result<
 struct Watcher<C> {
     name: &'static str,
     source: Source,
-    vault: Option<Vault>,
+    vault: Option<SharedVault>,
     check: C,
     secret: Arc<RotatingSecret>,
     interval: Duration,
@@ -111,7 +131,7 @@ impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
     fn new(
         name: &'static str,
         source: Source,
-        vault: Option<Vault>,
+        vault: Option<SharedVault>,
         value: &str,
         interval: Duration,
         check: C,
@@ -132,7 +152,7 @@ impl<C: Fn(&str) -> Result<(), String>> Watcher<C> {
         if matches!(&self.source, Source::File(path) if !path.is_file()) {
             return self.fail("not a regular file");
         }
-        let value = match read(self.name, &self.source, self.vault.as_mut()).await {
+        let value = match read(self.name, &self.source, self.vault.as_ref()).await {
             Ok(v) => v,
             Err(e) => return self.fail(&e),
         };
@@ -364,7 +384,7 @@ mod tests {
         let live = start(
             "auth-token",
             Source::Vault("vault://kv/a#token".into()),
-            Some(vault),
+            Some(Arc::new(tokio::sync::Mutex::new(vault))),
             Duration::from_millis(5),
             |_| Ok(()),
         )

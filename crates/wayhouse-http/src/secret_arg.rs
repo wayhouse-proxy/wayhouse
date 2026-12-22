@@ -93,7 +93,7 @@ fn read(name: &str, path: &Path) -> Result<String, String> {
     clean(name, &path.display().to_string(), raw)
 }
 
-fn clean(name: &str, source: &str, mut v: String) -> Result<String, String> {
+pub(crate) fn clean(name: &str, source: &str, mut v: String) -> Result<String, String> {
     while v.ends_with('\n') || v.ends_with('\r') {
         v.pop();
     }
