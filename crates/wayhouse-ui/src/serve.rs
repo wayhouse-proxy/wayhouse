@@ -295,13 +295,13 @@ fn spawn_allow_reload(oidc: std::sync::Arc<crate::oidc::Oidc>) {
 #[cfg(not(unix))]
 fn spawn_allow_reload(_oidc: std::sync::Arc<crate::oidc::Oidc>) {}
 
-/// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum SessionStoreKind {
     Memory,
     Controller,
 }
 
+/// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
 fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
     let Some(issuer) = args.oidc_issuer.clone() else {
         if args.oidc_only

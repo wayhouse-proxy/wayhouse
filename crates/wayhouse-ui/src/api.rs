@@ -246,6 +246,7 @@ impl AppState {
             c.token,
             limits.max_sessions,
             limits.idle_timeout,
+            limits.max_age,
         );
         self.sessions = Arc::new(SessionStore::with_limits(limits).with_shared(shared));
         self

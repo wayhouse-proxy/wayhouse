@@ -101,15 +101,18 @@ impl SessionStore {
         self.shared.is_some()
     }
 
-    /// Starts an SSO session: in the controller when it is the store, else here. `None` when the
-    /// store is full of higher roles (or the controller is down), so the sign-in is refused.
-    pub async fn start_sso(&self, session: Session, max_age: Duration) -> Option<String> {
+    /// Starts an SSO session: in the controller when it is the store, else here. An error means
+    /// the store is full of higher roles or the controller is down, so the sign-in is refused.
+    pub async fn start_sso(
+        &self,
+        session: Session,
+        max_age: Duration,
+    ) -> Result<String, crate::session_shared::CreateError> {
         match &self.shared {
-            Some(s) => s
-                .create(session, max_age.min(self.limits.max_age))
-                .await
-                .ok(),
-            None => self.try_create_for(session, max_age),
+            Some(s) => s.create(session, max_age.min(self.limits.max_age)).await,
+            None => self
+                .try_create_for(session, max_age)
+                .ok_or(crate::session_shared::CreateError::Full),
         }
     }
 
@@ -135,7 +138,10 @@ impl SessionStore {
 
     /// Ends a session wherever it lives.
     pub async fn revoke_any(&self, id: &str) {
-        self.revoke(id);
+        // A local session is not in the controller: nothing more to do, and no call for it.
+        if self.revoke(id) {
+            return;
+        }
         if let Some(s) = &self.shared {
             s.revoke(id).await;
         }
@@ -241,11 +247,13 @@ impl SessionStore {
         map.get(id).is_some_and(|e| self.live(e, now))
     }
 
-    pub fn revoke(&self, id: &str) {
+    /// Ends the session; true when this store held it.
+    pub fn revoke(&self, id: &str) -> bool {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+            .remove(id)
+            .is_some()
     }
 
     #[cfg(test)]

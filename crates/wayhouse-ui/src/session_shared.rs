@@ -8,16 +8,24 @@
 //!
 //! Trade-offs, all deliberate:
 //! - A validated session is cached for [`CACHE_TTL`]. A sign-out or revoke done on another replica
-//!   therefore reaches this one up to that long later.
-//! - `last_seen` is written back at most every [`TOUCH_EVERY`], so the idle timeout is exact on the
-//!   replica the user is on and up to that long late on the others.
-//! - With the controller unreachable, a session validated within [`GRACE`] is still served, but
-//!   as a viewer: reads work, writes do not. Anything older is refused.
-//! - A follower can briefly answer 404 for a session created a moment ago on the leader; the
-//!   first lookup after sign-in is retried once for that reason.
+//!   therefore reaches this one up to that long later (and, with the controller down, up to
+//!   [`GRACE`] more, read-only).
+//! - `last_seen` is written back at most every [`TOUCH_EVERY`]. A replica that did not see the
+//!   activity reads an older value, so it may end an idle session up to that long *early*, never
+//!   late.
+//! - With the controller unreachable, a session validated within [`CACHE_TTL`] + [`GRACE`] is still
+//!   served, but as a viewer: reads work, writes do not. Anything older is refused.
+//! - A sign-out the controller did not receive is remembered here until the session would have
+//!   expired anyway and retried in the background; this replica refuses the cookie meanwhile. The
+//!   list lives in memory, so a restart of this process before the controller is back loses it.
+//! - A failed call to the controller is remembered for [`FAIL_MEMORY`], so a dead controller
+//!   costs one timeout per window, not one per request.
+//! - A follower can briefly answer 404 for a session created a moment ago on the leader, so a
+//!   request that lands on another replica right after sign-in may be asked to sign in again.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -32,15 +40,21 @@ pub const CACHE_TTL: Duration = Duration::from_secs(30);
 pub const TOUCH_EVERY: Duration = Duration::from_secs(300);
 /// How long past [`CACHE_TTL`] a session is still served (read-only) while the controller is down.
 pub const GRACE: Duration = Duration::from_secs(300);
+/// How long a failed call keeps the controller marked down, so the next calls do not each wait.
+pub const FAIL_MEMORY: Duration = Duration::from_secs(5);
 /// Most sessions kept in the cache; the oldest answers go first.
 const CACHE_MAX: usize = 10_000;
+/// Most sign-outs waiting to reach the controller.
+const PENDING_MAX: usize = 10_000;
+/// Pause between retries of undelivered sign-outs.
+const RETRY_EVERY: Duration = Duration::from_secs(10);
 
 /// Why a session could not be started.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateError {
     /// The store holds only sessions of a higher role (`409`): try again later.
     Full,
-    /// The controller did not take it.
+    /// The controller did not take it (down, or a replica of it runs an older build).
     Unavailable,
 }
 
@@ -52,22 +66,41 @@ struct Cached {
     touched: Instant,
 }
 
-pub struct SharedSessions {
+#[derive(Clone)]
+struct Remote {
     http: reqwest::Client,
     base: String,
     bearer: Option<String>,
+    down_until: Arc<Mutex<Option<Instant>>>,
+    fail_memory: Duration,
+}
+
+pub struct SharedSessions {
+    remote: Remote,
     cap: u32,
     idle: Duration,
+    /// The longest a session can live: how long an undelivered sign-out is remembered.
+    max_life: Duration,
     ttl: Duration,
     grace: Duration,
     touch_every: Duration,
+    retry_every: Duration,
     cache: Mutex<HashMap<String, Cached>>,
+    /// Sign-outs the controller has not confirmed: record name, unix time they stop mattering.
+    pending: Arc<Mutex<HashMap<String, u64>>>,
+    retrying: Arc<AtomicBool>,
 }
 
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Session ids are 64 lowercase hex characters; anything else cannot be one of ours, so it never
+/// costs a call to the controller.
+fn plausible(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The record's name: the SHA-256 of the cookie value in lowercase hex.
@@ -95,38 +128,12 @@ fn parse_role(s: &str) -> Option<Role> {
     }
 }
 
-impl SharedSessions {
-    /// `base` is the controller's URL without a trailing path; `cap` and `idle` come from
-    /// `--max-sessions` and `--session-idle-timeout-secs`.
-    pub fn new(
-        http: reqwest::Client,
-        base: String,
-        bearer: Option<String>,
-        cap: usize,
-        idle: Duration,
-    ) -> Self {
-        SharedSessions {
-            http,
-            base,
-            bearer,
-            cap: u32::try_from(cap.max(1)).unwrap_or(u32::MAX),
-            idle,
-            ttl: CACHE_TTL,
-            grace: GRACE,
-            touch_every: TOUCH_EVERY,
-            cache: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Shorter clocks for tests: how long an answer is trusted, how long past that it is served
-    /// while the controller is down, and how often `last_seen` is written back.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_timing(mut self, ttl: Duration, grace: Duration, touch_every: Duration) -> Self {
-        self.ttl = ttl;
-        self.grace = grace;
-        self.touch_every = touch_every;
-        self
+impl Remote {
+    fn is_down(&self) -> bool {
+        self.down_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|t| t > Instant::now())
     }
 
     fn request(
@@ -146,8 +153,92 @@ impl SharedSessions {
         }
     }
 
+    /// Sends one call. `None` when the controller is marked down (nothing is sent) or the call
+    /// failed or got a `5xx`; either way it stays marked down for [`FAIL_MEMORY`].
+    async fn send(&self, req: reqwest::RequestBuilder) -> Option<reqwest::Response> {
+        if self.is_down() {
+            return None;
+        }
+        let failed = |why: &dyn std::fmt::Display| {
+            tracing::warn!(error = %why, "session store unreachable");
+            *self
+                .down_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + self.fail_memory);
+        };
+        match req.send().await {
+            Ok(r) if r.status().is_server_error() => {
+                failed(&r.status());
+                None
+            }
+            Ok(r) => Some(r),
+            Err(e) => {
+                failed(&wayhouse_http::error_chain(&e));
+                None
+            }
+        }
+    }
+}
+
+impl SharedSessions {
+    /// `base` is the controller's URL without a trailing path; `cap`, `idle` and `max_life` come
+    /// from `--max-sessions`, `--session-idle-timeout-secs` and `--session-max-age-secs`.
+    pub fn new(
+        http: reqwest::Client,
+        base: String,
+        bearer: Option<String>,
+        cap: usize,
+        idle: Duration,
+        max_life: Duration,
+    ) -> Self {
+        SharedSessions {
+            remote: Remote {
+                http,
+                base,
+                bearer,
+                down_until: Arc::new(Mutex::new(None)),
+                fail_memory: FAIL_MEMORY,
+            },
+            cap: u32::try_from(cap.max(1)).unwrap_or(u32::MAX),
+            idle,
+            max_life,
+            ttl: CACHE_TTL,
+            grace: GRACE,
+            touch_every: TOUCH_EVERY,
+            retry_every: RETRY_EVERY,
+            cache: Mutex::new(HashMap::new()),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            retrying: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Shorter clocks for tests: how long an answer is trusted, how long past that it is served
+    /// while the controller is down, and how often `last_seen` is written back.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_timing(mut self, ttl: Duration, grace: Duration, touch_every: Duration) -> Self {
+        self.ttl = ttl;
+        self.grace = grace;
+        self.touch_every = touch_every;
+        self
+    }
+
+    /// Tests: how long a failed call keeps the controller marked down, and the pause between
+    /// retries of undelivered sign-outs.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_retry_timing(mut self, fail_memory: Duration, retry_every: Duration) -> Self {
+        self.remote.fail_memory = fail_memory;
+        self.retry_every = retry_every;
+        self
+    }
+
     fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<String, Cached>> {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn remember(&self, name: String, c: Cached) {
@@ -182,16 +273,15 @@ impl SharedSessions {
         if let Some(u) = &session.username {
             record["username"] = json!(u);
         }
-        let resp = self
+        let req = self
+            .remote
             .request(reqwest::Method::PUT, &name, &format!("?cap={}", self.cap))
-            .json(&record)
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %wayhouse_http::error_chain(&e), "session store unreachable");
-                CreateError::Unavailable
-            })?;
-        match resp.status().as_u16() {
+            .json(&record);
+        let Some(resp) = self.remote.send(req).await else {
+            return Err(CreateError::Unavailable);
+        };
+        let status = resp.status().as_u16();
+        match status {
             200..=299 => {
                 let at = Instant::now();
                 self.remember(
@@ -206,9 +296,17 @@ impl SharedSessions {
                 );
                 Ok(id)
             }
-            409 => Err(CreateError::Full),
+            // The store's own "full of higher roles" answer says "already N records"; the same
+            // status also means a replica of the controller is down or runs an older build.
+            409 if resp.text().await.is_ok_and(|t| t.contains("already")) => {
+                tracing::warn!("session store full of higher-role sessions");
+                Err(CreateError::Full)
+            }
             s => {
-                tracing::warn!(status = s, "session store refused a new session");
+                tracing::warn!(
+                    status = s,
+                    "session store refused a new session (a controller replica may be down or older)"
+                );
                 Err(CreateError::Unavailable)
             }
         }
@@ -217,16 +315,23 @@ impl SharedSessions {
     /// The live session for `id`, or `None`. `active` counts the call as activity: it moves
     /// `last_seen` forward (and writes it back when due). A socket re-check passes `false`.
     pub async fn lookup(&self, id: &str, active: bool) -> Option<Session> {
+        if !plausible(id) {
+            return None;
+        }
         let name = name_of(id);
+        if self.pending().contains_key(&name) {
+            return None; // signed out here; the controller has not heard yet
+        }
         let now = unix_now();
         let fresh = {
             let mut cache = self.cache();
             match cache.get_mut(&name) {
-                Some(c) if !self.alive(c, now) => {
+                Some(c) if now >= c.expires => {
                     cache.remove(&name);
                     return None;
                 }
-                Some(c) if c.checked.elapsed() < self.ttl => {
+                // Looking idle here proves nothing: another replica may have seen the user since.
+                Some(c) if c.checked.elapsed() < self.ttl && self.alive(c, now) => {
                     let s = c.session.clone();
                     let due = active && self.bump(c, now);
                     Some((s, due))
@@ -259,27 +364,21 @@ impl SharedSessions {
     }
 
     async fn refresh(&self, name: &str, now: u64, active: bool) -> Option<Session> {
-        let mut answer = self.request(reqwest::Method::GET, name, "").send().await;
-        // A follower can lag the leader by a moment right after sign-in.
-        if matches!(&answer, Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND)
-            && self.cache().contains_key(name)
-        {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            answer = self.request(reqwest::Method::GET, name, "").send().await;
-        }
+        let answer = self
+            .remote
+            .send(self.remote.request(reqwest::Method::GET, name, ""))
+            .await;
         match answer {
-            Ok(r) if r.status().is_success() => {
+            Some(r) if r.status().is_success() => {
                 let v: Value = r.json().await.ok()?;
                 let session = Session {
                     role: parse_role(v["role"].as_str()?)?,
                     username: v["username"].as_str().map(str::to_owned),
                 };
-                let expires = v["expires"].as_u64()?;
-                let seen = v["last_seen"].as_u64()?;
                 let mut c = Cached {
                     session: session.clone(),
-                    expires,
-                    last_seen: seen,
+                    expires: v["expires"].as_u64()?,
+                    last_seen: v["last_seen"].as_u64()?,
                     checked: Instant::now(),
                     touched: Instant::now(),
                 };
@@ -288,7 +387,8 @@ impl SharedSessions {
                     c.last_seen = c.last_seen.max(old.last_seen);
                     c.touched = old.touched;
                 }
-                if !self.alive(&c, now) {
+                // A sign-out may have landed while this read was in flight: it wins.
+                if !self.alive(&c, now) || self.pending().contains_key(name) {
                     self.cache().remove(name);
                     return None;
                 }
@@ -299,23 +399,21 @@ impl SharedSessions {
                 }
                 Some(session)
             }
-            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => {
+            Some(r) if r.status() == reqwest::StatusCode::NOT_FOUND => {
                 self.cache().remove(name);
                 None
             }
             // Controller down, or answering something unexpected: grace, read-only.
             other => {
-                match other {
-                    Ok(r) => {
-                        tracing::warn!(status = r.status().as_u16(), "session store answered oddly")
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %wayhouse_http::error_chain(&e), "session store unreachable")
-                    }
+                if let Some(r) = other {
+                    tracing::warn!(status = r.status().as_u16(), "session store answered oddly");
                 }
                 let mut cache = self.cache();
                 let c = cache.get(name)?;
-                if !self.alive(c, now) || c.checked.elapsed() >= self.ttl + self.grace {
+                if now >= c.expires
+                    || now.saturating_sub(c.last_seen) >= self.idle.as_secs()
+                    || c.checked.elapsed() >= self.ttl + self.grace
+                {
                     cache.remove(name);
                     return None;
                 }
@@ -328,30 +426,135 @@ impl SharedSessions {
     }
 
     fn spawn_touch(&self, name: &str) {
-        let req = self.request(reqwest::Method::POST, name, "/touch");
+        if self.remote.is_down() {
+            return;
+        }
+        let remote = self.remote.clone();
+        let name = name.to_owned();
         tokio::spawn(async move {
-            if let Err(e) = req.send().await {
-                tracing::debug!(error = %wayhouse_http::error_chain(&e), "session touch failed");
-            }
+            let _ = remote
+                .send(remote.request(reqwest::Method::POST, &name, "/touch"))
+                .await;
         });
     }
 
-    /// Ends the session now. The cache entry goes first, so this replica refuses the cookie even
-    /// if the controller cannot be reached; the others catch up within [`CACHE_TTL`] once it can.
+    /// Ends the session now. This replica refuses the cookie from here on, even if the controller
+    /// cannot be told: an undelivered sign-out is kept and retried (see the module docs).
     pub async fn revoke(&self, id: &str) {
+        if !plausible(id) {
+            return;
+        }
         let name = name_of(id);
-        self.cache().remove(&name);
+        let known = self.cache().remove(&name);
+        let expires = match known {
+            Some(c) => c.expires,
+            None => {
+                // Not seen here: ask first, so a made-up cookie costs a read, not a logged write.
+                match self
+                    .remote
+                    .send(self.remote.request(reqwest::Method::GET, &name, ""))
+                    .await
+                {
+                    Some(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return,
+                    Some(r) if r.status().is_success() => {
+                        let v: Value = r.json().await.unwrap_or(Value::Null);
+                        v["expires"]
+                            .as_u64()
+                            .unwrap_or(unix_now() + self.max_life.as_secs())
+                    }
+                    _ => unix_now() + self.max_life.as_secs(),
+                }
+            }
+        };
+        self.pending_insert(&name, expires);
+        if self.delete(&name).await {
+            self.pending().remove(&name);
+        } else {
+            self.spawn_retry();
+        }
+    }
+
+    fn pending_insert(&self, name: &str, expires: u64) {
+        let mut p = self.pending();
+        if p.len() >= PENDING_MAX {
+            let now = unix_now();
+            p.retain(|_, e| *e > now);
+        }
+        if p.len() < PENDING_MAX {
+            p.insert(name.to_owned(), expires);
+        } else {
+            tracing::warn!("too many undelivered session sign-outs; one is not kept");
+        }
+    }
+
+    /// True when the controller no longer holds the record (deleted or never there).
+    async fn delete(&self, name: &str) -> bool {
         match self
-            .request(reqwest::Method::DELETE, &name, "")
-            .send()
+            .remote
+            .send(self.remote.request(reqwest::Method::DELETE, name, ""))
             .await
         {
-            Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {}
-            Ok(r) => tracing::warn!(status = r.status().as_u16(), "session revoke refused"),
-            Err(e) => {
-                tracing::warn!(error = %wayhouse_http::error_chain(&e), "session revoke not delivered")
+            Some(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {
+                true
             }
+            Some(r) => {
+                tracing::warn!(status = r.status().as_u16(), "session sign-out refused");
+                false
+            }
+            None => false,
         }
+    }
+
+    /// One background task at a time retries the undelivered sign-outs until none are left.
+    fn spawn_retry(&self) {
+        if self.retrying.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let remote = self.remote.clone();
+        let pending = self.pending.clone();
+        let flag = self.retrying.clone();
+        let every = self.retry_every;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let now = unix_now();
+                let names: Vec<String> = {
+                    let mut p = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                    p.retain(|_, e| *e > now); // an expired session needs no sign-out
+                    p.keys().cloned().collect()
+                };
+                for name in names {
+                    let done = match remote
+                        .send(remote.request(reqwest::Method::DELETE, &name, ""))
+                        .await
+                    {
+                        Some(r) => {
+                            r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND
+                        }
+                        None => false,
+                    };
+                    if done {
+                        pending
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&name);
+                    }
+                }
+                let left = pending.lock().unwrap_or_else(PoisonError::into_inner).len();
+                if left == 0 {
+                    flag.store(false, Ordering::Release);
+                    // A sign-out may have been added between the check and the store.
+                    let again = !pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_empty();
+                    if again && !flag.swap(true, Ordering::AcqRel) {
+                        continue;
+                    }
+                    return;
+                }
+            }
+        });
     }
 }
 
@@ -370,7 +573,10 @@ mod tests {
         down: bool,
         full: bool,
         gets: u32,
+        deletes: u32,
         touches: u32,
+        /// A `409` that is not the store's "full" answer (a replica is down or older).
+        gated: bool,
         caps: Vec<String>,
     }
     type Shared = Arc<Mutex<Mock>>;
@@ -385,17 +591,23 @@ mod tests {
             Path(n): Path<String>,
             Query(q): Query<HashMap<String, String>>,
             Json(v): Json<Value>,
-        ) -> StatusCode {
+        ) -> (StatusCode, String) {
             let mut g = lock(&m);
             if g.down {
-                return StatusCode::SERVICE_UNAVAILABLE;
+                return (StatusCode::SERVICE_UNAVAILABLE, String::new());
             }
             g.caps.push(q.get("cap").cloned().unwrap_or_default());
             if g.full {
-                return StatusCode::CONFLICT;
+                return (
+                    StatusCode::CONFLICT,
+                    "already 50 records of this kind".into(),
+                );
+            }
+            if g.gated {
+                return (StatusCode::CONFLICT, "a node runs an older build".into());
             }
             g.records.insert(n, v);
-            StatusCode::NO_CONTENT
+            (StatusCode::NO_CONTENT, String::new())
         }
         async fn read(State(m): State<Shared>, Path(n): Path<String>) -> (StatusCode, Json<Value>) {
             let mut g = lock(&m);
@@ -410,6 +622,7 @@ mod tests {
         }
         async fn del(State(m): State<Shared>, Path(n): Path<String>) -> StatusCode {
             let mut g = lock(&m);
+            g.deletes += 1;
             if g.down {
                 return StatusCode::SERVICE_UNAVAILABLE;
             }
@@ -445,6 +658,7 @@ mod tests {
             None,
             50,
             Duration::from_secs(1800),
+            DAY,
         )
     }
 
@@ -603,5 +817,134 @@ mod tests {
         store.revoke_any(&local).await;
         assert!(store.lookup(&sso).await.is_none() && store.lookup(&local).await.is_none());
         assert!(!store.is_live_any(&sso).await);
+    }
+
+    fn quick(base: &str) -> SharedSessions {
+        replica(base)
+            .with_timing(Duration::ZERO, Duration::from_secs(60), TOUCH_EVERY)
+            .with_retry_timing(Duration::ZERO, Duration::from_millis(50))
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_during_an_outage_is_kept_and_delivered_later() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let a = quick(&base);
+        let id = a.create(admin(), DAY).await.unwrap();
+        lock(&m).down = true;
+        a.revoke(&id).await;
+        assert!(
+            a.lookup(&id, true).await.is_none(),
+            "refused at once, controller or not"
+        );
+        lock(&m).down = false;
+        // The retry task removes the record without any further request from the browser.
+        for _ in 0..40 {
+            if lock(&m).records.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            lock(&m).records.is_empty(),
+            "the controller was told in the end"
+        );
+        assert!(a.lookup(&id, true).await.is_none());
+        let other = quick(&base);
+        assert!(
+            other.lookup(&id, true).await.is_none(),
+            "and nobody can bring it back"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pending_sign_out_beats_a_read_already_in_flight() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let a = quick(&base);
+        let id = a.create(admin(), DAY).await.unwrap();
+        a.pending().insert(name_of(&id), unix_now() + 1000);
+        // The record is still in the controller; the pending sign-out still wins.
+        assert!(a.lookup(&id, true).await.is_none());
+        assert!(a.refresh(&name_of(&id), unix_now(), true).await.is_none());
+        assert!(
+            a.cache().get(&name_of(&id)).is_none(),
+            "and nothing is cached"
+        );
+    }
+
+    #[tokio::test]
+    async fn signing_out_a_made_up_cookie_writes_nothing() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        a.revoke("not-a-session-id").await;
+        a.revoke(&"ab".repeat(32)).await;
+        let g = lock(&m);
+        assert_eq!(
+            g.deletes, 0,
+            "no logged write for a cookie that is not a session"
+        );
+        assert_eq!(
+            g.gets, 1,
+            "one read for the well-formed one, none for the other"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_another_replica_signed_out_is_deleted_once() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let id = quick(&base).create(admin(), DAY).await.unwrap();
+        let b = quick(&base); // never saw it: asks first, then deletes
+        b.revoke(&id).await;
+        let g = lock(&m);
+        assert!(g.records.is_empty());
+        assert_eq!((g.gets, g.deletes), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn an_idle_looking_entry_is_checked_with_the_controller_not_refused() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let a = quick(&base);
+        let id = a.create(admin(), DAY).await.unwrap();
+        // Another replica saw the user: the controller's record is fresher than this cache.
+        a.cache().get_mut(&name_of(&id)).unwrap().last_seen = unix_now() - 4000;
+        lock(&m).records.values_mut().next().unwrap()["last_seen"] = unix_now().into();
+        assert!(a.lookup(&id, true).await.is_some());
+        // Idle in the controller too: now it is refused.
+        a.cache().get_mut(&name_of(&id)).unwrap().last_seen = unix_now() - 4000;
+        lock(&m).records.values_mut().next().unwrap()["last_seen"] = (unix_now() - 4000).into();
+        assert!(a.lookup(&id, true).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_is_remembered_so_the_next_ones_do_not_wait() {
+        let m = Shared::default();
+        let base = serve(m.clone()).await;
+        let a = replica(&base)
+            .with_timing(Duration::ZERO, Duration::from_secs(60), TOUCH_EVERY)
+            .with_retry_timing(Duration::from_secs(30), RETRY_EVERY);
+        let id = a.create(admin(), DAY).await.unwrap();
+        lock(&m).down = true;
+        assert!(a.lookup(&id, true).await.is_some());
+        let before = lock(&m).gets;
+        for _ in 0..5 {
+            assert!(a.lookup(&id, true).await.is_some(), "grace still serves it");
+        }
+        assert_eq!(
+            lock(&m).gets,
+            before,
+            "no further requests while it is marked down"
+        );
+        assert_eq!(a.create(admin(), DAY).await, Err(CreateError::Unavailable));
+    }
+
+    #[tokio::test]
+    async fn a_conflict_that_is_not_fullness_is_not_called_fullness() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        lock(&m).gated = true;
+        assert_eq!(a.create(admin(), DAY).await, Err(CreateError::Unavailable));
     }
 }
