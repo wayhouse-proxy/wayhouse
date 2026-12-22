@@ -1124,6 +1124,8 @@ async fn a_reload_picks_up_changes_and_a_broken_file_keeps_the_old_list() {
 }
 
 /// A controller that only knows `/ui/sessions/{name}`: the records, nothing else.
+type Records = Arc<Mutex<HashMap<String, Value>>>;
+
 async fn start_session_controller() -> (String, Arc<Mutex<HashMap<String, Value>>>) {
     let (url, records, _) = start_slow_controller().await;
     (url, records)
@@ -1138,7 +1140,6 @@ async fn start_slow_controller() -> (
     use axum::extract::Path;
     let delay = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let d = delay.clone();
-    type Records = Arc<Mutex<HashMap<String, Value>>>;
     let records = Records::default();
     let app = Router::new()
         .route(
