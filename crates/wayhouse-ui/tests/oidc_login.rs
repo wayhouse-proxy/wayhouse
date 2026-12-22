@@ -1330,3 +1330,79 @@ async fn a_userinfo_endpoint_on_a_private_address_makes_the_provider_unusable() 
     let resp = get_path(&app, "/ui/oidc/login", None).await;
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+/// An app whose display name comes from `email` and whose allow-file lists a person by email.
+fn app_email_display(idp: &Idp) -> (Router, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("allow.yaml");
+    std::fs::write(&file, "users:\n  - {email: carol@example.com}\n").unwrap();
+    let issuer = idp.url.lock().unwrap().clone();
+    let mut cfg = config(&issuer);
+    cfg.display_claim = "email".into();
+    cfg.allow_file = Some(file);
+    let oidc = Oidc::new(cfg);
+    oidc.reload_allow().unwrap();
+    let limits = wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    };
+    let state = AppState::new(Some("x".into()))
+        .with_login_limits(limits)
+        .with_oidc(oidc, false);
+    (router(state), dir)
+}
+
+#[tokio::test]
+async fn an_email_from_userinfo_never_arrives_without_its_verified_flag() {
+    let idp = start_idp().await;
+    let (app, _d) = app_email_display(&idp);
+    // The token has the groups but no email at all; UserInfo has the address but not the flag.
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com"}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+    // The token carries a verified flag but no address: UserInfo's address must not pair with it.
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com"}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+        c["email_verified"] = json!(true);
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_verified_email_pair_from_userinfo_is_taken_together() {
+    let idp = start_idp().await;
+    let (app, _d) = app_email_display(&idp);
+    serve_userinfo(
+        &idp,
+        200,
+        "application/json",
+        &json!({"sub":"u-1","email":"carol@example.com","email_verified":true}),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("preferred_username");
+    })
+    .await;
+    let cookie = assert_signed_in(&resp);
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(me["username"], "sso:carol@example.com");
+}

@@ -511,7 +511,7 @@ impl Oidc {
     }
 
     /// The UserInfo answer for `access_token` (D5B): the claims the ID token left out. The
-    /// answer's `sub` must be the ID token's (RFC 7519 section 5.3.2 of OIDC Core: otherwise it
+    /// answer's `sub` must be the ID token's (OIDC Core section 5.3.2: otherwise it
     /// is another person's data). `Err(true)` is a hard refusal (a substituted subject);
     /// `Err(false)` means only that nothing usable came back.
     async fn userinfo(
@@ -568,6 +568,11 @@ impl Oidc {
             return;
         };
         for k in [&self.cfg.groups_claim, &self.cfg.display_claim] {
+            // The email pair is copied below, together or not at all: an address taken here (a
+            // display claim of `email`) would arrive without its verified flag, or beside another's.
+            if k == "email" || k == "email_verified" {
+                continue;
+            }
             if !target.contains_key(k.as_str()) {
                 if let Some(v) = source.get(k.as_str()) {
                     target.insert(k.clone(), v.clone());

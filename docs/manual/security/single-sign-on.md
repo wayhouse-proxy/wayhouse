@@ -68,7 +68,7 @@ An entry is either `iss` plus `sub` (the safe key: it never changes for a person
 
 Some providers keep the groups (or the display name) out of the ID token and serve them at the UserInfo endpoint. When the provider advertises `userinfo_endpoint` and the token lacks the groups claim or the display claim, the console asks UserInfo once, with the access token, during sign-in. The rules:
 
-- The answer's `sub` must equal the ID token's `sub`. A different subject is a hard refusal (`401`), even if the token itself had everything.
+- The answer's `sub` must equal the ID token's `sub`. A different subject is a hard refusal (`401`), even if the token already had the groups.
 - Only claims the ID token lacks are taken over, and the token's own claims always win. `email` and `email_verified` come over only together, and only when the token has neither.
 - If the groups are missing from the token and UserInfo fails, answers something other than plain JSON (a signed JWT answer is not supported), or has no groups either, the sign-in is refused (`503`, or `403` when there is simply no mapped group). If only the display name was missing, a failing UserInfo costs nothing: the login goes through with the email or subject as the name.
 - The same URL rules and size and time limits apply as for the other provider calls. The access token is dropped when the callback ends and nothing from UserInfo is kept.
@@ -96,5 +96,5 @@ By default an SSO session lives in the memory of the UI instance that signed you
 
 - Signing out of the console does not sign you out of the provider, so **Sign in with SSO** may log you straight back in.
 - Without `--session-store controller`, sessions are held in the memory of one UI instance: a request that lands on another instance is not signed in (the browser signs in again through the provider, which is usually silent) and a restart signs everyone out.
-- A provider that leaves groups out of the token for users with very many groups (Entra "overage") and offers no UserInfo endpoint gives those users no role, so they are refused. Entra's overage links to the Graph API, which the console does not call.
+- A provider that leaves groups out of the token for users with very many groups (Entra "overage") gives those users no role, so they are refused. Entra's UserInfo endpoint does not return groups either; its overage answer points to the Graph API, which the console does not call.
 - Every configured provider is trusted to say who is an admin if the role map allows it.
