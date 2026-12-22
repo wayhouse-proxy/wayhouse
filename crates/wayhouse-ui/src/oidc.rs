@@ -1185,7 +1185,7 @@ mod tests {
         }
     }
 
-    /// An `Oidc` whose provider cannot be reached (`.invalid` never resolves) but which already
+    /// An `Oidc` whose provider cannot be reached (a private address is refused before any connection) but which already
     /// holds a copy of its settings loaded `age` ago, last tried `since_attempt` ago.
     async fn holding_a_copy(age: Duration, since_attempt: Duration) -> Option<Oidc> {
         let meta: CoreProviderMetadata = serde_json::from_value(serde_json::json!({
@@ -1198,7 +1198,7 @@ mod tests {
         }))
         .unwrap();
         let mut c = cfg();
-        c.issuer = "https://idp.invalid".into();
+        c.issuer = "https://127.0.0.1".into(); // refused before any connection or DNS lookup
         let o = Oidc::new(c).with_refresh_gap(Duration::from_secs(300));
         let now = Instant::now();
         let (loaded, tried) = (now.checked_sub(age)?, now.checked_sub(since_attempt)?);
