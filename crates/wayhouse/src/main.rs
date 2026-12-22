@@ -587,6 +587,18 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
     if args.public_addrs.len() > 8 {
         anyhow::bail!("--public-addr: at most 8 addresses");
     }
+    if let Some(a) = args
+        .public_addrs
+        .iter()
+        .find(|a| a.is_unspecified() || a.is_loopback())
+    {
+        anyhow::bail!("--public-addr {a} is not a public address");
+    }
+    if let Some(i) = &args.aggregator_instance {
+        if i.is_empty() || i.len() > 128 {
+            anyhow::bail!("--aggregator-instance must be 1 to 128 bytes");
+        }
+    }
     let labels = aggregator_client::Labels::from_args(args.region, &args.tags)
         .map_err(|e| anyhow::anyhow!(e))?;
     let node_info = health_report::NodeInfo {

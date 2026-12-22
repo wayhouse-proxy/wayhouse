@@ -78,8 +78,7 @@ struct Entry {
     report: NodeReport,
     seen: Instant,
     last_seen: u64,
-    /// Whether the node was up when it last reported, and since when (unix).
-    was_up: bool,
+    /// Unix seconds `up` last changed, as of the last report.
     since: u64,
 }
 
@@ -131,25 +130,48 @@ impl NodeBoard {
         }
         let mut inner = self.lock();
         if !inner.nodes.contains_key(&node.instance) && inner.nodes.len() >= MAX_NODES {
-            return Err(Refused::Full);
+            // Full: make room by dropping the longest-silent node that is already down.
+            // Names are unverified, so a flood of fake ones must not lock real nodes out;
+            // fresh, up nodes are never evicted.
+            let oldest_down = inner
+                .nodes
+                .iter()
+                .filter(|(_, e)| !up_now(e, now))
+                .min_by_key(|(_, e)| e.seen)
+                .map(|(k, _)| k.clone());
+            match oldest_down {
+                Some(k) => {
+                    inner.nodes.remove(&k);
+                }
+                None => return Err(Refused::Full),
+            }
         }
         let key = node.instance.clone();
         let mut entry = Entry {
             report: node,
             seen: now,
             last_seen: unix,
-            was_up: false,
             since: unix,
         };
-        entry.was_up = up_now(&entry, now);
         if let Some(old) = inner.nodes.get(&key) {
-            // `up` is judged at read time too, so compare with the old report as it stood.
-            if old.was_up == entry.was_up {
-                entry.since = old.since;
+            // Judge the old report as of now: after a silent gap it was down, whatever it said.
+            if up_now(old, now) == up_now(&entry, now) {
+                entry.since = Self::since_of(old, now, unix);
             }
         }
         inner.nodes.insert(key, entry);
         Ok(())
+    }
+
+    /// When `up` last changed: a node that said "up" and then went quiet changed state
+    /// when its freshness ran out.
+    fn since_of(e: &Entry, now: Instant, unix: u64) -> u64 {
+        let said_up = e.report.ready && !e.report.draining;
+        if said_up && !up_now(e, now) {
+            (e.last_seen + FRESH_FOR.as_secs()).min(unix)
+        } else {
+            e.since
+        }
     }
 
     /// Forgets nodes silent for longer than [`KEEP_FOR`].
@@ -168,21 +190,11 @@ impl NodeBoard {
         let nodes = inner
             .nodes
             .values()
-            .map(|e| {
-                let up = up_now(e, now);
-                // A node that went quiet changed state when its freshness ran out.
-                let since = if up == e.was_up {
-                    e.since
-                } else {
-                    let stale_at = e.last_seen + FRESH_FOR.as_secs();
-                    stale_at.min(unix)
-                };
-                NodeView {
-                    report: e.report.clone(),
-                    up,
-                    last_seen: e.last_seen,
-                    since,
-                }
+            .map(|e| NodeView {
+                report: e.report.clone(),
+                up: up_now(e, now),
+                last_seen: e.last_seen,
+                since: Self::since_of(e, now, unix),
             })
             .collect();
         NodeSnapshot {
@@ -257,6 +269,38 @@ mod tests {
         let v = &b.snapshot(t + Duration::from_secs(30), 1030).nodes[0];
         assert!(v.up);
         assert_eq!(v.since, 1030);
+    }
+
+    #[test]
+    fn since_restarts_when_a_node_returns_after_a_silent_gap() {
+        let b = NodeBoard::default();
+        let t = Instant::now();
+        b.report(node("a"), t, 1000).unwrap();
+        b.report(node("a"), t + Duration::from_secs(100), 1100)
+            .unwrap();
+        let v = &b.snapshot(t + Duration::from_secs(100), 1100).nodes[0];
+        assert!(v.up);
+        assert_eq!(v.since, 1100);
+    }
+
+    #[test]
+    fn a_full_board_evicts_the_longest_down_node_and_never_a_fresh_one() {
+        let b = NodeBoard::default();
+        let t = Instant::now();
+        for i in 0..MAX_NODES {
+            b.report(node(&format!("n{i}")), t, 1).unwrap();
+        }
+        // All fresh: refused. A minute later all are silent: the newcomer evicts one.
+        assert_eq!(b.report(node("new"), t, 1), Err(Refused::Full));
+        let later = t + Duration::from_secs(60);
+        b.report(node("keeper"), later, 61).unwrap();
+        assert!(b.names().contains("keeper") && b.names().len() == MAX_NODES);
+        // The one evicted was down; fresh `keeper` stays through more newcomers.
+        for i in 0..MAX_NODES {
+            let _ = b.report(node(&format!("m{i}")), later, 61);
+        }
+        assert!(b.names().contains("keeper"));
+        assert!(b.names().len() <= MAX_NODES);
     }
 
     #[test]
