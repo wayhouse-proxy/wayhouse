@@ -390,7 +390,14 @@ impl Oidc {
         let since_attempt = g.last_attempt.map(|t| now.duration_since(t));
         if let (Some(meta), Some(age)) = (&g.meta, age) {
             let fresh = age < REFRESH_AFTER && !force;
-            let too_soon = since_attempt.is_some_and(|s| s < self.refresh_gap);
+            // Once the copy is too old to serve, the provider is retried as often as for a first
+            // load, so a long outage ends soon after the provider is back.
+            let gap = if age < STALE_LIMIT {
+                self.refresh_gap
+            } else {
+                RETRY_GAP
+            };
+            let too_soon = since_attempt.is_some_and(|s| s < gap);
             // The last good copy is never served past STALE_LIMIT, not even between attempts.
             if fresh || (too_soon && age < STALE_LIMIT) {
                 return Ok(meta.clone());
@@ -1176,6 +1183,71 @@ mod tests {
             state_keys: vec![],
             allow_file: None,
         }
+    }
+
+    /// An `Oidc` whose provider cannot be reached (`.invalid` never resolves) but which already
+    /// holds a copy of its settings loaded `age` ago, last tried `since_attempt` ago.
+    async fn holding_a_copy(age: Duration, since_attempt: Duration) -> Option<Oidc> {
+        let meta: CoreProviderMetadata = serde_json::from_value(serde_json::json!({
+            "issuer": "https://idp.invalid",
+            "authorization_endpoint": "https://idp.invalid/auth",
+            "jwks_uri": "https://idp.invalid/jwks",
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["EdDSA"],
+        }))
+        .unwrap();
+        let mut c = cfg();
+        c.issuer = "https://idp.invalid".into();
+        let o = Oidc::new(c).with_refresh_gap(Duration::from_secs(300));
+        let now = Instant::now();
+        let (loaded, tried) = (now.checked_sub(age)?, now.checked_sub(since_attempt)?);
+        let mut g = o.loaded.lock().await;
+        g.meta = Some(std::sync::Arc::new(meta));
+        g.loaded_at = Some(loaded);
+        g.last_attempt = Some(tried);
+        drop(g);
+        Some(o)
+    }
+
+    #[tokio::test]
+    async fn a_two_hour_old_copy_is_served_when_the_refresh_fails() {
+        // T4: past the hour a refresh is tried; the provider is down, so the old copy stays.
+        let Some(o) = holding_a_copy(Duration::from_secs(2 * 3600), Duration::from_secs(400)).await
+        else {
+            return; // the clock is too young to look back
+        };
+        assert!(o.metadata(false).await.is_ok());
+        let tried = o.loaded.lock().await.last_attempt.unwrap();
+        assert!(
+            tried.elapsed() < Duration::from_secs(60),
+            "a refresh was tried"
+        );
+    }
+
+    #[tokio::test]
+    async fn after_a_day_the_provider_is_retried_every_ten_seconds() {
+        // The copy is no longer served, and the five minute gap no longer applies.
+        let Some(o) = holding_a_copy(
+            STALE_LIMIT + Duration::from_secs(60),
+            Duration::from_secs(11),
+        )
+        .await
+        else {
+            return;
+        };
+        assert!(o.metadata(false).await.is_err());
+        let tried = o.loaded.lock().await.last_attempt.unwrap();
+        assert!(
+            tried.elapsed() < Duration::from_secs(5),
+            "tried again after 11 s"
+        );
+        // Right after a try, the next one waits.
+        assert!(o.metadata(false).await.is_err());
+        assert!(
+            o.loaded.lock().await.last_attempt.unwrap() == tried,
+            "not again at once"
+        );
     }
 
     #[tokio::test]
