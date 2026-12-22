@@ -157,9 +157,41 @@ fn base_builder() -> ClientBuilder {
             .expect("digits and a dot are a valid header value"),
     );
     // TLS 1.3 only: 1.2 would allow a classical-only key exchange.
-    Client::builder()
+    let builder = Client::builder()
         .default_headers(headers)
-        .min_tls_version(reqwest::tls::Version::TLS_1_3)
+        .min_tls_version(reqwest::tls::Version::TLS_1_3);
+    env_proxies(builder, |name| std::env::var(name).ok())
+}
+
+type MakeProxy = fn(String) -> reqwest::Result<reqwest::Proxy>;
+
+/// The proxies of the environment, never for this machine: a bearer token may go to a loopback
+/// address over plain `http://` (see [`bearer`]) because it does not leave the machine, and
+/// reqwest's own reading of `HTTP_PROXY` has no such exception.
+fn env_proxies(mut builder: ClientBuilder, env: impl Fn(&str) -> Option<String>) -> ClientBuilder {
+    let var = |name: &str| {
+        env(name)
+            .or_else(|| env(&name.to_lowercase()))
+            .filter(|v| !v.trim().is_empty())
+    };
+    let direct = reqwest::NoProxy::from_string(&format!(
+        "localhost,127.0.0.0/8,::1,::ffff:127.0.0.0/104,{}",
+        var("NO_PROXY").unwrap_or_default()
+    ));
+    // The first that matches a request wins, so the catch-all comes last. Naming any proxy
+    // turns reqwest's own environment lookup off.
+    let kinds: [(&str, MakeProxy); 3] = [
+        ("HTTP_PROXY", |u| reqwest::Proxy::http(u)),
+        ("HTTPS_PROXY", |u| reqwest::Proxy::https(u)),
+        ("ALL_PROXY", |u| reqwest::Proxy::all(u)),
+    ];
+    for (name, make) in kinds {
+        // An unusable value is skipped, as reqwest does.
+        if let Some(Ok(proxy)) = var(name).map(make) {
+            builder = builder.proxy(proxy.no_proxy(direct.clone()));
+        }
+    }
+    builder
 }
 
 /// A builder for talking to a third party (a registry, Consul, a resolver): TLS 1.3, the
