@@ -44,12 +44,18 @@ wayhouse-sniffer-abi = { path = "../wayhouse-sniffer-abi" }
 semver.workspace = true
 thiserror.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# OIDC login (#922). `default-features = false`: no second HTTP stack; the requests go through
+# `oidc.rs`'s own SSRF-guarded reqwest client.
+openidconnect = { version = "4.1.0", default-features = false }
+aws-lc-rs.workspace = true
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 wayhouse-config = { path = "../wayhouse-config", features = ["test-util"] }
 tokio-tungstenite = "0.29"
-base64 = "0.22"
 tempfile.workspace = true
+url = "2"
 wat.workspace = true
 # HTTP/2 WebSocket (extended CONNECT) test client; all already in the lockfile.
 hyper = { version = "1", features = ["client", "http2"] }

@@ -1,0 +1,65 @@
+---
+title: Single sign-on for the console
+description: Sign in to the admin console with an OpenID Connect identity provider, map its groups to roles, and keep a password login as the way back in.
+sidebar:
+    order: 4
+---
+
+The console can sign people in through your identity provider (Keycloak, Authentik, Entra, Google Workspace or any other OpenID Connect provider) instead of, or next to, a local password. A signed-in user gets the same session as a password login, so roles, audit names and everything behind them work as before. Single sign-on only covers the browser console. Machine tokens for the API and the CLI are not affected.
+
+## What happens at sign-in
+
+1. The login page shows **Sign in with SSO** when `--oidc-issuer` is set.
+2. The browser goes to your provider (authorization code flow with PKCE, a `state` and a `nonce`). The attempt is kept in a short-lived sealed cookie in the browser, so the server stores nothing and any UI instance can finish the login.
+3. The provider sends the browser back to `<public-url>/ui/oidc/callback`. The console checks the `state`, trades the code for an ID token and verifies it: signature (RS256, ES256 or EdDSA only), issuer, audience, expiry and nonce. A token signed with a shared secret (HS256) or with no signature is refused.
+4. The user's groups decide the role. The highest matching role wins. A user in none of the mapped groups is **refused**, not made a viewer.
+5. The console sets its usual session cookie. The audit name is `sso:<name>`, so an SSO user `alice` never looks like a local user `alice`.
+
+Every failure shows one generic page with a short code. The reason is only in the console's log.
+
+## Set it up
+
+Register the console at your provider as a confidential web client with the redirect URI `https://<console-host>/ui/oidc/callback`, then start the UI with:
+
+```sh
+wayhouse-ui \
+  --oidc-issuer https://auth.example.com/realms/ops \
+  --oidc-client-id wayhouse-ui \
+  --oidc-client-secret-file /etc/wayhouse/oidc-client-secret \
+  --oidc-public-url https://console.example.com \
+  --oidc-role-map admin=wayhouse-admins,operator=wayhouse-ops,viewer=wayhouse-viewers \
+  --users-file /etc/wayhouse/users.yaml
+```
+
+The provider must put the user's groups into the ID token (a `groups` claim by default). Prefer stable group ids over display names that can be renamed.
+
+| Flag                             | What it does                                                                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--oidc-issuer`                  | The provider's issuer URL. Must be https. Turns single sign-on on. The console finds the rest through `/.well-known/openid-configuration`.                                           |
+| `--oidc-client-id`               | The client id registered at the provider.                                                                                                                                            |
+| `--oidc-client-secret-file`      | File holding the client secret (or `$CREDENTIALS_DIRECTORY/oidc-client-secret`). There is no value flag. Omit it for a public client that uses PKCE only, if the provider allows it. |
+| `--oidc-public-url`              | How browsers reach the console. Must be https, except for `localhost`. The redirect URI is this plus `/ui/oidc/callback`.                                                            |
+| `--oidc-role-map`                | `role=group` entries, comma separated. Roles are `admin`, `operator` and `viewer`; several groups may map to one role. Matching is exact and case sensitive. Required.               |
+| `--oidc-groups-claim`            | The ID token claim that lists the groups (an array of strings or one space separated string). Default `groups`.                                                                      |
+| `--oidc-display-claim`           | The claim shown as the user's name. Default `preferred_username`; a verified `email`, then the subject, are the fallbacks.                                                           |
+| `--oidc-scopes`                  | Scopes to ask for besides `openid`, comma separated. Default `profile,email`. Add what your provider needs to release the groups claim.                                              |
+| `--oidc-session-max-age-secs`    | How long an SSO session lasts at most. Default 28800 (8 hours), never longer than `--session-max-age-secs`. Roles are read at sign-in, so a removed group takes effect by then.      |
+| `--oidc-clock-skew-secs`         | Clock difference to the provider that is tolerated. Default 60, at most 300.                                                                                                         |
+| `--oidc-state-key-file`          | File with 32 or more random bytes that seals the sign-in cookie. Give every UI instance the same file. Repeat the flag while rotating: the first file seals, all of them open.       |
+| `--oidc-only`                    | Run with single sign-on as the only login. See below.                                                                                                                                |
+| `--oidc-allow-insecure-loopback` | Accept an `http://` issuer on a loopback address. For trying it out on one machine; never for production.                                                                            |
+
+Without `--oidc-state-key-file` the console uses a random key per process. That is fine for one UI instance; with several, a login started on one cannot be finished on another.
+
+## Keep a way back in
+
+If the provider is down or the group map is wrong, nobody could sign in. So the console refuses to start with single sign-on and **no** local login unless you pass `--oidc-only`. Keep `--users-file` or `--ui-password-file` as the break-glass login: it stays on the login page next to the SSO button, and every use is logged at warning level. With `--oidc-only` the password route is switched off; to recover, restart the UI with a users file.
+
+The first request after start asks the provider for its configuration. The console starts either way. Until the provider answers, **Sign in with SSO** answers `503` and password login keeps working. The provider's signing keys are fetched again every hour, and once when a token names a key the console does not know (at most every five minutes), so a key rotation at the provider needs no restart.
+
+## Limits to know about
+
+- Signing out of the console does not sign you out of the provider, so **Sign in with SSO** may log you straight back in.
+- Sessions are held in the memory of one UI instance. A request that lands on another instance is not signed in; the browser signs in again through the provider, which is usually silent.
+- A provider that sends groups only through its UserInfo endpoint, or leaves them out of the token for users with very many groups (Entra "overage"), gives those users no role, so they are refused.
+- Every configured provider is trusted to say who is an admin if the role map allows it.

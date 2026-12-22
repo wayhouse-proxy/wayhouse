@@ -197,8 +197,103 @@ struct Args {
     #[arg(long, default_value = crate::release_watch::DEFAULT_FEED_URL)]
     release_feed_url: String,
 
+    /// Single sign-on (OpenID Connect): the identity provider's issuer URL, e.g.
+    /// `https://auth.example.com/realms/ops`. Needs `--oidc-client-id`, `--oidc-public-url` and
+    /// `--oidc-role-map`. The password login stays as the break-glass login unless `--oidc-only`.
+    #[arg(long)]
+    oidc_issuer: Option<String>,
+
+    /// Client id this UI is registered under at the identity provider.
+    #[arg(long)]
+    oidc_client_id: Option<String>,
+
+    /// File holding the client secret. Omitted: a public client (PKCE only), if the provider allows it.
+    #[arg(long, value_name = "PATH")]
+    oidc_client_secret_file: Option<PathBuf>,
+
+    /// Resolved from `--oidc-client-secret-file` or `$CREDENTIALS_DIRECTORY/oidc-client-secret`;
+    /// never a command-line value.
+    #[arg(skip)]
+    oidc_client_secret: Option<String>,
+
+    /// Scopes to ask for besides `openid`.
+    #[arg(long, value_delimiter = ',', default_value = "profile,email")]
+    oidc_scopes: Vec<String>,
+
+    /// How browsers reach this UI (`https://ui.example.com`). The provider's redirect URI is this
+    /// plus `/ui/oidc/callback`. Must be https, except on localhost.
+    #[arg(long)]
+    oidc_public_url: Option<String>,
+
+    /// File with 32 or more random bytes that seals the sign-in cookie. Give the same file to every
+    /// UI instance; repeat the flag during a rotation (the first seals, all open). Omitted: a random
+    /// key per process, fine for one instance.
+    #[arg(long, value_name = "PATH")]
+    oidc_state_key_file: Vec<PathBuf>,
+
+    /// Claim in the ID token that lists the user's groups.
+    #[arg(long, default_value = "groups")]
+    oidc_groups_claim: String,
+
+    /// Which group gets which role: `admin=wayhouse-admins,operator=wayhouse-ops,viewer=wayhouse-viewers`.
+    /// The highest matching role wins; a user in none of the groups is refused.
+    #[arg(long, value_delimiter = ',')]
+    oidc_role_map: Vec<String>,
+
+    /// Claim shown as the user's name in audit lines (the `sso:` prefix is added).
+    #[arg(long, default_value = "preferred_username")]
+    oidc_display_claim: String,
+
+    /// An SSO session ends this many seconds after sign-in (never longer than `--session-max-age-secs`).
+    #[arg(long, default_value_t = 28800)]
+    oidc_session_max_age_secs: u64,
+
+    /// Seconds of clock difference to the identity provider that are tolerated (at most 300).
+    #[arg(long, default_value_t = 60)]
+    oidc_clock_skew_secs: u64,
+
+    /// Run with SSO as the only login. Without it, a configured SSO requires `--users-file` or
+    /// `--ui-password-file` too, so a broken identity provider cannot lock everyone out.
+    #[arg(long)]
+    oidc_only: bool,
+
+    /// Allow an `http://` issuer on a loopback address. For trying SSO out locally.
+    #[arg(long)]
+    oidc_allow_insecure_loopback: bool,
+
     #[command(flatten)]
     tls: wayhouse_http::tls::TlsArgs,
+}
+
+/// The SSO login from the flags, or `None` when `--oidc-issuer` is not set.
+fn build_oidc(args: &Args, local_login: bool) -> anyhow::Result<Option<crate::oidc::Oidc>> {
+    let Some(issuer) = args.oidc_issuer.clone() else {
+        if args.oidc_only || args.oidc_client_id.is_some() || !args.oidc_role_map.is_empty() {
+            anyhow::bail!("--oidc-* flags are set but --oidc-issuer is not");
+        }
+        return Ok(None);
+    };
+    let need = |v: &Option<String>, flag: &str| {
+        v.clone()
+            .ok_or_else(|| anyhow::anyhow!("--oidc-issuer needs {flag}"))
+    };
+    let cfg = crate::oidc::OidcConfig {
+        issuer,
+        client_id: need(&args.oidc_client_id, "--oidc-client-id")?,
+        client_secret: args.oidc_client_secret.clone(),
+        scopes: args.oidc_scopes.clone(),
+        public_url: need(&args.oidc_public_url, "--oidc-public-url")?,
+        groups_claim: args.oidc_groups_claim.clone(),
+        role_map: crate::oidc::parse_role_map(&args.oidc_role_map)?,
+        display_claim: args.oidc_display_claim.clone(),
+        session_max_age: std::time::Duration::from_secs(args.oidc_session_max_age_secs),
+        clock_skew: std::time::Duration::from_secs(args.oidc_clock_skew_secs),
+        allow_insecure_loopback: args.oidc_allow_insecure_loopback,
+        state_keys: crate::oidc::load_state_keys(&args.oidc_state_key_file)?,
+    };
+    cfg.validate(local_login, args.oidc_only)
+        .map_err(anyhow::Error::msg)?;
+    Ok(Some(crate::oidc::Oidc::new(cfg)))
 }
 
 /// The flags this program takes, for `wayhouse-control` to route its own flags by.
@@ -236,6 +331,11 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     args.proxy_token =
         wayhouse_http::secret_arg::resolve("proxy-token", args.proxy_token_file.as_deref())
             .map_err(anyhow::Error::msg)?;
+    args.oidc_client_secret = wayhouse_http::secret_arg::resolve(
+        "oidc-client-secret",
+        args.oidc_client_secret_file.as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
 
     if args.hash_password {
         // No server, no logging setup — a one-shot CLI utility mode.
@@ -291,7 +391,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
     wayhouse_http::policy::check_exposure(
         "wayhouse-ui",
         args.listen,
-        args.ui_password.is_some() || args.users_file.is_some(),
+        args.ui_password.is_some() || args.users_file.is_some() || args.oidc_issuer.is_some(),
         args.insecure_no_auth,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
@@ -308,7 +408,9 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             "--trusted-proxy covers a very wide block; anyone who can reach this UI from inside it can pick their own login-throttle address. Use the proxy's own address or a narrow subnet"
         );
     }
-    let login_required = args.ui_password.is_some() || args.users_file.is_some();
+    let local_login = args.ui_password.is_some() || args.users_file.is_some();
+    let oidc = build_oidc(&args, local_login)?;
+    let login_required = local_login || oidc.is_some();
     let mut state = AppState::new(args.ui_password)
         // Open mode on a loopback bind is the DNS-rebinding setting: only answer
         // requests addressed to a loopback name. (`--insecure-no-auth` on another
@@ -321,6 +423,10 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             max_age: std::time::Duration::from_secs(args.session_max_age_secs),
             max_sessions: args.max_sessions,
         });
+    if let Some(oidc) = oidc {
+        tracing::info!(oidc_only = args.oidc_only, "SSO (OIDC) is configured");
+        state = state.with_oidc(oidc, args.oidc_only);
+    }
     if let Some(users_file) = &args.users_file {
         let users = crate::users::load(users_file)?;
         tracing::info!(

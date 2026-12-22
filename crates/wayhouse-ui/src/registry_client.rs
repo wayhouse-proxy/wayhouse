@@ -50,7 +50,11 @@ pub use wayhouse_http::public_ip::is_public;
 
 /// Why a URL (the first one, or a redirect target) may not be fetched. `None`
 /// when it is fine. A hostname is judged later, by the resolver.
-fn url_refusal(url: &reqwest::Url, allow_http: bool, allow_private: bool) -> Option<FetchError> {
+pub(crate) fn url_refusal(
+    url: &reqwest::Url,
+    allow_http: bool,
+    allow_private: bool,
+) -> Option<FetchError> {
     if url.scheme() != "https" && !(allow_http && url.scheme() == "http") {
         return Some(FetchError::Scheme);
     }
@@ -67,7 +71,7 @@ fn url_refusal(url: &reqwest::Url, allow_http: bool, allow_private: bool) -> Opt
 
 /// Resolves names but drops every non-public answer, so a name pointing at
 /// 127.0.0.1 or 169.254.169.254 never connects, whatever hop it is.
-struct PublicOnlyResolver;
+pub(crate) struct PublicOnlyResolver;
 
 /// The public addresses `host` resolves to, or why there are none.
 async fn resolve_public(host: &str) -> Result<Vec<SocketAddr>, String> {

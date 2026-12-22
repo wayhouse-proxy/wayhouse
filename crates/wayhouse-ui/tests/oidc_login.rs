@@ -1,0 +1,890 @@
+//! SSO login against a mock identity provider (#922): the happy path and the negative tests for
+//! the threats in the design (state, nonce, issuer, audience, expiry, algorithm confusion, key
+//! rotation, open redirect, role mapping, local login switched off).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::{KeyPair as RsaKeyPair, KeySize};
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair, RSA_PKCS1_SHA256};
+use axum::body::Body;
+use axum::extract::{Form, State};
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use wayhouse_ui::api::{router, AppState};
+use wayhouse_ui::oidc::{Oidc, OidcConfig};
+use wayhouse_ui::role::Role;
+
+const CLIENT_ID: &str = "wayhouse-ui";
+const CLIENT_SECRET: &str = "the-shared-client-value";
+const PUBLIC_URL: &str = "http://localhost:9903";
+
+#[derive(Clone)]
+enum Alg {
+    Ed,
+    Rs,
+    /// HMAC with the client secret: the algorithm-confusion attempt.
+    Hs256,
+    None,
+}
+
+/// What the mock provider puts into the next ID token for a code.
+#[derive(Clone)]
+struct Spec {
+    challenge: String,
+    claims: Value,
+    alg: Alg,
+    kid: &'static str,
+}
+
+struct Idp {
+    url: Mutex<String>,
+    ed: Ed25519KeyPair,
+    ed2: Ed25519KeyPair,
+    rsa: RsaKeyPair,
+    jwks: Mutex<Vec<Value>>,
+    codes: Mutex<HashMap<String, Spec>>,
+    discovery_hits: AtomicUsize,
+    token_calls: Mutex<Vec<(HeaderMap, HashMap<String, String>)>>,
+}
+
+fn jwk_ed(kid: &str, kp: &Ed25519KeyPair) -> Value {
+    json!({"kty":"OKP","crv":"Ed25519","use":"sig","alg":"EdDSA","kid":kid,
+           "x": B64.encode(kp.public_key().as_ref())})
+}
+
+impl Idp {
+    fn sign(&self, spec: &Spec) -> String {
+        let alg = match spec.alg {
+            Alg::Ed => "EdDSA",
+            Alg::Rs => "RS256",
+            Alg::Hs256 => "HS256",
+            Alg::None => "none",
+        };
+        let head = B64.encode(json!({"alg":alg,"typ":"JWT","kid":spec.kid}).to_string());
+        let body = B64.encode(spec.claims.to_string());
+        let msg = format!("{head}.{body}");
+        let sig = match spec.alg {
+            Alg::Ed => {
+                let kp = if spec.kid == "k2" {
+                    &self.ed2
+                } else {
+                    &self.ed
+                };
+                kp.sign(msg.as_bytes()).as_ref().to_vec()
+            }
+            Alg::Rs => {
+                let mut sig = vec![0u8; self.rsa.public_modulus_len()];
+                self.rsa
+                    .sign(
+                        &RSA_PKCS1_SHA256,
+                        &SystemRandom::new(),
+                        msg.as_bytes(),
+                        &mut sig,
+                    )
+                    .unwrap();
+                sig
+            }
+            Alg::Hs256 => {
+                let key = aws_lc_rs::hmac::Key::new(
+                    aws_lc_rs::hmac::HMAC_SHA256,
+                    CLIENT_SECRET.as_bytes(),
+                );
+                aws_lc_rs::hmac::sign(&key, msg.as_bytes())
+                    .as_ref()
+                    .to_vec()
+            }
+            Alg::None => Vec::new(),
+        };
+        format!("{msg}.{}", B64.encode(sig))
+    }
+}
+
+async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
+    idp.discovery_hits.fetch_add(1, Ordering::SeqCst);
+    let u = idp.url.lock().unwrap().clone();
+    Json(json!({
+        "issuer": u, "authorization_endpoint": format!("{u}/authorize"),
+        "token_endpoint": format!("{u}/token"), "jwks_uri": format!("{u}/jwks"),
+        "response_types_supported": ["code"], "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["EdDSA", "RS256"],
+    }))
+}
+
+async fn jwks(State(idp): State<Arc<Idp>>) -> Json<Value> {
+    Json(json!({ "keys": *idp.jwks.lock().unwrap() }))
+}
+
+async fn token(
+    State(idp): State<Arc<Idp>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> (StatusCode, Json<Value>) {
+    idp.token_calls
+        .lock()
+        .unwrap()
+        .push((headers, form.clone()));
+    // A code works once.
+    let spec = form
+        .get("code")
+        .and_then(|c| idp.codes.lock().unwrap().remove(c));
+    let Some(spec) = spec else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"invalid_grant"})),
+        );
+    };
+    let verifier = form.get("code_verifier").cloned().unwrap_or_default();
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes());
+    if B64.encode(digest.as_ref()) != spec.challenge {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"invalid_grant"})),
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(json!({"access_token":"at","token_type":"Bearer","id_token": idp.sign(&spec)})),
+    )
+}
+
+async fn start_idp() -> Arc<Idp> {
+    let rng = SystemRandom::new();
+    let ed =
+        Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap();
+    let ed2 =
+        Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap();
+    let rsa = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+    let comps = aws_lc_rs::rsa::PublicKeyComponents::<Vec<u8>>::from(rsa.public_key());
+    let keys = vec![
+        jwk_ed("k1", &ed),
+        json!({"kty":"RSA","use":"sig","alg":"RS256","kid":"r1","n":B64.encode(&comps.n),"e":B64.encode(&comps.e)}),
+    ];
+    let idp = Arc::new(Idp {
+        url: Mutex::new(String::new()),
+        ed,
+        ed2,
+        rsa,
+        jwks: Mutex::new(keys),
+        codes: Mutex::default(),
+        discovery_hits: AtomicUsize::new(0),
+        token_calls: Mutex::default(),
+    });
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
+        .route("/jwks", get(jwks))
+        .route("/token", post(token))
+        .with_state(idp.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    *idp.url.lock().unwrap() = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    idp
+}
+
+fn config(issuer: &str) -> OidcConfig {
+    OidcConfig {
+        issuer: issuer.to_string(),
+        client_id: CLIENT_ID.into(),
+        client_secret: Some(CLIENT_SECRET.into()),
+        scopes: vec!["profile".into(), "email".into(), "groups".into()],
+        public_url: PUBLIC_URL.into(),
+        groups_claim: "groups".into(),
+        role_map: vec![
+            (Role::Admin, "wayhouse-admins".into()),
+            (Role::Operator, "wayhouse-ops".into()),
+            (Role::Viewer, "wayhouse-viewers".into()),
+        ],
+        display_claim: "preferred_username".into(),
+        session_max_age: Duration::from_secs(28800),
+        clock_skew: Duration::from_secs(60),
+        allow_insecure_loopback: true,
+        state_keys: vec![[7u8; 32]],
+    }
+}
+
+fn app(idp: &Idp) -> Router {
+    let issuer = idp.url.lock().unwrap().clone();
+    router(
+        AppState::new(Some("local-break-glass".into()))
+            .with_oidc(Oidc::new(config(&issuer)), false),
+    )
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// Claims a well-behaved provider would send for `nonce`.
+fn good_claims(idp: &Idp, nonce: &str) -> Value {
+    json!({"iss": *idp.url.lock().unwrap(), "sub":"u-1", "aud": CLIENT_ID,
+           "exp": now()+300, "iat": now(), "nonce": nonce,
+           "preferred_username":"alice", "groups":["wayhouse-admins"]})
+}
+
+async fn get_path(app: &Router, path: &str, cookie: Option<&str>) -> Response {
+    let mut req = Request::get(path);
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    app.clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+fn set_cookies(resp: &Response) -> Vec<String> {
+    resp.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect()
+}
+
+fn cookie_pair(set: &str) -> String {
+    set.split(';').next().unwrap().to_string()
+}
+
+fn location(resp: &Response) -> String {
+    resp.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+fn query(url: &str) -> HashMap<String, String> {
+    url::form_urlencoded::parse(url.split_once('?').unwrap().1.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+/// A login in progress: the cookie the browser holds and the parameters the provider saw.
+struct Login {
+    cookie: String,
+    params: HashMap<String, String>,
+}
+
+async fn begin(app: &Router, path: &str) -> Login {
+    let resp = get_path(app, path, None).await;
+    assert!(
+        resp.status().is_redirection(),
+        "login redirects, got {}",
+        resp.status()
+    );
+    let cookie = cookie_pair(&set_cookies(&resp)[0]);
+    Login {
+        cookie,
+        params: query(&location(&resp)),
+    }
+}
+
+fn register(idp: &Idp, login: &Login, code: &str, claims: Value, alg: Alg, kid: &'static str) {
+    idp.codes.lock().unwrap().insert(
+        code.into(),
+        Spec {
+            challenge: login.params["code_challenge"].clone(),
+            claims,
+            alg,
+            kid,
+        },
+    );
+}
+
+async fn callback(app: &Router, login: &Login, code: &str, state: &str) -> Response {
+    get_path(
+        app,
+        &format!("/ui/oidc/callback?code={code}&state={state}"),
+        Some(&login.cookie),
+    )
+    .await
+}
+
+/// A full sign-in whose ID token is `edit(good claims)` signed with `alg`/`kid`.
+async fn sign_in(
+    app: &Router,
+    idp: &Idp,
+    alg: Alg,
+    kid: &'static str,
+    edit: impl FnOnce(&mut Value),
+) -> Response {
+    let login = begin(app, "/ui/oidc/login?return_to=/fleet").await;
+    let mut claims = good_claims(idp, &login.params["nonce"]);
+    edit(&mut claims);
+    register(idp, &login, "c1", claims, alg, kid);
+    callback(app, &login, "c1", &login.params["state"].clone()).await
+}
+
+fn assert_signed_in(resp: &Response) -> String {
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{:?}", resp.headers());
+    let session = set_cookies(resp)
+        .into_iter()
+        .find(|c| c.starts_with("wayhouse_ui_session="))
+        .expect("a session cookie");
+    cookie_pair(&session)
+}
+
+fn assert_refused(resp: &Response, status: StatusCode) {
+    assert_eq!(resp.status(), status);
+    assert!(
+        !set_cookies(resp)
+            .iter()
+            .any(|c| c.starts_with("wayhouse_ui_session=")),
+        "no session on a refusal"
+    );
+}
+
+async fn body_text(resp: Response) -> String {
+    let b = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+#[tokio::test]
+async fn a_verified_sign_in_mints_an_ordinary_session() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    let cookie = assert_signed_in(&resp);
+    assert_eq!(location(&resp), "/fleet");
+    let all = set_cookies(&resp);
+    let session = all
+        .iter()
+        .find(|c| c.starts_with("wayhouse_ui_session="))
+        .unwrap();
+    assert!(session.contains("HttpOnly") && session.contains("SameSite=Lax"));
+    assert!(
+        session.contains("Max-Age=28800"),
+        "SSO sessions use the 8 h cap: {session}"
+    );
+    assert!(
+        all.iter()
+            .any(|c| c.starts_with("wayhouse_oidc=;") && c.contains("Max-Age=0")),
+        "the login cookie is deleted"
+    );
+    let me = get_path(&app, "/ui/session", Some(&cookie)).await;
+    assert_eq!(me.status(), StatusCode::OK);
+    let me: Value = serde_json::from_str(&body_text(me).await).unwrap();
+    assert_eq!(me["username"], "sso:alice");
+    assert_eq!(me["role"], "admin");
+}
+
+#[tokio::test]
+async fn the_code_exchange_carries_pkce_and_the_redirect_uri() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    assert_signed_in(&resp);
+    let calls = idp.token_calls.lock().unwrap();
+    let (headers, form) = &calls[0];
+    assert_eq!(form["grant_type"], "authorization_code");
+    assert_eq!(
+        form["redirect_uri"],
+        format!("{PUBLIC_URL}/ui/oidc/callback")
+    );
+    assert!(form["code_verifier"].len() >= 43);
+    assert!(
+        headers.contains_key(header::AUTHORIZATION),
+        "confidential client authenticates"
+    );
+}
+
+#[tokio::test]
+async fn the_authorization_request_is_code_flow_with_s256_state_and_nonce() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    let p = &login.params;
+    assert_eq!(p["response_type"], "code");
+    assert_eq!(p["client_id"], CLIENT_ID);
+    assert_eq!(p["code_challenge_method"], "S256");
+    assert!(p["state"].len() >= 16 && p["nonce"].len() >= 16);
+    assert!(p["scope"].starts_with("openid"));
+    assert_eq!(p["redirect_uri"], format!("{PUBLIC_URL}/ui/oidc/callback"));
+    assert!(
+        !login.cookie.contains(&p["nonce"]),
+        "the sealed cookie does not show the nonce"
+    );
+}
+
+#[tokio::test]
+async fn rs256_tokens_verify_too() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Rs, "r1", |_| {}).await;
+    assert_signed_in(&resp);
+}
+
+#[tokio::test]
+async fn the_highest_mapped_role_wins() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["groups"] = json!(["wayhouse-viewers", "wayhouse-ops", "other"]);
+    })
+    .await;
+    let cookie = assert_signed_in(&resp);
+    let me: Value =
+        serde_json::from_str(&body_text(get_path(&app, "/ui/session", Some(&cookie)).await).await)
+            .unwrap();
+    assert_eq!(me["role"], "operator");
+}
+
+#[tokio::test]
+async fn a_space_separated_group_claim_works() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["groups"] = json!("x wayhouse-viewers y")
+    })
+    .await;
+    assert_signed_in(&resp);
+}
+
+#[tokio::test]
+async fn no_mapped_group_means_no_login() {
+    for groups in [
+        json!(["other"]),
+        json!([]),
+        Value::Null,
+        json!(42),
+        json!("wayhouse-adminsX"),
+    ] {
+        let idp = start_idp().await;
+        let app = app(&idp);
+        let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| c["groups"] = groups.clone()).await;
+        assert_refused(&resp, StatusCode::FORBIDDEN);
+    }
+    // And with the claim missing altogether.
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c.as_object_mut().unwrap().remove("groups");
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn group_names_match_exactly_and_case_sensitively() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["groups"] = json!(["Wayhouse-Admins"])
+    })
+    .await;
+    assert_refused(&resp, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_forged_or_missing_state_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    assert_refused(
+        &callback(&app, &login, "c1", "forged").await,
+        StatusCode::BAD_REQUEST,
+    );
+    let none = get_path(&app, "/ui/oidc/callback?code=c1", Some(&login.cookie)).await;
+    assert_refused(&none, StatusCode::BAD_REQUEST);
+    assert!(
+        idp.token_calls.lock().unwrap().is_empty(),
+        "nothing reached the token endpoint"
+    );
+}
+
+#[tokio::test]
+async fn a_callback_without_the_login_cookie_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let state = &login.params["state"];
+    let resp = get_path(
+        &app,
+        &format!("/ui/oidc/callback?code=c1&state={state}"),
+        None,
+    )
+    .await;
+    assert_refused(&resp, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_tampered_cookie_or_one_sealed_with_another_key_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let state = login.params["state"].clone();
+    let (name, value) = login.cookie.split_once('=').unwrap();
+    let mut flipped = value.to_string();
+    let last = flipped.pop().unwrap();
+    flipped.push(if last == 'A' { 'B' } else { 'A' });
+    let tampered = Login {
+        cookie: format!("{name}={flipped}"),
+        params: HashMap::new(),
+    };
+    assert_refused(
+        &callback(&app, &tampered, "c1", &state).await,
+        StatusCode::BAD_REQUEST,
+    );
+
+    // Another instance with a different key cannot open it.
+    let mut cfg = config(&idp.url.lock().unwrap());
+    cfg.state_keys = vec![[9u8; 32]];
+    let other = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    assert_refused(
+        &callback(&other, &login, "c1", &state).await,
+        StatusCode::BAD_REQUEST,
+    );
+}
+
+#[tokio::test]
+async fn a_second_instance_with_the_same_key_completes_the_login() {
+    let idp = start_idp().await;
+    let first = app(&idp);
+    let second = app(&idp);
+    let login = begin(&first, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let resp = callback(&second, &login, "c1", &login.params["state"].clone()).await;
+    assert_signed_in(&resp);
+}
+
+#[tokio::test]
+async fn a_rotated_key_list_still_opens_the_old_cookie() {
+    let idp = start_idp().await;
+    let old = app(&idp);
+    let login = begin(&old, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let mut cfg = config(&idp.url.lock().unwrap());
+    cfg.state_keys = vec![[8u8; 32], [7u8; 32]];
+    let rotated = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    assert_signed_in(&callback(&rotated, &login, "c1", &login.params["state"].clone()).await);
+}
+
+#[tokio::test]
+async fn a_replayed_code_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    register(
+        &idp,
+        &login,
+        "c1",
+        good_claims(&idp, &login.params["nonce"]),
+        Alg::Ed,
+        "k1",
+    );
+    let state = login.params["state"].clone();
+    assert_signed_in(&callback(&app, &login, "c1", &state).await);
+    assert_refused(
+        &callback(&app, &login, "c1", &state).await,
+        StatusCode::UNAUTHORIZED,
+    );
+}
+
+#[tokio::test]
+async fn bad_tokens_are_refused() {
+    type Edit = Box<dyn FnOnce(&mut Value)>;
+    let cases: Vec<(&str, Edit)> = vec![
+        (
+            "wrong nonce",
+            Box::new(|c| c["nonce"] = json!("not-the-nonce")),
+        ),
+        (
+            "wrong issuer",
+            Box::new(|c| c["iss"] = json!("https://evil.example")),
+        ),
+        (
+            "wrong audience",
+            Box::new(|c| c["aud"] = json!("someone-else")),
+        ),
+        (
+            "extra audience",
+            Box::new(|c| c["aud"] = json!([CLIENT_ID, "other-rp"])),
+        ),
+        ("expired", Box::new(|c| c["exp"] = json!(now() - 3600))),
+        (
+            "issued in the future",
+            Box::new(|c| c["iat"] = json!(now() + 3600)),
+        ),
+        (
+            "no subject",
+            Box::new(|c| {
+                c.as_object_mut().unwrap().remove("sub");
+            }),
+        ),
+    ];
+    for (name, edit) in cases {
+        let idp = start_idp().await;
+        let app = app(&idp);
+        let resp = sign_in(&app, &idp, Alg::Ed, "k1", edit).await;
+        assert!(
+            resp.status() == StatusCode::UNAUTHORIZED
+                && !set_cookies(&resp)
+                    .iter()
+                    .any(|c| c.starts_with("wayhouse_ui_session=")),
+            "{name}: {}",
+            resp.status()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_little_clock_skew_is_tolerated() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |c| {
+        c["exp"] = json!(now() - 30);
+        c["iat"] = json!(now() + 30);
+    })
+    .await;
+    assert_signed_in(&resp);
+}
+
+#[tokio::test]
+async fn algorithm_confusion_is_refused() {
+    for alg in [Alg::Hs256, Alg::None] {
+        let idp = start_idp().await;
+        let app = app(&idp);
+        let resp = sign_in(&app, &idp, alg, "k1", |_| {}).await;
+        assert_refused(&resp, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn a_token_signed_by_an_unknown_key_is_refused() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    // `k2` is not in the key set, and refreshing finds nothing new either.
+    let resp = sign_in(&app, &idp, Alg::Ed, "k2", |_| {}).await;
+    assert_refused(&resp, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_rotated_signing_key_is_picked_up_once_and_a_flood_does_not_refetch() {
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let oidc = Oidc::new(config(&issuer)).with_refresh_gap(Duration::from_secs(1));
+    // The limiter is not what is under test here, so give it room for the flood below.
+    let limits = wayhouse_ui::login_limit::LoginLimits {
+        per_ip: wayhouse_ui::login_limit::Bucket {
+            burst: 1000,
+            refill: Duration::from_millis(1),
+        },
+        ..Default::default()
+    };
+    let app = router(
+        AppState::new(Some("x".into()))
+            .with_login_limits(limits)
+            .with_oidc(oidc, false),
+    );
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    let before = idp.discovery_hits.load(Ordering::SeqCst);
+    assert_eq!(before, 1);
+    // The provider rotates: k2 appears in its key set (after the refresh pause has passed).
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    idp.jwks.lock().unwrap().push(jwk_ed("k2", &idp.ed2));
+    assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k2", |_| {}).await);
+    assert_eq!(idp.discovery_hits.load(Ordering::SeqCst), 2, "one refresh");
+    // A flood of tokens naming a key that does not exist costs no further fetches.
+    for _ in 0..4 {
+        assert_refused(
+            &sign_in(&app, &idp, Alg::Ed, "nope", |_| {}).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    assert_eq!(idp.discovery_hits.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn the_provider_saying_no_gives_one_generic_page() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let login = begin(&app, "/ui/oidc/login").await;
+    let state = &login.params["state"];
+    let resp = get_path(
+        &app,
+        &format!(
+            "/ui/oidc/callback?error=access_denied&error_description=secret-reason&state={state}"
+        ),
+        Some(&login.cookie),
+    )
+    .await;
+    assert_refused(&resp, StatusCode::UNAUTHORIZED);
+    let text = body_text(resp).await;
+    assert!(text.contains("Sign-in failed"));
+    assert!(!text.contains("access_denied") && !text.contains("secret-reason"));
+}
+
+#[tokio::test]
+async fn return_to_cannot_leave_the_site() {
+    for bad in ["//evil.example", "https://evil.example/x", "/%5Cevil"] {
+        let idp = start_idp().await;
+        let app = app(&idp);
+        let login = begin(
+            &app,
+            &format!("/ui/oidc/login?return_to={}", bad.replace('/', "%2F")),
+        )
+        .await;
+        register(
+            &idp,
+            &login,
+            "c1",
+            good_claims(&idp, &login.params["nonce"]),
+            Alg::Ed,
+            "k1",
+        );
+        let resp = callback(&app, &login, "c1", &login.params["state"].clone()).await;
+        assert_signed_in(&resp);
+        let to = location(&resp);
+        assert!(to == "/" || to == "/%5Cevil", "{bad} -> {to}");
+    }
+}
+
+#[tokio::test]
+async fn the_sso_session_is_a_new_id_each_time_and_never_the_login_cookie() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let a = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    let b = assert_signed_in(&sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await);
+    assert_ne!(a, b);
+}
+
+#[tokio::test]
+async fn login_while_the_provider_is_down_is_503_and_password_login_still_works() {
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    let app = router(
+        AppState::new(Some("local-break-glass".into())).with_oidc(Oidc::new(config(&dead)), false),
+    );
+    let resp = get_path(&app, "/ui/oidc/login", None).await;
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let local = app
+        .clone()
+        .oneshot(
+            Request::post("/ui/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"password":"local-break-glass"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(local.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_private_issuer_is_refused_without_connecting() {
+    let mut cfg = config("https://169.254.169.254");
+    cfg.allow_insecure_loopback = false;
+    let app = router(AppState::new(Some("x".into())).with_oidc(Oidc::new(cfg), false));
+    assert_eq!(
+        get_path(&app, "/ui/oidc/login", None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn with_sso_as_the_only_login_the_password_route_is_off_and_nothing_is_open() {
+    let idp = start_idp().await;
+    let issuer = idp.url.lock().unwrap().clone();
+    let app = router(AppState::new(None).with_oidc(Oidc::new(config(&issuer)), true));
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::post("/ui/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"password":"anything"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        get_path(&app, "/ui/session", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    let cookie = assert_signed_in(&resp);
+    assert_eq!(
+        get_path(&app, "/ui/session", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn the_callback_is_throttled_per_address() {
+    let idp = start_idp().await;
+    let app = app(&idp);
+    let mut last = StatusCode::OK;
+    for _ in 0..30 {
+        last = get_path(&app, "/ui/oidc/callback?code=x&state=y", None)
+            .await
+            .status();
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn status_tells_the_login_page_whether_sso_is_on() {
+    let idp = start_idp().await;
+    let on = get_path(&app(&idp), "/ui/oidc/status", None).await;
+    assert_eq!(body_text(on).await, r#"{"enabled":true,"local":true}"#);
+    let off = get_path(&router(AppState::new(None)), "/ui/oidc/status", None).await;
+    assert_eq!(body_text(off).await, r#"{"enabled":false,"local":true}"#);
+    let issuer = idp.url.lock().unwrap().clone();
+    let only = router(AppState::new(None).with_oidc(Oidc::new(config(&issuer)), true));
+    let only = get_path(&only, "/ui/oidc/status", None).await;
+    assert_eq!(body_text(only).await, r#"{"enabled":true,"local":false}"#);
+    let gone = get_path(&router(AppState::new(None)), "/ui/oidc/login", None).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
