@@ -245,7 +245,7 @@ fn to_wg_peer(reg: &PeerRegistration) -> anyhow::Result<Peer> {
 /// one just completed.
 pub async fn run(
     controller_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     wg: std::sync::Arc<dyn WireguardInterfaceApi + Send + Sync>,
     keyring: Option<wayhouse_secrets::KeyringHandle>,
 ) {
@@ -256,7 +256,7 @@ pub async fn run(
     loop {
         match subscribe_once(
             &controller_url,
-            token.as_deref(),
+            &token,
             wg.as_ref(),
             keyring.as_ref(),
             &mut last_applied,
@@ -286,7 +286,7 @@ pub async fn run(
 
 async fn subscribe_once(
     base_url: &str,
-    token: Option<&str>,
+    token: &wayhouse_http::rotating::Token,
     wg: &(dyn WireguardInterfaceApi + Send + Sync),
     keyring: Option<&wayhouse_secrets::KeyringHandle>,
     last_applied: &mut HashMap<String, PeerRegistration>,
@@ -294,7 +294,7 @@ async fn subscribe_once(
 ) -> anyhow::Result<()> {
     let url = format!("{base_url}/peers/subscribe");
     let mut req = wayhouse_http::client().get(&url);
-    if let Some(token) = token {
+    if let Some(token) = wayhouse_http::rotating::signing_of(token) {
         req = req.bearer_auth(token);
     }
     let mut resp = req
@@ -366,7 +366,7 @@ async fn subscribe_once(
 /// this proxy cannot open (the peer must not come up without its key).
 async fn psk_for(
     base_url: &str,
-    token: Option<&str>,
+    token: &wayhouse_http::rotating::Token,
     keyring: Option<&wayhouse_secrets::KeyringHandle>,
     reg: &PeerRegistration,
     fetch_failed: &mut Option<String>,
@@ -377,7 +377,9 @@ async fn psk_for(
     if let Some(why) = fetch_failed {
         return Err(why.clone());
     }
-    let fetched = crate::secrets::fetch_sealed_classified(base_url, token, name)
+    // Taken per key: the stream it serves may have opened several tokens ago.
+    let signing = wayhouse_http::rotating::signing_of(token);
+    let fetched = crate::secrets::fetch_sealed_classified(base_url, signing.as_deref(), name)
         .await
         .map_err(|(e, outage)| {
             let why = e.to_string();

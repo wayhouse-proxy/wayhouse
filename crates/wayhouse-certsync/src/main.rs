@@ -2,6 +2,7 @@
 //! directory of them current. See `lib.rs`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
@@ -9,6 +10,7 @@ use tracing_subscriber::EnvFilter;
 
 use wayhouse_certsync::client::Controller;
 use wayhouse_certsync::sync::Syncer;
+use wayhouse_http::rotating::RotatingSecret;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -125,6 +127,24 @@ fn read_token(path: &Path) -> anyhow::Result<String> {
     Ok(token.to_string())
 }
 
+/// The token file or `vault://` reference, followed while the process runs. Each new value of a
+/// file is held to the same permission rule as the first.
+async fn watch_token(path: &Path) -> anyhow::Result<Arc<RotatingSecret>> {
+    let file = (!path.to_string_lossy().starts_with("vault://")).then(|| path.to_owned());
+    wayhouse_http::live_secret::watch("token", Some(path), move |value| {
+        if let Some(path) = &file {
+            read_token(path).map_err(|e| e.to_string())?;
+        }
+        if value.trim().is_empty() {
+            return Err("--token-file is empty".to_string());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(anyhow::Error::msg)?
+    .ok_or_else(|| anyhow::anyhow!("--token-file is required"))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -135,7 +155,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let urls = parse_urls(&args.controller, args.allow_insecure_secrets)
         .map_err(|e| anyhow::anyhow!(e))?;
-    let token = read_token(&args.token_file)?;
+    let token = watch_token(&args.token_file).await?;
     if let Some(path) = &args.ca_file {
         let certs = wayhouse_http::init_ca_file(path)?;
         tracing::info!(certs, path = %path.display(), "trusting extra CAs from --ca-file");

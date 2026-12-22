@@ -140,7 +140,7 @@ pub struct PushConfig {
     /// Bearer token to present on every push, if `--aggregator-token` set
     /// one — the aggregator side of the pair `settings.admin.auth_token` is
     /// for calls coming the other way.
-    pub token: Option<String>,
+    pub token: wayhouse_http::rotating::Token,
     pub labels: Labels,
 }
 
@@ -167,7 +167,7 @@ pub async fn run(cfg: PushConfig, handle: RuntimeHandle, prometheus: PrometheusH
         let payload = build_payload(&instance, &admin_url, &labels, &handle, &prometheus);
         let mut req = client.post(&url).json(&payload);
         if let Some(token) = &token {
-            req = req.bearer_auth(token);
+            req = req.bearer_auth(token.signing());
         }
         match req.send().await {
             Ok(resp) if resp.status().is_success() => {

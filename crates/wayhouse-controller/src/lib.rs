@@ -52,9 +52,8 @@ pub mod step_up_cli;
 pub mod store;
 pub mod ui_data;
 
-/// A shared token, `None` when none is configured. It may change while the controller runs:
-/// check with `accepts`, send `signing`, hand out `current`.
-pub type Token = Option<std::sync::Arc<wayhouse_http::rotating::RotatingSecret>>;
+/// Checked with `accepts`, sent with `signing`, handed out with `current`.
+pub use wayhouse_http::rotating::Token;
 
 /// A [`Token`] nothing rotates.
 #[must_use]

@@ -64,11 +64,18 @@ fn default_ttl_sec() -> u64 {
 /// Runs forever, reconnecting to the controller's intent log with backoff on
 /// disconnect. `tokio::spawn`ed from `main.rs` alongside `controller_client`
 /// whenever `--controller` is set; never returns under normal operation.
-pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle) {
+pub async fn run(base_url: String, token: wayhouse_http::rotating::Token, handle: RuntimeHandle) {
     let mut cursor = 0u64;
     let mut backoff = RECONNECT_MIN;
     loop {
-        match subscribe_once(&base_url, token.as_deref(), &mut cursor, &handle).await {
+        match subscribe_once(
+            &base_url,
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
+            &mut cursor,
+            &handle,
+        )
+        .await
+        {
             Ok(()) => {
                 backoff = RECONNECT_MIN;
                 tracing::warn!(

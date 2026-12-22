@@ -341,11 +341,17 @@ fn withdraws_routes(status: reqwest::StatusCode) -> bool {
 }
 
 /// Runs forever: subscribe, keep the overlay, ask for a rebuild on every change.
-pub async fn run(base_url: String, token: Option<String>, handle: RuntimeHandle) {
+pub async fn run(base_url: String, token: wayhouse_http::rotating::Token, handle: RuntimeHandle) {
     let mut backoff = RECONNECT_MIN;
     let mut last_error = String::new();
     loop {
-        match subscribe_once(&base_url, token.as_deref(), &handle).await {
+        match subscribe_once(
+            &base_url,
+            wayhouse_http::rotating::signing_of(&token).as_deref(),
+            &handle,
+        )
+        .await
+        {
             Ok(()) => backoff = RECONNECT_MIN,
             Err(e) => {
                 // A wrong URL or token must leave a trace at the default log level, once per

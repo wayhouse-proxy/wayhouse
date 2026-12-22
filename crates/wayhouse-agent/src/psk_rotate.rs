@@ -43,7 +43,7 @@ pub enum FetchError {
 pub struct Rotation {
     pub client: reqwest::Client,
     pub controller_url: String,
-    pub token: Option<String>,
+    pub token: wayhouse_http::rotating::Token,
     pub reg: Registration,
     /// The key file; the generation lives beside it.
     pub psk_file: PathBuf,
@@ -58,12 +58,14 @@ impl Rotation {
             self.controller_url.trim_end_matches('/'),
             self.reg.name
         );
-        let mut req = self.client.get(&url);
-        if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
-        }
-        let resp = req
-            .send()
+        let request = |token: Option<&str>| {
+            let req = self.client.get(&url);
+            match token {
+                Some(token) => req.bearer_auth(token),
+                None => req,
+            }
+        };
+        let resp = register::send_with_token(&self.token, request)
             .await
             .map_err(|e| FetchError::Other(anyhow::Error::new(e)))?;
         let status = resp.status();
@@ -119,13 +121,9 @@ impl Rotation {
                 generation = g,
                 "switched to the rotated tunnel key; acknowledging"
             );
-            let acked = register::register_once(
-                &self.client,
-                &self.controller_url,
-                self.token.as_deref(),
-                &self.reg,
-            )
-            .await;
+            let acked =
+                register::register_once(&self.client, &self.controller_url, &self.token, &self.reg)
+                    .await;
             self.kick_proxies();
             if let Err(e) = acked {
                 // The periodic registration carries the same generation and tries again.
@@ -232,7 +230,9 @@ mod tests {
         let rot = Rotation {
             client: register::http_client(),
             controller_url: url,
-            token: Some("token".into()),
+            token: Some(Arc::new(wayhouse_http::rotating::RotatingSecret::new(
+                "token",
+            ))),
             reg: Registration {
                 name: "home".into(),
                 pubkey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),

@@ -30,7 +30,7 @@ mod psk_rotate;
 mod register;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ struct Args {
     /// Resolved from `--controller-token-file`, `$CREDENTIALS_DIRECTORY/controller-token` or `$WAYHOUSE_CONTROLLER_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    controller_token: Option<String>,
+    controller_token: wayhouse_http::rotating::Token,
 
     /// This origin's stable identity — what a pool's `backend_sources[].
     /// pubkey`-pinned `tunnel` source (phase 14 slice 5) will look this
@@ -146,6 +146,13 @@ struct Args {
     ca_file: Option<PathBuf>,
 }
 
+/// The controller token, followed while the process runs.
+async fn watch_token(file: Option<&Path>) -> anyhow::Result<wayhouse_http::rotating::Token> {
+    wayhouse_http::live_secret::watch("controller-token", file, |_| Ok(()))
+        .await
+        .map_err(anyhow::Error::msg)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let argv: Vec<_> = std::env::args_os().collect();
@@ -165,16 +172,11 @@ async fn main() -> anyhow::Result<()> {
             "--controller-url and --name are required (or run `wayhouse-agent enroll` first)"
         );
     };
-    args.controller_token = wayhouse_http::secret_arg::resolve(
-        "controller-token",
-        args.controller_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
+    args.controller_token = watch_token(args.controller_token_file.as_deref()).await?;
     // Last resort, after --controller-token-file, the credentials directory and the environment.
     if args.controller_token.is_none() {
         if let Some(p) = &enrolled.token_file {
-            args.controller_token = wayhouse_http::secret_arg::resolve("controller-token", Some(p))
-                .map_err(anyhow::Error::msg)?;
+            args.controller_token = watch_token(Some(p)).await?;
         }
     }
 
@@ -236,7 +238,7 @@ async fn main() -> anyhow::Result<()> {
     let outcome = register::register_with_retry(
         &client,
         &controller_url,
-        args.controller_token.as_deref(),
+        &args.controller_token,
         &reg,
         Duration::from_secs(30),
     )

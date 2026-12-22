@@ -191,7 +191,11 @@ fn remove_peer(wg: &(dyn WireguardInterfaceApi + Send + Sync), name: &str, pubke
 /// `defguard_boringtun`'s userspace backend panics on a same-pubkey
 /// `configure_peer`, and re-registering on a fixed interval would otherwise
 /// tear down a just-established handshake every cycle).
-pub async fn run(controller_url: String, token: Option<String>, live: Arc<LiveInterface>) {
+pub async fn run(
+    controller_url: String,
+    token: wayhouse_http::rotating::Token,
+    live: Arc<LiveInterface>,
+) {
     let wg = live.api();
     let mut backoff = RECONNECT_MIN;
     let mut last_applied: HashMap<String, ProxyRegistration> = HashMap::new();
@@ -199,7 +203,7 @@ pub async fn run(controller_url: String, token: Option<String>, live: Arc<LiveIn
     loop {
         match subscribe_once(
             &controller_url,
-            token.as_deref(),
+            &token,
             wg.as_ref(),
             &live,
             &mut last_applied,
@@ -229,19 +233,22 @@ pub async fn run(controller_url: String, token: Option<String>, live: Arc<LiveIn
 
 async fn subscribe_once(
     base_url: &str,
-    token: Option<&str>,
+    token: &wayhouse_http::rotating::Token,
     wg: &(dyn WireguardInterfaceApi + Send + Sync),
     live: &LiveInterface,
     last_applied: &mut HashMap<String, ProxyRegistration>,
     warned: &mut HashSet<(String, String)>,
 ) -> anyhow::Result<()> {
     let url = format!("{base_url}/proxy-peers/subscribe");
-    let mut req = wayhouse_http::client().get(&url);
-    if let Some(token) = token {
-        req = req.bearer_auth(token);
-    }
-    let mut resp = req
-        .send()
+    let client = wayhouse_http::client();
+    let request = |token: Option<&str>| {
+        let req = client.get(&url);
+        match token {
+            Some(token) => req.bearer_auth(token),
+            None => req,
+        }
+    };
+    let mut resp = crate::register::send_with_token(token, request)
         .await
         .map_err(|e| anyhow::anyhow!("connecting to {url}: {}", wayhouse_http::error_chain(&e)))?;
     if !resp.status().is_success() {

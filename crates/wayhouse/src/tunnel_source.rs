@@ -19,7 +19,7 @@ use wayhouse_core::{BackendSource, SourceError};
 #[derive(Debug, Clone)]
 pub struct TunnelRegistry {
     pub controller_url: String,
-    pub token: Option<String>,
+    pub token: wayhouse_http::rotating::Token,
 }
 
 // ---------------------------------------------------------------------------
@@ -67,7 +67,7 @@ pub struct TunnelSource {
     /// under a different key is refused rather than silently trusted.
     pubkey: String,
     controller_url: String,
-    token: Option<String>,
+    token: wayhouse_http::rotating::Token,
     interval: Duration,
     client: reqwest::Client,
     /// Whether the registry has served this origin since the last
@@ -82,7 +82,7 @@ impl TunnelSource {
         origin: String,
         pubkey: String,
         controller_url: String,
-        token: Option<String>,
+        token: wayhouse_http::rotating::Token,
         interval: Duration,
     ) -> anyhow::Result<Self> {
         Ok(Self {
@@ -132,7 +132,7 @@ impl BackendSource for TunnelSource {
         );
         let mut req = self.client.get(&url);
         if let Some(token) = &self.token {
-            req = req.bearer_auth(token);
+            req = req.bearer_auth(token.signing());
         }
         let resp = req.send().await.map_err(|e| SourceError::Unreachable {
             context: format!("fetching {url}"),

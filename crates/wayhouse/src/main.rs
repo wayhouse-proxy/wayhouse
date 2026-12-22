@@ -100,7 +100,7 @@ struct Args {
     /// Resolved from `--controller-token-file`, `$CREDENTIALS_DIRECTORY/controller-token` or `$WAYHOUSE_CONTROLLER_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    controller_token: Option<String>,
+    controller_token: wayhouse_http::rotating::Token,
 
     /// Controller base URL to take plugin routes from while running from `--config`: the
     /// hostname and port routes its plugins declare are merged into listeners that opt in with
@@ -133,7 +133,7 @@ struct Args {
     /// Resolved from `--plugin-overlay-token-file`, `$CREDENTIALS_DIRECTORY/plugin-overlay-token` or `$WAYHOUSE_PLUGIN_OVERLAY_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    plugin_overlay_token: Option<String>,
+    plugin_overlay_token: wayhouse_http::rotating::Token,
 
     /// Key file for `{ secret: name }` config values: one base64 32-byte key per line, the last
     /// one active (the same file format as the controller's `--plugin-secret-key-file`), or the
@@ -223,7 +223,7 @@ struct Args {
     /// Resolved from `--aggregator-token-file`, `$CREDENTIALS_DIRECTORY/aggregator-token` or `$WAYHOUSE_AGGREGATOR_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    aggregator_token: Option<String>,
+    aggregator_token: wayhouse_http::rotating::Token,
 
     /// Base URL the aggregator should use to reach this instance's admin API
     /// for intent fan-out (drain, backend edits, route hints), e.g.
@@ -277,7 +277,7 @@ struct Args {
     /// Resolved from `--tunnel-controller-token-file`, `$CREDENTIALS_DIRECTORY/tunnel-controller-token` or `$WAYHOUSE_TUNNEL_CONTROLLER_TOKEN`;
     /// never a command-line value.
     #[arg(skip)]
-    tunnel_controller_token: Option<String>,
+    tunnel_controller_token: wayhouse_http::rotating::Token,
 
     /// Skip the kernel WireGuard backend and use boringtun userspace
     /// directly — see `wayhouse-agent --userspace`'s doc for why.
@@ -313,7 +313,7 @@ struct Args {
 /// variant; nothing else branches on this after `run` dispatches on it once.
 enum ConfigSource {
     File(PathBuf),
-    Controller(String, Option<String>),
+    Controller(String, wayhouse_http::rotating::Token),
 }
 
 /// `--secret-set` / `--secret-delete` / `--secret-list`: one-shot management of `--secrets-file`.
@@ -368,27 +368,7 @@ fn main() -> anyhow::Result<()> {
         &<Args as clap::CommandFactory>::command(),
         std::env::args_os().collect(),
     );
-    let mut args = Args::parse_from(&layered.argv);
-    args.controller_token = wayhouse_http::secret_arg::resolve(
-        "controller-token",
-        args.controller_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    args.plugin_overlay_token = wayhouse_http::secret_arg::resolve(
-        "plugin-overlay-token",
-        args.plugin_overlay_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    args.aggregator_token = wayhouse_http::secret_arg::resolve(
-        "aggregator-token",
-        args.aggregator_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    args.tunnel_controller_token = wayhouse_http::secret_arg::resolve(
-        "tunnel-controller-token",
-        args.tunnel_controller_token_file.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let args = Args::parse_from(&layered.argv);
     if manage_secrets(&args)? {
         return Ok(());
     }
@@ -415,7 +395,30 @@ fn main() -> anyhow::Result<()> {
         })
 }
 
+/// The proxy's four outbound tokens, each following its source while the process runs.
+async fn watch_tokens(args: &mut Args) -> anyhow::Result<()> {
+    async fn watch(
+        name: &'static str,
+        file: &Option<std::path::PathBuf>,
+    ) -> anyhow::Result<wayhouse_http::rotating::Token> {
+        wayhouse_http::live_secret::watch(name, file.as_deref(), |_| Ok(()))
+            .await
+            .map_err(anyhow::Error::msg)
+    }
+    args.controller_token = watch("controller-token", &args.controller_token_file).await?;
+    args.plugin_overlay_token =
+        watch("plugin-overlay-token", &args.plugin_overlay_token_file).await?;
+    args.aggregator_token = watch("aggregator-token", &args.aggregator_token_file).await?;
+    args.tunnel_controller_token = watch(
+        "tunnel-controller-token",
+        &args.tunnel_controller_token_file,
+    )
+    .await?;
+    Ok(())
+}
+
 async fn async_main(mut args: Args) -> anyhow::Result<()> {
+    watch_tokens(&mut args).await?;
     for (flag, url, token) in [
         ("--controller", &args.controller, &args.controller_token),
         (
@@ -450,8 +453,11 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
 
     let (config_source, cfg, initial_revision) = match &args.controller {
         Some(url) => {
-            let (revision, text) =
-                controller_client::fetch_current(url, args.controller_token.as_deref()).await?;
+            let (revision, text) = controller_client::fetch_current(
+                url,
+                wayhouse_http::rotating::signing_of(&args.controller_token).as_deref(),
+            )
+            .await?;
             let cfg = wayhouse_config::parse_str(&plugin_overlay::merge(&text))
                 .map_err(|e| anyhow::anyhow!("controller {url} revision {revision}: {e}"))?;
             (
@@ -488,10 +494,11 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
     // `{ secret: name }` becomes its value here, once, so nothing below sees a reference. A
     // reference that cannot be resolved stops the start with a message naming the secret rather
     // than running with an empty token. A file-config proxy reads its own `--secrets-file`.
+    let controller_token = wayhouse_http::rotating::signing_of(&args.controller_token);
     let cfg = secrets::resolve_config(
         cfg,
         match (&args.controller, &args.secrets_file) {
-            (Some(url), _) => secrets::Store::Controller(url, args.controller_token.as_deref()),
+            (Some(url), _) => secrets::Store::Controller(url, controller_token.as_deref()),
             (None, Some(path)) => secrets::Store::File(path),
             (None, None) => secrets::Store::None,
         },
@@ -666,7 +673,7 @@ async fn run(
     sources: Vec<Arc<dyn wayhouse_core::BackendSource>>,
     admin_tls: Option<Arc<wayhouse_http::tls::ReloadingCert>>,
     feature_overrides_file: PathBuf,
-    file_mode_overlay: Option<(String, Option<String>)>,
+    file_mode_overlay: Option<(String, wayhouse_http::rotating::Token)>,
     overlay_file: Option<PathBuf>,
     allow_config_write: bool,
     secret_source: secrets::SecretSource,

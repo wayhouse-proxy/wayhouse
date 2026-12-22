@@ -237,7 +237,12 @@ mod tests {
     }
 
     fn syncer(urls: Vec<reqwest::Url>, token: &str, dir: &std::path::Path) -> Syncer {
-        let c = Controller::new(urls, token.into(), Duration::from_secs(5)).unwrap();
+        let c = Controller::new(
+            urls,
+            std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new(token)),
+            Duration::from_secs(5),
+        )
+        .unwrap();
         Syncer::new(c, dir.to_path_buf(), None)
     }
 
@@ -358,7 +363,7 @@ mod tests {
         let marker = dir.path().join("reloaded");
         let c = Controller::new(
             vec![server.url.clone()],
-            TOKEN.into(),
+            std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new(TOKEN)),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -403,7 +408,7 @@ mod tests {
         let ok_marker = dir.path().join("ok");
         let c = Controller::new(
             vec![server.url.clone()],
-            TOKEN.into(),
+            std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new(TOKEN)),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -490,7 +495,7 @@ mod tests {
         let mk = |certs: &std::path::Path| {
             let c = Controller::new(
                 vec![server.url.clone()],
-                TOKEN.into(),
+                std::sync::Arc::new(wayhouse_http::rotating::RotatingSecret::new(TOKEN)),
                 Duration::from_secs(5),
             )
             .unwrap();

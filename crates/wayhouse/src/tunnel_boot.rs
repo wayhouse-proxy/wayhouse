@@ -19,7 +19,7 @@ pub struct TunnelConfig {
     address: Option<String>,
     key_file: PathBuf,
     controller_url: String,
-    controller_token: Option<String>,
+    controller_token: wayhouse_http::rotating::Token,
     userspace: bool,
     name: String,
     endpoint: String,
@@ -119,7 +119,7 @@ pub async fn start(tc: TunnelConfig) -> anyhow::Result<Running> {
     let outcome = crate::proxy_register::register_with_retry(
         &client,
         &tc.controller_url,
-        tc.controller_token.as_deref(),
+        wayhouse_http::rotating::signing_of(&tc.controller_token).as_deref(),
         &reg,
         Duration::from_secs(30),
     )
