@@ -64,7 +64,7 @@ pub enum CreateError {
     Unavailable,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Sign {
     /// Not known to be a real session (the controller could not be asked).
     Unconfirmed,
@@ -514,6 +514,11 @@ impl SharedSessions {
     fn pending_insert(&self, name: &str, out: Out) {
         let mut p = self.pending();
         let now = unix_now();
+        // Never downgrade what is already known: a second sign-out for the same cookie, made
+        // while the controller is unreachable, must not turn a confirmed entry into a droppable one.
+        if p.get(name).is_some_and(|e| e.state >= out.state) {
+            return;
+        }
         if p.len() >= PENDING_MAX {
             p.retain(|_, e| e.until > now);
         }
@@ -1147,5 +1152,17 @@ mod tests {
             a.lookup(&id, true).await.is_some(),
             "after the block it is the controller's call"
         );
+    }
+
+    #[tokio::test]
+    async fn a_second_sign_out_never_downgrades_a_confirmed_one() {
+        let m = Shared::default();
+        let a = quick(&serve(m.clone()).await);
+        let id = a.create(admin(), DAY).await.unwrap();
+        lock(&m).down = true;
+        a.revoke(&id).await; // cached: confirmed, undelivered
+        a.revoke(&id).await; // not cached now, controller still down: would be unconfirmed
+        let st = a.pending().get(&name_of(&id)).map(|e| e.state);
+        assert_eq!(st, Some(Sign::Confirmed));
     }
 }
