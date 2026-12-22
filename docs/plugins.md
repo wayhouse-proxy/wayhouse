@@ -9,9 +9,9 @@ Plugins are not [sniffers](sniffers.md): sniffers run on the proxy data path.
 controller can store plugin installs behind an admin API and ticks the enabled ones
 (below); the web UI has a Plugins page on top of the install API (see "The Plugins page"). An HA tier replicates installs and state through Raft, serves the same API on every replica
 and ticks on the leader only, and the module bytes follow the installs to every replica (see
-"High availability"). Secrets, `http`, `routes`, `backends`, webhooks and events are built.
+"High availability"). Secrets, `http`, `routes`, `backends`, `fleet_nodes`, webhooks and events are built.
 
-## Module contract (ABI 0.3)
+## Module contract (ABI 0.4)
 
 Link `wayhouse-plugin-abi` (it stamps the `wayhouse.plugin-abi` section and exports
 `alloc`). The host accepts a module only when the section equals its own version (exact
@@ -393,6 +393,61 @@ starts empty and refills from the proxies' next reports, and a plugin that needs
 reconciles with `backends_get` on its timer. Controllers at plugin support level 7 or higher only;
 a mixed cluster refuses to commit a plugin that needs it.
 
+## Fleet nodes (`fleet_nodes`, ABI 0.4)
+
+The `fleet_nodes` capability lets a plugin read the edge nodes the controller has heard from, for
+example to keep DNS records in step with the nodes that are up:
+
+```json
+"fleet_nodes": { "networks": ["203.0.113.0/24", "2001:db8::/48"], "max_entries": 256 }
+```
+
+`fleet_nodes_get(out_ptr, out_cap) -> len` always answers a JSON object (`-1`: the buffer was too
+small); the host adds no entry order beyond the instance name:
+
+```json
+{
+    "warm": true,
+    "as_of": 1766375000,
+    "nodes": [
+        {
+            "instance": "fra-1",
+            "region": "eu",
+            "tags": { "tier": "edge" },
+            "public_addrs": ["203.0.113.10"],
+            "ready": true,
+            "draining": false,
+            "up": true,
+            "last_seen": 1766374990,
+            "since": 1766370000
+        }
+    ]
+}
+```
+
+- **`networks` is the guard.** A node none of whose public addresses lies inside `networks` is not
+  shown, and a shown node lists only the addresses inside. A plugin therefore cannot learn, or
+  publish to DNS, an address the operator did not approve. Set `networks` to your own prefixes:
+  any holder of the proxy token can report any node name and address (per-node tokens are a later
+  hardening). `max_entries` is 1 to 256 and a longer list is cut by instance name. Declaring more
+  than the approval grants needs a new approval, and `fleet_nodes` can be suspended like `backends`.
+- **`up`** is the host's single definition: the node's last report is younger than 45 seconds, and
+  it is ready and not drained. The damping (how many ticks down before a record is removed, how
+  long up before it returns) belongs in the plugin.
+- **`warm`** is `false` for the first 30 seconds after this controller became leader (or started),
+  because a new leader starts empty and refills from the proxies' next reports. **A plugin must
+  change nothing while `warm` is `false`**, otherwise a leader change would look like every node
+  vanishing. A node stays listed for 10 minutes after its last report (with `up: false`) and is then
+  forgotten.
+- **`tags`** are the node's own (`--tag`) with the operator's tags (set in the UI) on top.
+
+**Where it comes from.** Each proxy that talks to the controller reports itself in the `node` part of
+`POST /backend-health`, at least every 15 seconds (see [operations](06-operations-observability.md)).
+The leader keeps the board in memory: nothing is stored or replicated, and a plugin that needs
+certainty reconciles on its timer. Controllers at plugin support level 8 or higher only; a mixed
+cluster refuses to commit a plugin that needs it. There is no event: the plugin polls on its timer
+(10 seconds at the least).
+
 ## ACME DNS-01 (`on_acme_dns`)
 
 A DNS-provider plugin declares `"triggers": {"on_timer": true, "on_acme_dns": true}` (the timer
@@ -479,7 +534,7 @@ behind the same admin bearer token as `/config`; `X-Actor` is recorded as `creat
 | `POST /plugins` `{name, sha256, approved, config?, enabled?}` | Compiles the stored module through the bounded pool with `approved` as the operator-approved set; `422` when the module declares more than `approved` or fails a bound, `503` when the compiler is busy. Records the install and returns it (`201`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `GET /plugins`, `GET /plugins/{id}`                           | The install records.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `POST /plugins/{id}/enable`, `POST /plugins/{id}/disable`     | Flip `enabled`; a disabled install is not ticked, and enabling it restarts its first-tick wait.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `PUT /plugins/{id}/suspended` `{"suspended":["log",...]}`     | Switch capabilities off without touching the approval; the plugin's next call gets "not approved" for them, and `{"suspended":[]}` resumes it with no new approval. Names: `log`, `state`, `http`, `routes`, `port_routes` (triggers are switched off with `disable`). Suspending `routes` or `port_routes` withdraws the routes and ports the plugin already committed (the stored table is kept, so resuming brings them back); suspending `log` or `state` makes each tick fail, and those failures count like any other. Replicated under HA (plugin support level 6).                                                                                                                                                                                                                    |
+| `PUT /plugins/{id}/suspended` `{"suspended":["log",...]}`     | Switch capabilities off without touching the approval; the plugin's next call gets "not approved" for them, and `{"suspended":[]}` resumes it with no new approval. Names: `log`, `state`, `http`, `routes`, `port_routes`, `backends`, `fleet_nodes` (triggers are switched off with `disable`). Suspending `routes` or `port_routes` withdraws the routes and ports the plugin already committed (the stored table is kept, so resuming brings them back); suspending `log` or `state` makes each tick fail, and those failures count like any other. Replicated under HA (plugin support level 6).                                                                                                                                                                                         |
 | `PUT /plugins/{id}/config`                                    | Replace `config`: `{"config": {...}, "approved": {...}}`. The options are checked and the module is loaded with them first (`422` names the path). For a module with bound options an edit that moves the resolved capability set answers `409` with `"reason": "needs_approval"`, `approved` (current) and `effective` (new); a `409` with `"reason": "stale"` means the approved set moved under the edit; repeat the call with `approved` set to exactly the `effective` set to confirm it. `approved` otherwise absent or unchanged (`400`). Under HA a follower forwards it, every replica applies it as one entry, and the runner reloads the plugin on its next tick. Only the approved set is checked for staleness, so two concurrent edits that leave it alone are last-write-wins. |
 | `GET /plugins/{id}/status`                                    | What the ticks did: `ticks`, `last_tick_unix`, `last_ok`, `last_error`, `consecutive_failures` and the last 100 log lines. In memory only; empty before the first tick.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `DELETE /plugins/{id}`                                        | Removes the install; the module blob goes with the last install that uses it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

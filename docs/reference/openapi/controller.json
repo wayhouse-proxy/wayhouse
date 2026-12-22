@@ -2292,7 +2292,7 @@
         "properties": {
           "abi": {
             "description": "The plugin ABI version the module was built for.",
-            "example": "0.3",
+            "example": "0.4",
             "type": "string"
           },
           "capabilities": {
@@ -6587,7 +6587,7 @@
     },
     "/plugins/{id}/suspended": {
       "put": {
-        "description": "Sets the whole set of capabilities that are switched off, without touching the approval, so resuming needs no new approval. Names come from `log`, `state`, `http`, `routes`, `port_routes` and `backends`; an empty set resumes everything. The runner applies the set before its next call. Unlike other changes, suspending is allowed on an install the plugins file manages.",
+        "description": "Sets the whole set of capabilities that are switched off, without touching the approval, so resuming needs no new approval. Names come from `log`, `state`, `http`, `routes`, `port_routes`, `backends` and `fleet_nodes`; an empty set resumes everything. The runner applies the set before its next call. Unlike other changes, suspending is allowed on an install the plugins file manages.",
         "operationId": "put_suspended",
         "parameters": [
           {

@@ -19,7 +19,7 @@ fn guest(caps: &str) -> Vec<u8> {
     let caps = caps.replace('"', "\\\"");
     wat::parse_str(format!(
         r#"(module
-  (@custom "wayhouse.plugin-abi" "\00\00\03\00")
+  (@custom "wayhouse.plugin-abi" "\00\00\04\00")
   (@custom "wayhouse.plugin-caps" "{caps}")
   (import "wayhouse" "log" (func $log (param i32 i32 i32)))
   (import "wayhouse" "backends_get" (func $get (param i32 i32) (result i32)))

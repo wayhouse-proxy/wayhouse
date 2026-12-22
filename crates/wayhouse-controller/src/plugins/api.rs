@@ -313,7 +313,7 @@ struct UploadResponse {
     /// The module's size in bytes.
     size: usize,
     /// The plugin ABI version the module was built for.
-    #[schema(example = "0.3")]
+    #[schema(example = "0.4")]
     abi: String,
     /// What the module asks for regardless of options. A module with option placeholders asks for
     /// more, which depends on the install's options (see `manifest`). The object has the keys
@@ -1075,7 +1075,7 @@ struct SuspendedRequest {
     put, path = "/plugins/{id}/suspended", tag = "Plugins",
     summary = "Switch capabilities off or on",
     description = "Sets the whole set of capabilities that are switched off, without touching the approval, so resuming needs no new \
-approval. Names come from `log`, `state`, `http`, `routes`, `port_routes` and `backends`; an empty set resumes everything. The \
+approval. Names come from `log`, `state`, `http`, `routes`, `port_routes`, `backends` and `fleet_nodes`; an empty set resumes everything. The \
 runner applies the set before its next call. Unlike other changes, suspending is allowed on an install the plugins file manages.",
     params(("id" = String, Path, description = "The install id.", example = "3f9c1d0a7b2e4c58")),
     request_body = SuspendedRequest,
@@ -2047,7 +2047,7 @@ mod tests {
         let caps = caps.replace('"', "\\\"");
         wat::parse_str(format!(
             r#"(module
-  (@custom "wayhouse.plugin-abi" "\00\00\03\00")
+  (@custom "wayhouse.plugin-abi" "\00\00\04\00")
   (@custom "wayhouse.plugin-caps" "{caps}")
   (import "wayhouse" "log" (func $log (param i32 i32 i32)))
   (memory (export "memory") 1)
@@ -2159,7 +2159,7 @@ mod tests {
         let m = module(CAPS);
         let (status, v) = call(&app, "POST", "/plugins/modules", m.clone(), None).await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(v["abi"], "0.3");
+        assert_eq!(v["abi"], "0.4");
         assert_eq!(v["size"], m.len());
         assert_eq!(v["capabilities"]["log"], true);
         assert_eq!(v["capabilities"]["tick_interval_secs"], 30);
@@ -2171,7 +2171,7 @@ mod tests {
         let esc = |s: &str| s.replace('"', "\\\"");
         wat::parse_str(format!(
             r#"(module
-  (@custom "wayhouse.plugin-abi" "\00\00\03\00")
+  (@custom "wayhouse.plugin-abi" "\00\00\04\00")
   (@custom "wayhouse.plugin-caps" "{}")
   (@custom "wayhouse.plugin-manifest" "{}")
   (import "wayhouse" "log" (func $log (param i32 i32 i32)))
@@ -2538,7 +2538,7 @@ mod tests {
         let (len, resp) = (resp.len(), resp.replace('"', "\\\""));
         wat::parse_str(format!(
             r#"(module
-  (@custom "wayhouse.plugin-abi" "\00\00\03\00")
+  (@custom "wayhouse.plugin-abi" "\00\00\04\00")
   (@custom "wayhouse.plugin-caps" "{caps}")
   (import "wayhouse" "log" (func $log (param i32 i32 i32)))
   (import "wayhouse" "webhook_respond" (func $respond (param i32 i32) (result i32)))
