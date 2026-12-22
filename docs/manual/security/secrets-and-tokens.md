@@ -29,6 +29,28 @@ A file that is empty, missing or too short leaves the last good value in place. 
 
 To revoke a leaked token at once, change it and restart: a restarted program accepts only the new value.
 
+## Read a token from Vault or OpenBao
+
+`wayhouse-aggregator` also takes a reference where it takes a token file: `--<name>-file vault://<mount>/<path>#<field>` names one field of a secret in a KV version 2 engine. The mount is the first part of the path. The other programs do not read references yet.
+
+```sh
+export WAYHOUSE_VAULT_ADDR=https://vault.example:8200
+export WAYHOUSE_VAULT_TOKEN_FILE=/run/vault/token
+wayhouse-aggregator --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token' ...
+```
+
+| Setting                               | What it is                                                            |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| `WAYHOUSE_VAULT_ADDR`                 | The server, `https://`. Plain `http://` is accepted on loopback only. |
+| `WAYHOUSE_VAULT_NAMESPACE`            | The namespace, if your server uses them.                              |
+| `WAYHOUSE_VAULT_CA_FILE`              | Extra CA certificates to trust for the server.                        |
+| `vault-token`                         | The login token, or                                                   |
+| `vault-role-id` and `vault-secret-id` | an AppRole login, at the default `approle` mount.                     |
+
+The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE` (and so on), a systemd credential of that name, or `WAYHOUSE_VAULT_TOKEN`. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself.
+
+A reference is followed like a file: a new version of the secret takes over as described above. If the server cannot be reached at start, the program does not start. Later, it keeps the last value. The server must speak TLS 1.3, and redirects are not followed, so point the address at a server that forwards to the active node (the default).
+
 ## Token files by binary
 
 | Flag                             | Used by                   | The token is for                                                                                                                                        |
