@@ -19,7 +19,8 @@ use wayhouse_core::RuntimeHandle;
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 /// How often an unchanged report is sent: three misses make the controller call the node down.
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const NOT_SUPPORTED_BACKOFF: Duration = Duration::from_secs(300);
+/// Short: see the test `a_proxy_is_back_before_the_controller_trusts_its_node_list`.
+const NOT_SUPPORTED_BACKOFF: Duration = Duration::from_secs(15);
 /// The controller's per-report cap; more backends than this are left out of the report.
 const MAX_REPORT: usize = 4096;
 
@@ -138,7 +139,7 @@ pub async fn run(
                 since_sent = Duration::ZERO;
             }
             Ok(r) if matches!(r.status().as_u16(), 501 | 404) => {
-                // Plugins are off on this controller (or it is older): ask again much later.
+                // Plugins are off on this controller (or it is older): ask again a little later.
                 tracing::debug!("controller takes no backend health reports");
                 tokio::time::sleep(NOT_SUPPORTED_BACKOFF).await;
             }
@@ -188,5 +189,12 @@ mod tests {
                          "ready": true, "draining": false}
             })
         );
+    }
+
+    #[test]
+    fn a_proxy_is_back_before_the_controller_trusts_its_node_list() {
+        // The controller calls its list complete 30 s after it starts leading (`WARM_AFTER` in
+        // the node board); a proxy still waiting then looks dead to DNS steering.
+        assert!(NOT_SUPPORTED_BACKOFF + CHECK_EVERY < Duration::from_secs(30));
     }
 }

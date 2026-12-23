@@ -65,7 +65,7 @@ The local verdict is not the only input. With the gossip fabric turned on, every
 
 Each pool's backend counts by state (healthy, unhealthy, draining, disabled) are refreshed as gauges at the end of every sweep. An operator's `draining` or `disabled` state is independent of health: such a backend takes no new sessions whatever its probes say.
 
-Separately, `health_report.rs` sends the proxy's backend health to the controller. It checks every 5 seconds, sends a changed picture at once and an unchanged one every 60 seconds, because the controller forgets a proxy after three minutes of silence. A controller without plugins answers 501 or 404 and is left alone for five minutes.
+Separately, `health_report.rs` sends the proxy's backend health to the controller. It checks every 5 seconds, sends a changed picture at once and an unchanged one every 15 seconds: the controller counts a node down after three missed reports, and forgets a proxy after three minutes of silence. A controller without plugins answers 501 or 404 and is left alone for 15 seconds.
 
 ## What was traded away
 
