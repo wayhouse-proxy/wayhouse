@@ -30,14 +30,16 @@ Added since the phases: plugins ([plugins](plugins.md)), the web front door thro
 ([web-proxy](web-proxy.md)), ACME ([acme](acme.md)), the sealed secret store and feature
 flags ([migrating](migrating.md)), stored UI data ([ui-data](ui-data.md)), enrollment codes,
 the solo bundle and `wayhouse-control` ([12](12-deployment.md)), and tokens read from Vault or
-OpenBao and changed without a restart ([tokens and secrets](manual/security/secrets-and-tokens.md)).
+OpenBao and changed without a restart ([tokens and secrets](manual/security/secrets-and-tokens.md)),
+single sign-on for the console ([SSO](manual/security/single-sign-on.md)) and the
+`dns-steering` plugin for [global steering](global-steering.md).
 
 ## Ahead
 
 Deferred on purpose; each has an issue.
 
-- **SSO** for the web UI (#618).
-- **A steering plugin** on top of [global steering](global-steering.md) (#796).
+- **More steering drivers** on top of [global steering](global-steering.md): Route 53 with latency
+  and geolocation attributes (#916).
 - **Real-world verification:** hardware (#58) and a real Kubernetes cluster (#53).
 - **UI leftovers:** a confirmation step on config submit, and browser-level end-to-end tests.
 - **v2 design ideas** (CGNAT, gossip load signals, `failure_domain` discovery, #65) and

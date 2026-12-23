@@ -5,8 +5,9 @@ one. This page shows what works today (DNS names and a provider you already use)
 cannot do, and where anycast fits. Tracking issue:
 [#796](https://github.com/wayhouse-proxy/wayhouse/issues/796).
 
-Status: **documentation only.** Wayhouse does not change DNS records yet. A controller-driven
-steering plugin is planned (see [Planned](#planned)). Statements tagged **unverified** come from
+Status: from 0.6.0 the official `dns-steering` plugin keeps Cloudflare records in step with the
+nodes that are up (see [The steering plugin](#the-steering-plugin)); the rest of this page also
+covers doing it with a provider you already use. Statements tagged **unverified** come from
 memory or could not be confirmed against a provider's own page; check them before you rely on them.
 Provider facts below were read on 2026-11-23 and providers change prices and limits, so look at the
 linked pages.
@@ -154,20 +155,14 @@ anycast; operate it outside and put nodes behind it.
 - Keep UDP idle timeouts short (tens of seconds), as [Operations](06-operations-observability.md)
   advises, so a moved client re-establishes quickly.
 
-## Planned
+## The steering plugin
 
-A steering plugin is planned (tracked in
-[#796](https://github.com/wayhouse-proxy/wayhouse/issues/796)). The idea, none of it built:
+[`dns-steering`](https://github.com/wayhouse-proxy/plugins/tree/main/plugins/dns-steering), from the
+official plugin repository, reads the nodes the controller has heard from and writes plain A and
+AAAA records at Cloudflare. It keeps the records when it cannot tell what is true, never empties a
+name, and waits before it publishes a node that came back. Install options and limits are in its
+README. Still open: latency or geolocation records at Route 53
+([#916](https://github.com/wayhouse-proxy/wayhouse/issues/916)).
 
-- The controller leader decides which nodes are healthy, from peer reports and drain state, so UDP
-  nodes are judged from the inside rather than by provider probes.
-- It writes plain A and AAAA record sets per region, with optional Route 53 latency or geolocation
-  attributes, through the same plugin mechanism as the ACME DNS-01 provider
-  ([`acme.md`](acme.md)).
-- It keeps the last records when the controller is unavailable, never removes the last healthy node
-  of a region, and holds a recovered node out for a while to damp flapping.
-- Open: nodes reporting their own health to the controller, backend locality, and whether the plugin
-  needs a new read-only capability and an ABI bump.
-
-A DNS write token can redirect every player. When this exists, scope the token to the zone and give
+A DNS write token can redirect every player. Scope the token to the zone and give
 it to the plugin only through the sealed secret store ([`plugins.md`](plugins.md)).

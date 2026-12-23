@@ -18,4 +18,23 @@ ignore = [
   # release of the 0.9 line exists. Remove the entry when openidconnect moves to rsa 0.10 (or
   # the advisory is closed), or when the UI drops openidconnect.
   "RUSTSEC-2023-0071", # rsa
+
+  # chrono is marked unmaintained (no vulnerability). We use it in wayhouse-ui and it also comes
+  # in through openidconnect/oauth2 and openraft, which we cannot switch for them. Remove the
+  # entry when those and wayhouse-ui are off chrono.
+  "RUSTSEC-2026-0543", # chrono
+
+  # "unsound" notes (not vulnerabilities) on heapless 0.7.17, which only postcard 1.x pulls in
+  # (wasmtime/cranelift and wayhouse-core gossip). Wayhouse uses no heapless type itself: gossip
+  # serialises with postcard::to_allocvec into a Vec. Whether cranelift reaches an affected type
+  # through postcard is not checked. Remove when no path in Cargo.lock contains heapless 0.7.
+  "RUSTSEC-2026-0574",
+  "RUSTSEC-2026-0575",
+  "RUSTSEC-2026-0576",
+  "RUSTSEC-2026-0577",
+  "RUSTSEC-2026-0578",
+  "RUSTSEC-2026-0579",
+  "RUSTSEC-2026-0580",
+  "RUSTSEC-2026-0581",
+  "RUSTSEC-2026-0582",
 ]

@@ -24,10 +24,10 @@ so hosted Actions minutes are free; the cost is wall time and queue waits.
 
 ### Not done / not verified (all tracked in issues)
 
-- Open features: vault references (#627), a steering plugin (#796). SSO (#618) is built
-  (OIDC login, allow-file, shared sessions in the controller, several providers, sign-out at the
-  provider; docs: manual `single-sign-on*.md`, threat register in the UI backend deep dive) and
-  waits for the bug+security audit before the 0.6.0 tag. Real
+- Built for 0.6.0, audited 2026-12-23 (fixes tracked in #958): `vault://` references with live
+  rotation, DNS steering (`dns-steering` plugin; Route 53 is #916), SSO (OIDC login, allow-file,
+  shared sessions in the controller, several providers, sign-out at the provider; docs: manual
+  `single-sign-on*.md`, threat register in the UI backend deep dive). Real
   hardware checks (#58), a real-cluster check (#53), v2 design ideas (#65), open design
   questions (#69; cross-instance session failover is assumed **no**, ADR 4).
 - Never verified outside CI: `make deploy-images` / `make deploy-smoke` and the compose

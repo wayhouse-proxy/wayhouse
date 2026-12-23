@@ -538,7 +538,7 @@ pub async fn run(argv: Vec<std::ffi::OsString>) -> anyhow::Result<()> {
             "--session-store controller without --oidc-state-key-file: sign-out at the provider only works on the instance (and run) that signed the user in; give every instance the same key file"
         );
     }
-    if args.session_store == SessionStoreKind::Controller && args.oidc_only {
+    if args.session_store == SessionStoreKind::Controller && args.oidc_only && !local_login {
         tracing::warn!(
             "--oidc-only with --session-store controller: a new sign-in needs every controller up, so with one down nobody can sign in. Keep a users file or password as the way back in"
         );

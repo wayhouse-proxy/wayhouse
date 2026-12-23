@@ -10,6 +10,10 @@ order.
 
 The plugin ABI is now 0.4 (the `fleet_nodes` capability, see [plugins](plugins.md#fleet-nodes-fleet_nodes-abi-04)) and the plugin support level under HA is 8. The host requires an exact `major.minor` match while the major is 0, so every plugin module is rebuilt against `wayhouse-plugin-abi` 0.4 and uploaded and approved again (a 0.3 module answers `the plugin declares ABI 0.3, this host speaks 0.4`). Under HA, upgrade every controller before installing a plugin: the leader refuses installs while a member reports a level below 8. An installed 0.3 plugin, the ACME DNS plugin included, stays listed with the ABI error as `last_error` and does not run until the rebuilt module is installed.
 
+The official plugins for ABI 0.4 are `acme-dns-cloudflare` 0.3.0, `pelican` 0.3.0 and the new `dns-steering` 0.1.0. Install the new version of each plugin you use after the controllers are upgraded.
+
+Under HA, upgrade every controller before you turn on `--session-store controller` for single sign-on: new sessions are refused while a member runs an older build.
+
 Proxies now report themselves to the controller every 15 seconds (before: every 60). `--public-addr` is optional and only needed by a plugin that reads `fleet_nodes`.
 
 ## From 0.4.0 to 0.5.0
@@ -44,7 +48,7 @@ Official sniffers and plugins, and the release feed, are signed with ML-DSA-65 k
 
 ### Every tunnel origin needs a preshared key (breaking)
 
-The agent refuses to start without a key file and the controller answers `422` to a registration without `psk_secret`. Give the controller and every proxy that serves a tunnel origin the same `--secret-key-file`, then enroll each origin again; the full steps are in [Upgrading a fleet](upgrading.md#upgrading-from-040-to-the-next-release). Until an origin enrolls again, proxies skip its old registration and it is unreachable.
+The agent refuses to start without a key file and the controller answers `422` to a registration without `psk_secret`. Give the controller and every proxy that serves a tunnel origin the same `--secret-key-file`, then enroll each origin again; the full steps are in [Upgrading a fleet](upgrading.md#upgrading-from-040-to-050). Until an origin enrolls again, proxies skip its old registration and it is unreachable.
 
 ### The private CA (optional)
 
