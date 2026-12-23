@@ -124,6 +124,8 @@ With `--session-store controller` this covers the SSO sessions of every UI insta
 
 ## Keep a way back in
 
+A break-glass login over plain http can fail in a browser that still holds the `Secure` session cookie of an earlier single sign-on: the browser does not let a plain-http page replace it. Use https, a private window or another host name for the console.
+
 If the provider is down or the group map is wrong, nobody could sign in. So the console refuses to start with single sign-on and **no** local login unless you pass `--oidc-only`. Keep `--users-file` or `--ui-password-file` as the break-glass login: it stays on the login page next to the SSO button, and every use is logged at warning level. With `--oidc-only` and no users file or password file, the password route is switched off; to recover, restart the UI with a users file. If you do keep a users file or password with `--oidc-only`, password login stays available.
 
 The first request after start asks the provider for its configuration. The console starts either way. Until the provider answers, **Sign in with SSO** answers `503` and password login keeps working. The provider's signing keys are fetched again every hour, and once when a token names a key the console does not know (at most every five minutes), so a key rotation at the provider needs no restart.
