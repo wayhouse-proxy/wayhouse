@@ -41,8 +41,9 @@ use crate::users::UserRecord;
 
 /// The cookie the browser holds. `HttpOnly` (never readable from JS) +
 /// `SameSite=Lax`, plus `Secure` when this process serves HTTPS itself
-/// ([`AppState::secure_cookie`]). Behind a TLS-terminating proxy the UI sees
-/// plain HTTP and leaves it off — set it at the proxy there (docs/12).
+/// ([`AppState::secure_cookie`]), and on an SSO sign-in whose public URL is https. Otherwise,
+/// behind a TLS-terminating proxy the UI sees plain HTTP and leaves it off — set it at the
+/// proxy there (docs/12).
 pub const SESSION_COOKIE: &str = "wayhouse_ui_session";
 
 /// Where `crate::aggregator_proxy` sends its calls, and the bearer token it

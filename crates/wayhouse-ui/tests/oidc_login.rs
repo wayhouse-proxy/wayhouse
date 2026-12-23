@@ -436,6 +436,24 @@ async fn body_text(resp: Response) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
+/// A proxy ends the TLS, so this process serves plain http while browsers use https.
+#[tokio::test]
+async fn an_https_public_url_marks_the_sso_session_cookie_secure() {
+    let idp = start_idp().await;
+    let mut c = config(&idp.url.lock().unwrap().clone());
+    c.public_url = "https://console.example.com".into();
+    let app = router(
+        AppState::new(wayhouse_http::rotating::fixed("local-break-glass"))
+            .with_oidc(Oidc::new(c), false),
+    );
+    let resp = sign_in(&app, &idp, Alg::Ed, "k1", |_| {}).await;
+    let session = set_cookies(&resp)
+        .into_iter()
+        .find(|c| c.starts_with("wayhouse_ui_session="))
+        .expect("a session cookie");
+    assert!(session.contains("; Secure"), "{session}");
+}
+
 #[tokio::test]
 async fn a_verified_sign_in_mints_an_ordinary_session() {
     let idp = start_idp().await;
@@ -449,6 +467,10 @@ async fn a_verified_sign_in_mints_an_ordinary_session() {
         .find(|c| c.starts_with("wayhouse_ui_session="))
         .unwrap();
     assert!(session.contains("HttpOnly") && session.contains("SameSite=Lax"));
+    assert!(
+        !session.contains("Secure"),
+        "plain-http localhost: {session}"
+    );
     assert!(
         session.contains("Max-Age=28800"),
         "SSO sessions use the 8 h cap: {session}"
