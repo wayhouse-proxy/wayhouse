@@ -606,6 +606,11 @@ async fn async_main(mut args: Args) -> anyhow::Result<()> {
             anyhow::bail!("--aggregator-instance must be 1 to 128 bytes");
         }
     }
+    if !args.public_addrs.is_empty() && args.aggregator_instance.is_none() {
+        tracing::warn!(
+            "--public-addr without --aggregator-instance: DNS steering follows a proxy by its name, which is then $HOSTNAME, or new at every start without one. Give each proxy its own fixed name"
+        );
+    }
     let labels = aggregator_client::Labels::from_args(args.region, &args.tags)
         .map_err(|e| anyhow::anyhow!(e))?;
     let node_info = health_report::NodeInfo {

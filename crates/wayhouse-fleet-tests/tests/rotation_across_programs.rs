@@ -338,7 +338,16 @@ async fn an_ha_cluster_takes_new_tokens_node_by_node() -> Result<()> {
         write(node, 2)?;
         all_accept(1, Duration::from_millis(1500)).await?;
     }
-    // Every node has read the new value; then past every window.
+    // A node takes a new value after reading it twice, which can be later than the last stagger.
+    for node in 0..3 {
+        wait_until(
+            || async { Ok(post(node, 2).await?.is_success()) },
+            STARTUP_TIMEOUT,
+            "every node to read the new value",
+        )
+        .await?;
+    }
+    // Then past every window.
     all_accept(2, Duration::from_secs(14)).await?;
     for node in 0..3 {
         assert_eq!(post(node, 1).await?.as_u16(), 401, "node {}", node + 1);

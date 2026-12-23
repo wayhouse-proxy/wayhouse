@@ -599,7 +599,10 @@ un-namespaced names.
   region, tags, public addresses and whether it is ready or drained, at least every 15 seconds in
   the `node` part of `POST /backend-health`. The leader keeps those reports in memory (256 nodes
   at most, a silent node for 10 minutes) and counts a node down after 45 seconds without a report,
-  or when it is not ready or drained. This is the feed a DNS steering plugin reads. Every proxy that reports to a controller sends the
+  or when it is not ready or drained. This is the feed a DNS steering plugin reads. Give each proxy
+  its own `--aggregator-instance` and keep it across restarts: two proxies with one name overwrite
+  each other, and a proxy that returns under a new name has to wait out the plugin's hold-down.
+  The systemd unit ships the name `solo`, so change it when you copy the unit to a second machine. Every proxy that reports to a controller sends the
   `node` part, with or without `--public-addr`, so a proxy now reports every 15 seconds instead of
   every 60. Node names are not verified: every holder of the proxy token is trusted like any fleet
   member. When the board is full, a new name replaces the longest-silent node that is already down,

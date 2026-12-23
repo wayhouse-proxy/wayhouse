@@ -1077,7 +1077,9 @@ leader imports exactly one node's copy, whichever node wins the first election.
   `wayhouse_gossip_stale_rejected_total`. Instance clocks must also agree within 30 s.
 - **The UI behind a proxy** sees plain HTTP, so its session cookie is `HttpOnly;
   SameSite=Lax` but **not** `Secure`: add it, redirect HTTP to HTTPS (and consider
-  HSTS) at the proxy — or use the UI's native TLS, which sets `Secure` itself.
+  HSTS) at the proxy — or use the UI's native TLS, which sets `Secure` itself. The one
+  exception is a single sign-on session with an https `--oidc-public-url`, which is `Secure`
+  either way.
 - **A TLS proxy is a trust boundary.** It sees every token and registration in the
   clear. Run it on a host you control — or use native TLS where it exists.
 

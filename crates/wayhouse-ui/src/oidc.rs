@@ -409,7 +409,11 @@ impl Oidc {
             return Err(());
         }
         g.last_attempt = Some(now);
-        match self.discover().await {
+        let found = self.discover().await;
+        // Counted from the end: a try that timed out must not have used up its own pause, or
+        // every waiting sign-in tries again. (Also set above, for a caller that hangs up.)
+        g.last_attempt = Some(Instant::now());
+        match found {
             Ok(meta) => {
                 let meta = std::sync::Arc::new(meta);
                 g.meta = Some(meta.clone());
@@ -1134,7 +1138,7 @@ async fn callback(
     let mut resp = Redirect::to(&pending.return_to).into_response();
     resp.headers_mut().append(
         header::SET_COOKIE,
-        crate::api::session_cookie(&state, &id, max_age)
+        session_cookie(&state, &oidc, &id, max_age)
             .parse()
             .expect("ascii cookie"),
     );
@@ -1143,6 +1147,16 @@ async fn callback(
         oidc.cookie("", 0).parse().expect("ascii cookie"),
     );
     resp
+}
+
+/// The session cookie for an SSO sign-in: `Secure` whenever the public URL is https, also
+/// behind a proxy that ends the TLS, where this process cannot tell from its own listener.
+fn session_cookie(state: &AppState, oidc: &Oidc, id: &str, max_age: Duration) -> String {
+    let mut cookie = crate::api::session_cookie(state, id, max_age);
+    if oidc.secure && !state.secure_cookie {
+        cookie.push_str("; Secure");
+    }
+    cookie
 }
 
 #[cfg(test)]
@@ -1248,6 +1262,31 @@ mod tests {
             o.loaded.lock().await.last_attempt.unwrap() == tried,
             "not again at once"
         );
+    }
+
+    #[tokio::test]
+    async fn sign_ins_do_not_queue_behind_a_provider_that_never_answers() {
+        // Takes connections and says nothing, so each try runs into the 10 s request timeout.
+        let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = cfg();
+        c.issuer = format!("http://{}", dead.local_addr().unwrap());
+        c.allow_insecure_loopback = true;
+        let o = Oidc::new(c);
+        let held = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = dead.accept().await {
+                held.push(s);
+            }
+        });
+        let start = Instant::now();
+        let (a, b, c) = tokio::join!(o.metadata(false), o.metadata(false), o.metadata(false));
+        assert!(a.is_err() && b.is_err() && c.is_err());
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "{:?}",
+            start.elapsed()
+        );
+        held.abort();
     }
 
     #[tokio::test]
