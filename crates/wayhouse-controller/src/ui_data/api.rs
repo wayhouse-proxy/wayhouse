@@ -13,7 +13,7 @@ use axum::{middleware, Json, Router};
 use serde_json::{json, Value};
 
 use super::{Applied, Kind, UiOp, UiStore};
-use crate::ha::client::{propose_write_as, ForwardHeaders};
+use crate::ha::client::{forward_to_current_leader, propose_write_as, ForwardHeaders};
 use crate::ha::{HaHandle, WriteRequest, WriteResponse};
 
 #[derive(Clone)]
@@ -124,6 +124,18 @@ pub fn router(state: UiState) -> Router {
         );
     }
     r = r
+        .route(
+            "/ui/sessions",
+            axum::routing::delete(
+                |State(st): State<UiState>,
+                 OriginalUri(uri): OriginalUri,
+                 headers: HeaderMap,
+                 axum::extract::Query(q): axum::extract::Query<UserQuery>| async move {
+                    let target = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+                    delete_user_sessions(&st, &q.username, target, &headers).await
+                },
+            ),
+        )
         .route(
             "/ui/sessions/{name}",
             get(
@@ -823,6 +835,57 @@ async fn create_session(
     .await
 }
 
+#[derive(serde::Deserialize)]
+struct UserQuery {
+    username: String,
+}
+
+/// `DELETE /ui/sessions?username=`: ends every session of one person, one `Delete` entry each.
+/// Under HA it runs on the leader, so a session a follower has not applied yet is not missed.
+async fn delete_user_sessions(
+    st: &UiState,
+    username: &str,
+    target: &str,
+    headers: &HeaderMap,
+) -> Response {
+    if username.is_empty() {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "username is empty");
+    }
+    if let Some(ha) = &st.ha {
+        if !ha.is_leader() {
+            let forward = ForwardHeaders::from_headers(headers);
+            if forward.forwarded {
+                return err(StatusCode::SERVICE_UNAVAILABLE, "the leader changed; retry");
+            }
+            return forward_to_current_leader(ha, Method::DELETE, target, Bytes::new(), &forward)
+                .await;
+        }
+        if ha.raft.ensure_linearizable().await.is_err() {
+            return err(StatusCode::SERVICE_UNAVAILABLE, "the leader changed; retry");
+        }
+    }
+    let records = match st.store.list(Kind::UiSession) {
+        Ok(r) => r,
+        Err(e) => return internal(e),
+    };
+    let mut ended = 0u32;
+    for (name, record) in records {
+        if record["username"] != username {
+            continue;
+        }
+        let path = format!("/ui/sessions/{name}");
+        let resp = delete_one(st, Kind::UiSession, name, &path, headers).await;
+        match resp.status() {
+            s if s.is_success() => ended += 1,
+            // Signed out in the meantime.
+            StatusCode::NOT_FOUND => {}
+            _ => return resp,
+        }
+    }
+    tracing::warn!(user = %username, ended, actor = ?actor(headers).as_deref().unwrap_or("-"), "sessions ended");
+    Json(json!({ "ended": ended })).into_response()
+}
+
 fn answer(applied: &Applied, ok: impl FnOnce() -> Response) -> Response {
     match applied {
         Applied::Done => ok(),
@@ -1268,6 +1331,21 @@ async fn sessions_put() {}
 async fn sessions_delete() {}
 
 #[utoipa::path(
+    delete, path = "/ui/sessions", tag = "Console records",
+    summary = "End every session of one person",
+    description = "Removes every console session whose `username` is the given one. Under HA a follower forwards the request to the leader.",
+    params(("username" = String, Query, description = "The audit name, for example `sso:ada`.")),
+    responses(
+        (status = 200, description = "`{\"ended\": 2}`: how many were removed.", body = Object),
+        (status = 400, description = "No `username`."),
+        (status = 422, description = "An empty `username`.", body = crate::openapi::ErrorBody),
+        (status = 503, description = "The cluster could not take the write.", body = crate::openapi::ErrorBody),
+    )
+)]
+#[allow(dead_code)]
+async fn sessions_delete_user() {}
+
+#[utoipa::path(
     post, path = "/ui/sessions/{name}/touch", tag = "Console records",
     summary = "Record activity on a console session",
     description = "Sets `last_seen` to now on a live session; never backwards, and an expired session is not revived (`404`).",
@@ -1545,6 +1623,7 @@ struct FlagsAnswer {
         sessions_get,
         sessions_put,
         sessions_delete,
+        sessions_delete_user,
         sessions_touch,
         secrets_list,
         secrets_put,
@@ -1721,6 +1800,27 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn every_session_of_one_person_can_be_ended() {
+        let (app, _s, _d) = app(Some("t"));
+        for (n, who) in [(1, "sso:alice"), (2, "sso:bob"), (3, "sso:alice")] {
+            let mut v = session("admin", 600);
+            v["username"] = json!(who);
+            let path = format!("/ui/sessions/{}", hash(n));
+            call(&app, "PUT", &path, v, Some("t")).await;
+        }
+        let path = "/ui/sessions?username=sso%3Aalice";
+        let (st, v) = call(&app, "DELETE", path, Value::Null, Some("t")).await;
+        assert_eq!((st, v), (StatusCode::OK, json!({"ended": 2})));
+        for (n, want) in [(1, 404), (2, 200), (3, 404)] {
+            let path = format!("/ui/sessions/{}", hash(n));
+            let (st, _) = call(&app, "GET", &path, Value::Null, Some("t")).await;
+            assert_eq!(st.as_u16(), want, "session {n}");
+        }
+        let (st, _) = call(&app, "DELETE", path, Value::Null, None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

@@ -169,6 +169,10 @@ impl Remote {
             .http
             .request(method, url)
             .timeout(Duration::from_secs(5));
+        self.with_bearer(req)
+    }
+
+    fn with_bearer(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         match &self.bearer {
             Some(b) => req.bearer_auth(b.signing()),
             None => req,
@@ -514,6 +518,36 @@ impl SharedSessions {
         })
     }
 
+    /// Ends every controller session signed in as `username` (`sso:alice`): how many, or `None`
+    /// when the controller could not be told. Unlike [`revoke`](Self::revoke) nothing is retried,
+    /// so the caller has to say it failed.
+    pub async fn revoke_user(&self, username: &str) -> Option<usize> {
+        let req = self
+            .remote
+            .with_bearer(
+                self.remote
+                    .http
+                    .delete(format!("{}/ui/sessions", self.remote.base)),
+            )
+            .query(&[("username", username)])
+            // One write per session; longer than the other calls.
+            .timeout(Duration::from_secs(60));
+        let resp = self.remote.send(req).await;
+        // After the call, so a lookup that was in flight cannot leave one cached.
+        self.cache()
+            .retain(|_, c| c.session.username.as_deref() != Some(username));
+        let resp = resp?;
+        if !resp.status().is_success() {
+            tracing::warn!(
+                status = resp.status().as_u16(),
+                "session store did not end sessions"
+            );
+            return None;
+        }
+        let n = resp.json::<Value>().await.ok()?["ended"].as_u64()?;
+        Some(usize::try_from(n).unwrap_or(usize::MAX))
+    }
+
     /// Ends the session now. This replica refuses the cookie from here on, even if the controller
     /// cannot be told: an undelivered sign-out is kept and retried (see the module docs).
     pub async fn revoke(&self, id: &str) {
@@ -770,7 +804,22 @@ mod tests {
                 None => StatusCode::NOT_FOUND,
             }
         }
+        async fn del_user(
+            State(m): State<Shared>,
+            Query(q): Query<HashMap<String, String>>,
+        ) -> (StatusCode, Json<Value>) {
+            let mut g = lock(&m);
+            if g.down {
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
+            }
+            let before = g.records.len();
+            g.records
+                .retain(|_, v| v["username"].as_str() != q.get("username").map(String::as_str));
+            let ended = before - g.records.len();
+            (StatusCode::OK, Json(json!({ "ended": ended })))
+        }
         let app = Router::new()
+            .route("/ui/sessions", axum::routing::delete(del_user))
             .route("/ui/sessions/{name}", get(read).put(put).delete(del))
             .route("/ui/sessions/{name}/touch", post(touch))
             .with_state(m);
@@ -799,6 +848,18 @@ mod tests {
     }
 
     const DAY: Duration = Duration::from_secs(86_400);
+
+    #[tokio::test]
+    async fn ending_a_persons_sessions_reaches_the_store_and_this_replicas_cache() {
+        let mock = Shared::default();
+        let store = replica(&serve(mock.clone()).await);
+        let id = store.create(admin(), DAY).await.unwrap();
+        assert!(store.lookup(&id, true).await.is_some());
+        assert_eq!(store.revoke_user("sso:alice").await, Some(1));
+        assert!(store.lookup(&id, true).await.is_none(), "still cached");
+        lock(&mock).down = true;
+        assert_eq!(store.revoke_user("sso:alice").await, None);
+    }
 
     #[tokio::test]
     async fn a_session_is_kept_by_hash_and_served_from_the_cache() {

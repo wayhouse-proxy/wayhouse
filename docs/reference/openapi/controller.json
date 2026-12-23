@@ -8301,6 +8301,65 @@
         ]
       }
     },
+    "/ui/sessions": {
+      "delete": {
+        "description": "Removes every console session whose `username` is the given one. Under HA a follower forwards the request to the leader.",
+        "operationId": "sessions_delete_user",
+        "parameters": [
+          {
+            "description": "The audit name, for example `sso:ada`.",
+            "in": "query",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`{\"ended\": 2}`: how many were removed."
+          },
+          "400": {
+            "description": "No `username`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An empty `username`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The cluster could not take the write."
+          }
+        },
+        "summary": "End every session of one person",
+        "tags": [
+          "Console records"
+        ],
+        "x-wayhouse-tokens": [
+          "ui"
+        ]
+      }
+    },
     "/ui/sessions/{name}": {
       "delete": {
         "description": "Removes the session (sign-out or revoke).",

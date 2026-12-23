@@ -291,6 +291,26 @@ async fn a_write_on_a_follower_is_readable_on_every_replica() -> Result<()> {
         "the other replica reads the session",
     )
     .await?;
+    // Ending a person's sessions on a follower runs on the leader.
+    let (status, body) = send(
+        &http,
+        reqwest::Method::DELETE,
+        writer,
+        "/ui/sessions?username=sso%3Aalice",
+        None,
+    )
+    .await?;
+    assert_eq!((status, body["ended"].as_u64()), (200, Some(1)), "{body}");
+    wait_until(
+        || async {
+            let path = format!("/ui/sessions/{}", hash(1));
+            let (s, _) = send(&http, reqwest::Method::GET, reader, &path, None).await?;
+            Ok(s == 404)
+        },
+        Duration::from_secs(10),
+        "the other replica drops the session",
+    )
+    .await?;
     drop(procs);
     Ok(())
 }

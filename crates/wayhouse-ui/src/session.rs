@@ -181,6 +181,21 @@ impl SessionStore {
         }
     }
 
+    /// Ends every session signed in as `username`, here and in the controller: how many, or
+    /// `None` when the controller could not be told (the ones held here are ended all the same).
+    pub async fn revoke_user(&self, username: &str) -> Option<usize> {
+        let local = {
+            let mut map = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = map.len();
+            map.retain(|_, e| e.session.username.as_deref() != Some(username));
+            before - map.len()
+        };
+        match &self.shared {
+            Some(s) => s.revoke_user(username).await.map(|n| local + n),
+            None => Some(local),
+        }
+    }
+
     pub fn limits(&self) -> SessionLimits {
         self.limits
     }
