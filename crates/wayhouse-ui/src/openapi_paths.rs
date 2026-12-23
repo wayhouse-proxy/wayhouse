@@ -44,7 +44,7 @@ async fn post_ui_logout() {}
 #[utoipa::path(
     delete, path = "/ui/sessions", tag = "Session",
     summary = "Sign one person out everywhere",
-    description = "Ends every session signed in under this audit name, for example `ada` or `sso:ada` (`sso:corp:ada` with several providers). With `--session-store controller` that covers every UI instance (others follow within about 30 seconds); otherwise only the instance that got the request. It does not stop the person signing in again: remove them from the group, allow-file or users file first.",
+    description = "Ends every session signed in under this audit name, for example `ada` or `sso:ada` (`sso:corp:ada` with several providers). With `--session-store controller` that covers the SSO sessions of every UI instance, within about 30 seconds; otherwise only the instance that got the request. The name is a display name that can change, so end every name the person signed in under (the `SSO sign-in` log lines carry the subject). It does not stop them signing in again: remove them from the group or allow-file first. For a password account, edit the users file and restart every UI instance.",
     security(("session" = [])),
     params(("username" = String, Query, description = "The audit name.", example = "sso:ada")),
     responses(

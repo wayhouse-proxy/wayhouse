@@ -533,7 +533,8 @@ impl SharedSessions {
             // One write per session; longer than the other calls.
             .timeout(Duration::from_secs(60));
         let resp = self.remote.send(req).await;
-        // After the call, so a lookup that was in flight cannot leave one cached.
+        // Dropped after the call. A lookup still in flight, or answered by a lagging controller
+        // replica, can cache one again for up to the TTL (about 30 seconds), here too.
         self.cache()
             .retain(|_, c| c.session.username.as_deref() != Some(username));
         let resp = resp?;

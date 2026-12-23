@@ -111,8 +111,8 @@ Some providers keep the groups (or the display name) out of the ID token and ser
 
 Removing someone from a group or the allow-file only stops new sign-ins. A session that is already open keeps its role until it expires (8 hours by default). To cut them off:
 
-1. Remove them from the group, the allow-file (and `SIGHUP` the UI) or the users file, so they cannot sign in again.
-2. As an admin, end their sessions. The name is the audit name from the log: `sso:alice`, or `sso:corp:alice` with several providers. In the browser console of a signed-in admin:
+1. Remove them from the group or the allow-file (and `SIGHUP` the UI), so they cannot sign in again. For a password account, edit the users file and restart every UI instance: the file is only read at start, password sessions stay on the instance that issued them, and the restart ends those, so you are done.
+2. As an admin, end their SSO sessions. Sessions are matched by the audit name, `sso:alice`, or `sso:corp:alice` with several providers. That is a display name and it can change at the provider, so search the log for `SSO sign-in` lines with the person's `subject` and end every name you find. In the browser console of a signed-in admin:
 
     ```js
     await (await fetch("/ui/sessions?username=sso:alice", { method: "DELETE" })).json();
@@ -120,7 +120,7 @@ Removing someone from a group or the allow-file only stops new sign-ins. A sessi
 
     The answer is `{"ended": 2}`, the number of sessions ended. From a script, send the same `DELETE` with the session cookie of a password login.
 
-With `--session-store controller` this covers every UI instance; the others follow within about 30 seconds. With the default store it covers only the instance that got the request, so call each instance directly, or restart them all. A `502` means the controller could not end the shared sessions: try again.
+With `--session-store controller` this covers the SSO sessions of every UI instance, and takes effect within about 30 seconds on all of them, the one you called included. With the default store it covers only the instance that got the request, so call each instance directly, or restart them all. A `502` means the controller could not end the shared sessions: try again.
 
 ## Keep a way back in
 
