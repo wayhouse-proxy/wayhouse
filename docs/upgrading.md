@@ -46,12 +46,18 @@ its row. Use `unreleased` for the product column until the release is tagged.
 
 | Release | Protocol | Config schema | Store format | Sniffer ABI |
 | ------- | -------- | ------------- | ------------ | ----------- |
+| 0.6.0   | 1.3      | 4             | 2            | 0.1         |
+| 0.5.0   | 1.3      | 4             | 2            | 0.1         |
 | 0.4.0   | 1.3      | 4             | 2            | 0.1         |
 | 0.3.0   | 1.2      | 3             | 1            | 0.1         |
 | 0.2.0   | 1.1      | 2             | 1            | 0.1         |
 | 0.1.0   | 1.0      | 1             | 1            | 0.1         |
 
-## Upgrading from 0.4.0 to the next release
+## Upgrading from 0.5.0 to 0.6.0
+
+No wire, schema or store format changes. The plugin ABI is 0.4, so plugins need new builds, and shared SSO sessions need every controller upgraded first: see [From 0.5.0 to 0.6.0](migrating.md#from-050-to-060).
+
+## Upgrading from 0.4.0 to 0.5.0
 
 The checklist for this release, with every breaking change (TLS 1.3 only and the hybrid key exchange, `--allow-insecure-ha`, the step-up key, signatures, tunnel keys), is [From 0.4.0 to 0.5.0](migrating.md#from-040-to-050). Two of the changes are detailed here.
 
