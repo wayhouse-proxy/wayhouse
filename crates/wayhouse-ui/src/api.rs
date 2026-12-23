@@ -27,10 +27,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use wayhouse_http::rotating::Token;
 
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -364,6 +364,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::process_api::admin_router())
         .merge(crate::ui_data_proxy::admin_router())
         .merge(crate::registry_api::admin_router())
+        .route("/ui/sessions", delete(end_user_sessions))
         .route_layer(role_layer!(Role::Admin));
 
     Router::new()
@@ -544,6 +545,32 @@ fn secure_attr(state: &AppState) -> &'static str {
         "; Secure"
     } else {
         ""
+    }
+}
+
+#[derive(Deserialize)]
+struct UserQuery {
+    username: String,
+}
+
+/// `DELETE /ui/sessions?username=<audit name>` — signs one person out everywhere. It does not
+/// stop them signing in again; that is the allow-file, the group or the users file.
+async fn end_user_sessions(
+    State(state): State<AppState>,
+    axum::Extension(crate::auth::Actor(by)): axum::Extension<crate::auth::Actor>,
+    Query(q): Query<UserQuery>,
+) -> Response {
+    let ended = state.sessions.revoke_user(&q.username).await;
+    tracing::warn!(user = %q.username, actor = by.as_deref().unwrap_or("-"), ?ended, "ending sessions");
+    match ended {
+        Some(n) => Json(serde_json::json!({ "ended": n })).into_response(),
+        None => (
+            StatusCode::BAD_GATEWAY,
+            Json(ErrorResponse {
+                error: "the controller could not end the shared sessions; try again".into(),
+            }),
+        )
+            .into_response(),
     }
 }
 
@@ -1040,6 +1067,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn an_admin_can_end_every_session_of_one_person() {
+        let app = router(users_state());
+        let mut cookies = Vec::new();
+        for who in ["alice", "bob", "bob"] {
+            let resp = login_as(&app, who, &pw(who)).await;
+            cookies.push(cookie_header_from(&set_cookie_value(&resp)));
+        }
+        let resp = app
+            .clone()
+            .oneshot(
+                HttpRequest::delete("/ui/sessions?username=bob")
+                    .header(header::COOKIE, cookies[0].clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], br#"{"ended":2}"#);
+        let want = [
+            StatusCode::OK,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED,
+        ];
+        for (cookie, want) in cookies.into_iter().zip(want) {
+            let resp = app
+                .clone()
+                .oneshot(
+                    HttpRequest::get("/ui/session")
+                        .header(header::COOKIE, cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), want);
+        }
     }
 
     #[tokio::test]

@@ -96,7 +96,7 @@ users:
     - { email: ops@example.com }
 ```
 
-An entry is either `iss` plus `sub` (the safe key: it never changes for a person) or `email`, which only matches when the token says `email_verified: true`, because an address can be reassigned. The optional `role` can only lower the role the groups give, never raise it. Remove a line and send `SIGHUP` to the UI to lock a person out for new sign-ins; sessions that already exist end at their own expiry (restarting the UI ends all of them). The allow-file only applies to single sign-on; password logins (`--users-file`, `--ui-password-file`) are not checked against it. If several entries match one person, the lowest role wins.
+An entry is either `iss` plus `sub` (the safe key: it never changes for a person) or `email`, which only matches when the token says `email_verified: true`, because an address can be reassigned. The optional `role` can only lower the role the groups give, never raise it. Remove a line and send `SIGHUP` to the UI to lock a person out for new sign-ins; sessions that already exist keep running until you [end them](#remove-a-persons-access-now) or they expire. The allow-file only applies to single sign-on; password logins (`--users-file`, `--ui-password-file`) are not checked against it. If several entries match one person, the lowest role wins.
 
 ## Groups at the UserInfo endpoint
 
@@ -106,6 +106,21 @@ Some providers keep the groups (or the display name) out of the ID token and ser
 - Only claims the ID token lacks are taken over, and the token's own claims always win. `email` and `email_verified` come over only together, and only when the token has neither.
 - If the groups are missing from the token and UserInfo fails, answers something other than plain JSON (a signed JWT answer is not supported), or has no groups either, the sign-in is refused (`503`, or `403` when there is simply no mapped group). If only the display name was missing, a failing UserInfo costs nothing: the login goes through with the email or subject as the name.
 - The same URL rules and size and time limits apply as for the other provider calls. The access token is dropped when the callback ends and nothing from UserInfo is kept.
+
+## Remove a person's access now
+
+Removing someone from a group or the allow-file only stops new sign-ins. A session that is already open keeps its role until it expires (8 hours by default). To cut them off:
+
+1. Remove them from the group or the allow-file (and `SIGHUP` the UI), so they cannot sign in again. For a password account, edit the users file and restart every UI instance: the file is only read at start, password sessions stay on the instance that issued them, and the restart ends those, so you are done.
+2. As an admin, end their SSO sessions. Sessions are matched by the audit name, `sso:alice`, or `sso:corp:alice` with several providers. That is a display name and it can change at the provider, so search the log for `SSO sign-in` lines with the person's `subject` and end every name you find. In the browser console of a signed-in admin:
+
+    ```js
+    await (await fetch("/ui/sessions?username=sso:alice", { method: "DELETE" })).json();
+    ```
+
+    The answer is `{"ended": 2}`, the number of sessions ended. From a script, send the same `DELETE` with the session cookie of a password login.
+
+With `--session-store controller` this covers the SSO sessions of every UI instance, and takes effect within about 30 seconds on all of them, the one you called included. With the default store it covers only the instance that got the request, so call each instance directly, or restart them all. A `502` means the controller could not end the shared sessions: try again.
 
 ## Keep a way back in
 
@@ -124,7 +139,7 @@ By default an SSO session lives in the memory of the UI instance that signed you
 - New SSO sign-ins need every controller node to be up and on a current build: with one node down they answer `503`, and the log says the session store is unavailable. They also answer `503` when the store is full of sessions with a higher role than the new one.
 - Right after sign-in a request that lands on another instance can be told to sign in again, if that instance's controller node has not caught up yet; a reload fixes it.
 - `--max-sessions` also caps the controller's store: at the cap the oldest session of the lowest role goes first.
-- Password and users-file logins stay in the instance that issued them, so the break-glass login works with the controller down. Revoking every session of one person at once is not possible yet; end one by signing out, or let it expire.
+- Password and users-file logins stay in the instance that issued them, so the break-glass login works with the controller down. To end every session of one person, see [above](#remove-a-persons-access-now).
 
 ## Limits to know about
 

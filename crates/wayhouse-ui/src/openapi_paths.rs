@@ -42,6 +42,24 @@ async fn post_ui_login() {}
 async fn post_ui_logout() {}
 
 #[utoipa::path(
+    delete, path = "/ui/sessions", tag = "Session",
+    summary = "Sign one person out everywhere",
+    description = "Ends every session signed in under this audit name, for example `ada` or `sso:ada` (`sso:corp:ada` with several providers). With `--session-store controller` that covers the SSO sessions of every UI instance, within about 30 seconds; otherwise only the instance that got the request. The name is a display name that can change, so end every name the person signed in under (the `SSO sign-in` log lines carry the subject). It does not stop them signing in again: remove them from the group or allow-file first. For a password account, edit the users file and restart every UI instance.",
+    security(("session" = [])),
+    params(("username" = String, Query, description = "The audit name.", example = "sso:ada")),
+    responses(
+        (status = 200, description = "`{\"ended\": 2}`: how many sessions were ended.", body = String, content_type = "application/json"),
+        (status = 400, description = "No `username`.", body = String, content_type = "text/plain"),
+        (status = 401, description = "No valid session. Body: `unauthorized` (plain text).", body = String, content_type = "text/plain"),
+        (status = 403, description = "Not an admin, or a cross-site browser request.", body = String, content_type = "text/plain"),
+        (status = 502, description = "The controller could not end the shared sessions. Those held by this instance are ended.", body = crate::openapi::ErrorBody)
+    ),
+    extensions(("x-wayhouse-role" = json!("admin")))
+)]
+#[allow(dead_code)]
+async fn delete_ui_sessions() {}
+
+#[utoipa::path(
     get, path = "/ui/oidc/status", tag = "Session",
     summary = "Is single sign-on on",
     description = "Tells the login page which single sign-on buttons to offer (`providers`: `name`, `label` and the `login` path of each; empty unless `--oidc-issuer` or `--oidc-providers-file` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
@@ -2344,6 +2362,7 @@ async fn get_api_web_sync() {}
 #[openapi(paths(
     post_ui_login,
     post_ui_logout,
+    delete_ui_sessions,
     get_ui_oidc_status,
     get_ui_oidc_login,
     get_ui_oidc_callback,

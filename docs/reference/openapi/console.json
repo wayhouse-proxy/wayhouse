@@ -9569,6 +9569,86 @@
         "x-wayhouse-role": "viewer"
       }
     },
+    "/ui/sessions": {
+      "delete": {
+        "description": "Ends every session signed in under this audit name, for example `ada` or `sso:ada` (`sso:corp:ada` with several providers). With `--session-store controller` that covers the SSO sessions of every UI instance, within about 30 seconds; otherwise only the instance that got the request. The name is a display name that can change, so end every name the person signed in under (the `SSO sign-in` log lines carry the subject). It does not stop them signing in again: remove them from the group or allow-file first. For a password account, edit the users file and restart every UI instance.",
+        "operationId": "delete_ui_sessions",
+        "parameters": [
+          {
+            "description": "The audit name.",
+            "example": "sso:ada",
+            "in": "query",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "`{\"ended\": 2}`: how many sessions were ended."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No `username`."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No valid session. Body: `unauthorized` (plain text)."
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Not an admin, or a cross-site browser request."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The controller could not end the shared sessions. Those held by this instance are ended."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Sign one person out everywhere",
+        "tags": [
+          "Session"
+        ],
+        "x-wayhouse-role": "admin"
+      }
+    },
     "/ws/fleet": {
       "get": {
         "description": "Upgrades to a WebSocket that carries the live fleet view: the first text message is the current view and another follows each update the aggregator reports. Each message is a JSON array of the objects the aggregator's `GET /fleet/subscribe` sends (see the [Aggregator API](/reference/aggregator-api/)). All sockets share one subscription, so the aggregator sees a single subscriber. The socket closes with code 1008 when its session ends (sign-out, idle timeout, maximum age or eviction); the session is re-checked every 30 seconds and before each message. With no aggregator configured the console sends the text `no aggregator configured` and closes. At most 256 sockets are open at once; another upgrade gets `503`. Over HTTP/2 the browser opens the socket as an extended `CONNECT`. A cross-site upgrade is refused with `403`.",
