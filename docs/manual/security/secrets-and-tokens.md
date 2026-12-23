@@ -21,19 +21,23 @@ A trailing newline in a file is dropped. An empty secret is an **error**, never 
 
 The programs read their token and password files again every 60 seconds (`WAYHOUSE_SECRET_REFRESH_SEC` sets a shorter interval). The OIDC client secret of `wayhouse-ui` is the exception: it is read once, at start. An environment variable is always read once, and so is a path that is not a regular file, such as a pipe. systemd does not change a credential while the service runs, so a credential loaded with `LoadCredential=` still needs a restart. Keys, certificates and one-time values such as `--ha-join-proof-file` are not tokens, and this section is not about them.
 
-A new value takes over after two reads in a row agree. For five more intervals the program still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. `wayhouse-certsync` is the exception: the controller issues its token, so it sends a new one at once. `wayhouse-agent` tries the old value first and sends the new one when the old is refused, because re-enrolling an origin ends its old token at once. Everyone who shares a token therefore has to get the new one within five intervals. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
+A new value takes over after two reads in a row agree. For five more intervals the program still sends the old value, and for ten it still accepts it, so that the programs sharing a token need not change at the same moment. `wayhouse-certsync` is the exception: the controller issues its token, so it sends a new one at once. `wayhouse-agent` tries the old value first and sends the new one when the old is refused, because re-enrolling an origin ends its old token at once. Everyone who shares a token therefore has to get the new one within four intervals: a program needs two reads, so one can be a whole interval later than another to take a value they got at the same time. The windows are counted in intervals, so give every program that shares a token the same `WAYHOUSE_SECRET_REFRESH_SEC`; one with a shorter interval drops the old value while the others still send it. Wait ten intervals before you change the same token again: a second change drops the oldest value at once.
 
 The login password of `wayhouse-ui` (`--ui-password-file`) has no such window: once the new one is taken over, the old one is refused. Sessions that are already open stay until they expire or the UI restarts.
 
 A proxy takes a new `settings.admin.auth_token` on a reload and accepts the old one for 600 seconds.
 
-An enrolled node is given the newest value the controller holds. The controller's admin, proxy, agent and UI tokens must still differ after a change, or the change is refused. HA replicas must all get a new `--auth-token` or `--ha-token` within five intervals of each other.
+An enrolled node is given the newest value the controller holds. The controller's admin, proxy, agent and UI tokens must still differ after a change, or the change is refused. HA replicas must all get a new `--auth-token` or `--ha-token` within four intervals of each other. Do not enroll a controller or an aggregator until five intervals after the last program took a new token: a new node gets only the new value, and the others may still send the old one.
 
-A file that is empty, missing or too short leaves the last good value in place. It is logged, and counted in `wayhouse_secret_refresh_failures_total`.
+A file that is empty or missing leaves the last good value in place, and so does a value that is too short for a token the program checks. A token the program only sends, such as `--controller-token-file` on a proxy, has no length check: a truncated value is taken. A failed read is logged, and counted in `wayhouse_secret_refresh_failures_total` (`wayhouse-agent` and `wayhouse-certsync` serve no metrics, so they only log it).
 
-To revoke a leaked token at once, change it and restart: a restarted program accepts only the new value. With several HA replicas, restart them all together.
+To revoke a leaked token at once, change it and restart every program that holds it, both those that accept it and those that send it. A restarted program accepts only the new value, and a program that was not restarted keeps sending the old one, and is refused, for up to seven intervals. With several HA replicas, restart them all together.
+
+A leaked **admin** token needs two more steps, because what was made with it outlives it. Revoke open enrollment codes, and any spent code you do not recognise, which also revokes the token it produced (see [Revoke a code](../operate/enroll-a-node.md#revoke-a-code-and-sign-a-mint)). Then check the origins on `/tunnel` and remove those you do not know. If an unknown aggregator code was redeemed, change the ingest token too.
 
 A stream that is already open, such as `/config/subscribe`, was checked when it began. It keeps running after its token is revoked, until the controller restarts.
+
+A controller that became a child through `POST /admin/adopt` keeps the parent token it was given then. After the parent's token changes, restart it with `--role slave`, `--parent-url` and `--parent-token-file`, or it stops getting updates once its stream drops.
 
 For an ordinary change, do not restart replicas one by one until five intervals after the last one took the new token: a restarted replica refuses the old value, which the others still send until then.
 
@@ -58,6 +62,50 @@ wayhouse-aggregator --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token
 The login itself cannot come from Vault. Give each of `vault-token`, `vault-role-id` and `vault-secret-id` the same way as any secret: a file named by `WAYHOUSE_VAULT_TOKEN_FILE`, `WAYHOUSE_VAULT_ROLE_ID_FILE` or `WAYHOUSE_VAULT_SECRET_ID_FILE`, a systemd credential of that name, or the variable itself: `WAYHOUSE_VAULT_TOKEN`, `WAYHOUSE_VAULT_ROLE_ID` or `WAYHOUSE_VAULT_SECRET_ID`. `wayhouse-control` accepts the `WAYHOUSE_VAULT_` variables, although it refuses other tokens from the environment. A token file is read again each time, so an agent can renew it. wayhouse does not renew tokens itself. systemd does not change a credential while the service runs, so give a token that expires as a normal file with `WAYHOUSE_VAULT_TOKEN_FILE`, or updates stop when it does (the program keeps the last values and logs a warning).
 
 With AppRole the process logs in once for all its references, and again when the login runs out, so the SecretID must allow repeated logins: a single-use one works only until the first login expires. If a read is still refused after a new login, for example because the policy does not allow it, the next login for that reason waits 10 minutes.
+
+### Set up Vault for one program
+
+This gives the aggregator its two tokens from Vault. The commands were checked with Vault 2.2.3; OpenBao has the same ones as `bao`, which we have not run. You need a Vault login that may create engines, policies and roles.
+
+```sh
+vault secrets enable -path=kv kv-v2
+vault kv put kv/wayhouse/aggregator \
+  auth_token="$(openssl rand -hex 32)" ingest_token="$(openssl rand -hex 32)"
+
+echo 'path "kv/data/wayhouse/aggregator" { capabilities = ["read"] }' |
+  vault policy write wayhouse-aggregator -
+
+vault auth enable approle
+vault write auth/approle/role/wayhouse-aggregator \
+  token_policies=wayhouse-aggregator token_ttl=1h token_max_ttl=4h
+
+umask 077
+vault read -field=role_id auth/approle/role/wayhouse-aggregator/role-id > role-id
+vault write -f -field=secret_id auth/approle/role/wayhouse-aggregator/secret-id > secret-id
+```
+
+The policy path has `data/` after the mount, although the reference does not. Then start the program with the two files:
+
+```sh
+export WAYHOUSE_VAULT_ADDR=https://vault.example:8200
+export WAYHOUSE_VAULT_ROLE_ID_FILE=$PWD/role-id
+export WAYHOUSE_VAULT_SECRET_ID_FILE=$PWD/secret-id
+wayhouse-aggregator \
+  --auth-token-file 'vault://kv/wayhouse/aggregator#auth_token' \
+  --ingest-token-file 'vault://kv/wayhouse/aggregator#ingest_token'
+```
+
+Give each program its own role and policy, so that it can read only what it uses.
+
+### Change a token that lives in Vault
+
+Change one field with `vault kv patch`, which keeps the others:
+
+```sh
+vault kv patch kv/wayhouse/aggregator auth_token="$(openssl rand -hex 32)"
+```
+
+Every program that reads the field takes the new value within two intervals, and the windows under [Change a token without a restart](#change-a-token-without-a-restart) apply. Programs that share a token should read the same field. If each has its own copy, change all copies within four intervals.
 
 A reference is followed like a file: a new version of the secret takes over as described above. If the server cannot be reached at start, the program does not start. Later, it keeps the last value. The server must speak TLS 1.3, and redirects are not followed, so point the address at a server that forwards to the active node (the default).
 
@@ -111,7 +159,7 @@ The sealed form that proxies fetch is not reachable through the UI.
 
 ## Keep secrets in an external store
 
-wayhouse does not talk to Vault or another secret store itself. It does not need to: every secret it takes is a file, a systemd credential or an environment variable, so a tool that fetches from your store can hand it over. The store's own login stays with that tool, not with wayhouse.
+Apart from [Vault and OpenBao](#read-a-token-from-vault-or-openbao), wayhouse does not talk to a secret store itself. It does not need to: every secret it takes is a file, a systemd credential or an environment variable, so a tool that fetches from your store can hand it over. The store's own login then stays with that tool, not with wayhouse.
 
 Two things hold for every tool below:
 

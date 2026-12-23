@@ -137,7 +137,8 @@
   a minute.
 - `wayhouse_secret_refresh_failures_total{name}` (counter) — a token file could not be read,
   or held a value that would be refused at start, so the last good value stays in use. Emitted by
-  the aggregator; the name lives in `wayhouse_http::live_secret`.
+  the controller, aggregator, proxy, UI and web-sync (the agent and certsync serve no metrics and
+  only log it); the name lives in `wayhouse_http::live_secret`.
 - `wayhouse_protocol_mismatch_total{route_group="controller"|"aggregator"|"raft"|"proxy"}`
   (counter, #185) — component requests refused with `426` because the caller's
   `X-Wayhouse-Protocol` major differs, is not `<major>.<minor>`, or (on component
