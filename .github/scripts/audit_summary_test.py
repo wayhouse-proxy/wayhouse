@@ -87,12 +87,13 @@ class Summary(unittest.TestCase):
         rc, out = run({"root": report([VULN], unmaintained=[UNMAINTAINED]), "x": report()},
                       "--annotations", not_audited=["crates/wayhouse-config/fuzz/Cargo.lock"])
         self.assertEqual(rc, 0)
-        lines = [l for l in out.splitlines() if l.startswith("::warning")]
-        self.assertEqual(len(lines), 2, out)
+        lines = [l for l in out.splitlines() if l.startswith("::error")]
+        self.assertEqual(len(lines), 3, out)
         self.assertTrue(any("Cargo.lock" in l and "1 vulnerab" in l for l in lines), out)
+        self.assertTrue(any("RUSTSEC-2026-0001" in l for l in lines), out)
 
     def test_no_annotations_when_clean(self):
-        rc, out = run({"root": report(unmaintained=[UNMAINTAINED])}, "--annotations")
+        rc, out = run({"root": report(yanked=[YANKED])}, "--annotations")
         self.assertEqual((rc, out.strip()), (0, ""))
 
 

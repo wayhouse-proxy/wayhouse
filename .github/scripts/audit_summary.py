@@ -4,10 +4,11 @@
     audit_summary.py <report-dir> >> "$GITHUB_STEP_SUMMARY"   # Markdown
     audit_summary.py --annotations <report-dir>                # ::warning lines
 
-Informational: reporting never fails a job. A missing or malformed report
-becomes a note, and the exit code is always 0. Vulnerabilities get a table and
-an annotation; warnings (unmaintained, unsound, yanked) only a list. Tested by
-audit_summary_test.py.
+Reporting only: cargo_audit.sh's exit code is what fails the job. A missing or
+malformed report becomes a note, and the exit code here is always 0.
+Vulnerabilities get a table and an error annotation; unmaintained and unsound
+advisories get an error annotation too (they also fail the job); yanked crates
+are only listed. Tested by audit_summary_test.py.
 """
 import argparse
 import glob
@@ -58,7 +59,7 @@ def warnings(report):
 
 
 def markdown(reports, notes, missing):
-    out = ["### cargo audit (informational)", ""]
+    out = ["### cargo audit", ""]
     if reports:
         out += ["Audited: " + ", ".join(f"`{esc(n)}`" for n in reports) + ".", ""]
     rows = [(name, v) for name, rep in reports.items() for v in vulns(rep)]
@@ -92,13 +93,18 @@ def markdown(reports, notes, missing):
 
 
 def annotations(reports, missing):
-    lines = [f"::warning title=cargo audit: {m}::cargo audit failed on {m}; see the step log"
+    lines = [f"::error title=cargo audit: {m}::cargo audit failed on {m}; see the step log"
              for m in missing]
     for name, rep in reports.items():
         n = len(vulns(rep))
         if n:
-            lines.append(f"::warning title=cargo audit: {name}::{n} vulnerabilit"
+            lines.append(f"::error title=cargo audit: {name}::{n} vulnerabilit"
                          f"{'y' if n == 1 else 'ies'} in {name}; see the run summary")
+        for kind, w in warnings(rep):
+            if kind != "yanked":
+                adv = w.get("advisory") or {}
+                lines.append(f"::error title=cargo audit: {name}::{kind} advisory "
+                             f"{adv.get('id', '?')} in {name}; see the run summary")
     return lines
 
 

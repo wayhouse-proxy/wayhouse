@@ -836,9 +836,11 @@ jobs:
   # - docs: Markdown formatting (Prettier, version pinned in the Makefile) and relative links.
   # - audit: RustSec advisories for every Cargo.lock in the repo (cargo audit): the check
   #   Trivy can't do for crates (it sees GHSA only). No build, just the lockfiles
-  #   and the advisory DB. Informational (owner's call): it never fails the run; findings show
-  #   as a table on the run's summary page and as warning annotations, and the
-  #   JSON is in the cargo-audit artifact. Accepted advisories:
+  #   and the advisory DB. It fails the run on any advisory that is not accepted
+  #   (vulnerability, unmaintained, unsound), so a newly published one turns PRs red
+  #   until the crate is updated or the ID is accepted. Findings show as a table on the
+  #   run's summary page and as error annotations, and the JSON is in the
+  #   cargo-audit artifact. Accepted advisories:
   #   .cargo/audit.toml ([advisories] ignore = [...], each with a reason). Licenses,
   #   registries and git sources (.cargo/deny.toml) do fail the run.
   checks:
@@ -895,12 +897,12 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           tool: cargo-audit@0.22.2,cargo-deny@0.20.2
-      - name: cargo audit (informational)
+      - name: cargo audit
         if: needs.changes.outputs.code == 'true'
-        continue-on-error: true
         run: sh .github/scripts/cargo_audit.sh target/cargo-audit
       - name: cargo deny (licenses, sources, bans)
-        if: needs.changes.outputs.code == 'true'
+        # Also after a failed audit, so one run reports both.
+        if: "!cancelled() && needs.changes.outputs.code == 'true'"
         run: cargo deny --config .cargo/deny.toml check licenses sources bans
       - name: cargo audit report
         if: always() && needs.changes.outputs.code == 'true'

@@ -19,7 +19,7 @@ PR and never tags. `release.yml` publishes eight images (amd64 + arm64) to GHCR,
 if the tag equals the workspace version, CI is green on main, and the whole set built and
 passed the compose smoke test.
 
-Every CI job blocks except `trivy` and the audit step of `checks` (informational). The repository is public,
+Every CI job blocks except `trivy` (informational). The repository is public,
 so hosted Actions minutes are free; the cost is wall time and queue waits.
 
 ### Not done / not verified (all tracked in issues)
@@ -178,8 +178,9 @@ dependency and needs no `wasm32` target (only the sniffers repo does).
 - `trivy` runs the official `aquasec/trivy` image pinned by digest (not `trivy-action`,
   whose tags were hijacked in 2026-03) and `cosign verify`s it each run. Release binaries are
   built with `cargo auditable build` (0.7.7 in CI and the Dockerfile; bump together).
-- `make audit` runs `cargo audit` over both lockfiles. New advisories arrive on a schedule
-  you do not control and are fixed by lockfile bumps.
+- `make audit` runs `cargo audit` over both lockfiles, and CI fails on the same findings.
+  A newly published advisory turns unrelated PRs red: bump the lockfile, or accept the ID in
+  `.cargo/audit.toml` with a reason and a way out.
 - Workspace lints: curated `[workspace.lints.clippy]` in the root `Cargo.toml`; every crate
   opts in.
 - `Cargo.toml` declares `MIT OR Apache-2.0` with both license files. No explicit owner
