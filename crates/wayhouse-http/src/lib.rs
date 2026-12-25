@@ -244,9 +244,16 @@ pub fn builder() -> ClientBuilder {
     base_builder().use_preconfigured_tls(config)
 }
 
-/// The drop-in for `reqwest::Client::new()`.
+/// How long [`client`] tries to open a connection.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The drop-in for `reqwest::Client::new()`. A peer that takes the connection and then goes
+/// silent fails the request after [`sse::IDLE_TIMEOUT`]; an answer that keeps coming, such as
+/// an event stream with keep-alives, has no limit.
 pub fn client() -> Client {
     builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(sse::IDLE_TIMEOUT)
         .build()
         .expect("the extra roots were validated by init_ca_file, so the client builds")
 }
@@ -381,5 +388,22 @@ mod read_capped_tests {
             read_capped(resp, 1000).await,
             Err(ReadCappedError::TooLarge { max: 1000 })
         ));
+    }
+}
+
+#[cfg(test)]
+mod client_timeout_tests {
+    use std::time::Duration;
+
+    /// A controller that takes the connection and then says nothing (hung, or a load balancer
+    /// in front of a dead one) must end the request, or the caller's loop never runs again.
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_accepts_and_never_answers_ends_the_request() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", silent.local_addr().unwrap());
+        let sent = tokio::time::timeout(Duration::from_secs(3600), super::client().get(url).send())
+            .await
+            .expect("the request hung for an hour");
+        assert!(sent.unwrap_err().is_timeout());
     }
 }
