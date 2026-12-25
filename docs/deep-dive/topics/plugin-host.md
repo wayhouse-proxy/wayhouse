@@ -39,7 +39,7 @@ Compilation itself runs on a **bounded pool off the caller's thread**: a fixed n
 
 ### During a call: a fresh sandbox
 
-**Every call gets a fresh store and instance.** Nothing survives in guest memory between calls, so a module cannot carry a corrupted state or a leaked secret from one call to the next. The defaults limit a call to **5 seconds** by epoch interruption (so between half and the whole of it, as for sniffers), **64 MiB** of memory and 10,000 table elements. A call may keep 64 log lines, each cut at 1,024 bytes, with the rest counted as dropped, and make 256 state writes. State keys are at most 256 bytes and a plugin holds at most 1,024 of them, because the byte cap alone lets tiny keys pile up and inflates the per call clone of the state and every snapshot.
+**Every call gets a fresh store and instance.** Nothing survives in guest memory between calls, so a module cannot carry a corrupted state or a leaked secret from one call to the next. For the same reason the host calls `init` with the install's config in every instance before the entry point, and drops what that run of `init` logged, wrote or published. The defaults limit a call to **5 seconds** by epoch interruption (so between half and the whole of it, as for sniffers), **64 MiB** of memory and 10,000 table elements. A call may keep 64 log lines, each cut at 1,024 bytes, with the rest counted as dropped, and make 256 state writes. State keys are at most 256 bytes and a plugin holds at most 1,024 of them, because the byte cap alone lets tiny keys pile up and inflates the per call clone of the state and every snapshot.
 
 ### After a call: effects as a value
 

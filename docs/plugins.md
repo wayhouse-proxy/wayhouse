@@ -42,6 +42,12 @@ least 10 and at most 604800 (one week).
 Exports: `memory`, `alloc(i32) -> i32`, `init(config_ptr, config_len)`, and `on_timer()` when
 declared. The only imports allowed are these, in the `wayhouse` namespace:
 
+Every call runs in a new instance with empty memory, so the host calls `init` with the install's
+config first, then the entry point (`on_timer`, `on_webhook`, `on_acme_dns` or `on_event`).
+`init` should only read its config: what it logs, writes to state or publishes before an entry
+point is dropped (those of the `init` run at load are kept), and its time counts against the
+call's time limit.
+
 | Import                                           | Capability | Behaviour                                                                                                                        |
 | ------------------------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `log(level, ptr, len)`                           | `log`      | levels 0 error, 1 warn, 2 info, else debug; lines over 1024 bytes are cut; lines past the per-call limit are dropped and counted |
