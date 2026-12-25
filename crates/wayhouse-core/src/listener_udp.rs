@@ -212,9 +212,9 @@ pub async fn run_udp_listener(
     // keeps pumping existing sessions until they idle out, then returns. The
     // grace period is enforced by the caller aborting the task.
     let mut draining = false;
-    // Set once the socket has left the `SO_REUSEPORT` hash (or the hand-off
-    // channel closed), so the branch below fires at most once.
-    let mut handed_off = false;
+    // Set once the hand-off channel closed. A hand-off for other addresses leaves the
+    // branch below armed: a later reload can still take this worker's port over.
+    let mut handoff_closed = false;
 
     loop {
         if draining && sessions.is_empty() && pending.is_empty() {
@@ -231,8 +231,8 @@ pub async fn run_udp_listener(
                     );
                 }
             }
-            changed = handoff.changed(), if !handed_off => {
-                handed_off = true;
+            changed = handoff.changed(), if !handoff_closed => {
+                handoff_closed = changed.is_err();
                 let successor = handoff.borrow_and_update().clone();
                 let takes_over = changed.is_ok()
                     && successor.is_some_and(|binds| {

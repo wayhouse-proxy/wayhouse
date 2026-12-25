@@ -8,9 +8,9 @@
 //!
 //! - name present, [`ListenerConfig`] unchanged → keep running;
 //! - name present, config changed → bind a new group, then stop the old one
-//!   (a UDP worker whose port the new group takes over closes its socket at
-//!   once, so every flow reaches the new group, which opens fresh sessions, #186;
-//!   a UDP group of a removed listener, or on a port nobody takes over, keeps
+//!   (a UDP worker whose port any new group takes over, under the same name or
+//!   another, closes its socket at once, so every flow reaches the new group,
+//!   which opens fresh sessions, #186; a UDP worker on a port nobody takes over keeps
 //!   draining its sessions in the background, see `ListenerManager::retired`;
 //!   the reload does not wait for it);
 //! - name only in the new config → bind and spawn;
@@ -23,17 +23,18 @@
 //! differs), a new one is simply not started. Every bind address is first
 //! probed for exclusivity ([`crate::net::probe_exclusive_tcp`]) because the
 //! workers' `SO_REUSEPORT` would otherwise let a second process share the port
-//! unnoticed; addresses overlapping one this manager's own groups already hold
-//! are exempt (a rebind of the same or a wildcard/specific address, or two
-//! listeners swapping ports). The probe is not atomic with the later bind, so
-//! two instances starting at the very same moment can both pass it.
+//! unnoticed; addresses overlapping one held by a group of this manager that is on
+//! its way out are exempt (a rebind of the same or a wildcard/specific address, two
+//! listeners swapping ports, or a UDP group still draining). The probe is not
+//! atomic with the later bind, so two instances starting at the very same moment can
+//! both pass it.
 //!
 //! Pool / route *contents* are still read live from the `ArcSwap<Snapshot>` by
 //! the running tasks — only listener identity (bind, protocol, routes, …)
 //! forces a respawn. The groups map is a plain `Mutex` that is never held across
 //! an `.await` (stopped groups are moved out first, then awaited).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -76,12 +77,15 @@ pub struct Reconciled {
 }
 
 /// True if binding `a` would collide with a socket bound to `b`: same port and
-/// the same IP, or either side a wildcard of the same family (`0.0.0.0:80`
-/// versus `127.0.0.1:80`).
+/// the same IP, or either side a wildcard that covers the other (`0.0.0.0:80`
+/// versus `127.0.0.1:80`). `[::]` covers IPv4 too: its sockets are dual-stack.
 pub(crate) fn overlaps(a: SocketAddr, b: SocketAddr) -> bool {
-    a.port() == b.port()
-        && (a.ip() == b.ip()
-            || (a.is_ipv4() == b.is_ipv4() && (a.ip().is_unspecified() || b.ip().is_unspecified())))
+    a.port() == b.port() && (a.ip() == b.ip() || covers(a.ip(), b.ip()) || covers(b.ip(), a.ip()))
+}
+
+/// True if `wildcard` is one and takes traffic for `ip`.
+fn covers(wildcard: std::net::IpAddr, ip: std::net::IpAddr) -> bool {
+    wildcard.is_unspecified() && (wildcard.is_ipv6() || ip.is_ipv4())
 }
 
 /// One bound socket per (bind address × worker), ready to hand to an accept task.
@@ -107,10 +111,10 @@ struct Group {
     id: u64,
     cfg: ListenerConfig,
     stop: watch::Sender<bool>,
-    /// UDP only: the addresses a replacement group now binds. A worker whose own
+    /// UDP only: the addresses the latest new groups bind. A worker whose own
     /// address overlaps one closes its socket and ends its sessions (see
-    /// `listener_udp::run_udp_listener`). Never set on shutdown or when the
-    /// listener is removed, where nothing takes over its flows.
+    /// `listener_udp::run_udp_listener`). Never set on shutdown, where nothing
+    /// takes over its flows.
     handoff: watch::Sender<Option<Handoff>>,
     /// Survives a respawn of the same listener (see `spawn_group`).
     src_limiter: Arc<SourceLimiter>,
@@ -214,8 +218,12 @@ impl ListenerManager {
     fn bind_group(
         &self,
         cfg: &ListenerConfig,
-        held: &HashSet<SocketAddr>,
+        held: &[(Protocol, SocketAddr)],
     ) -> Result<Bound, BindError> {
+        let held = |bind| {
+            held.iter()
+                .any(|(p, h)| *p == cfg.protocol && overlaps(*h, bind))
+        };
         let fail = |bind, source| BindError {
             listener: cfg.name.clone(),
             bind,
@@ -225,7 +233,7 @@ impl ListenerManager {
         for bind in cfg.binds() {
             // A port-range bind (F1.4) is one real socket set per port.
             let udp_mode = crate::listener_udp::udp_mode(cfg);
-            if !held.iter().any(|h| overlaps(*h, bind)) {
+            if !held(bind) {
                 match cfg.protocol {
                     Protocol::Tcp => {
                         crate::net::probe_exclusive_tcp(bind, cfg.freebind, cfg.transparent)
@@ -252,11 +260,6 @@ impl ListenerManager {
             cfg: cfg.clone(),
             sockets,
         })
-    }
-
-    /// Addresses currently held by running groups.
-    fn held(groups: &HashMap<String, Group>) -> HashSet<SocketAddr> {
-        groups.values().flat_map(|g| g.cfg.binds()).collect()
     }
 
     fn spawn_group(&self, bound: Bound, previous: Option<Arc<SourceLimiter>>) -> Group {
@@ -365,7 +368,7 @@ impl ListenerManager {
         let bound = snap
             .listeners
             .iter()
-            .map(|lc| self.bind_group(lc, &HashSet::new()))
+            .map(|lc| self.bind_group(lc, &[]))
             .collect::<Result<Vec<_>, _>>()?;
         for b in bound {
             groups.insert(b.cfg.name.clone(), self.spawn_group(b, None));
@@ -378,7 +381,7 @@ impl ListenerManager {
     /// [`Reconciled::failed`] and leaves its previous group, if any, running.
     pub async fn reconcile(&self, snap: &Snapshot) -> Reconciled {
         // Phase 1 (lock held, no await): bind, then swap groups.
-        let (stopped, failed): (Vec<(Group, Option<Handoff>)>, Vec<BindError>) = {
+        let (stopped, udp_binds, failed): (Vec<Group>, Handoff, Vec<BindError>) = {
             let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
             let wanted: HashMap<&str, &ListenerConfig> = snap
                 .listeners
@@ -386,7 +389,24 @@ impl ListenerManager {
                 .map(|l| (l.name.as_str(), l))
                 .collect();
 
-            let held = Self::held(&groups);
+            let unchanged = |g: &Group| wanted.get(g.cfg.name.as_str()) == Some(&&g.cfg);
+            let binds = |g: &Group| {
+                let protocol = g.cfg.protocol;
+                g.cfg
+                    .binds()
+                    .map(move |b| (protocol, b))
+                    .collect::<Vec<_>>()
+            };
+            // What our own outgoing groups hold, so the probe does not trip over it.
+            let mut held: Vec<(Protocol, SocketAddr)> = groups
+                .values()
+                .filter(|g| !unchanged(g))
+                .flat_map(binds)
+                .collect();
+            {
+                let retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
+                held.extend(retired.iter().filter(|g| !g.finished()).flat_map(binds));
+            }
             let mut failed = Vec::new();
             let mut new_groups = Vec::new();
             for lc in &snap.listeners {
@@ -414,18 +434,13 @@ impl ListenerManager {
                 })
                 .cloned()
                 .collect();
-            // A stopped group is replaced when a new group of the same name
-            // takes over; its draining workers then leave the reuseport hash.
-            let stopped: Vec<(Group, Option<Handoff>)> = stale
+            let stopped: Vec<Group> = stale.iter().filter_map(|n| groups.remove(n)).collect();
+            // Every UDP port a new group takes, whatever listener had it before: old
+            // workers on it must leave the reuseport hash.
+            let udp_binds: Handoff = new_groups
                 .iter()
-                .filter_map(|n| groups.remove(n))
-                .map(|g| {
-                    let successor = new_groups
-                        .iter()
-                        .find(|b| b.cfg.name == g.cfg.name)
-                        .map(|b| b.cfg.binds().collect::<Vec<_>>().into());
-                    (g, successor)
-                })
+                .filter(|b| b.cfg.protocol == Protocol::Udp)
+                .flat_map(|b| b.cfg.binds())
                 .collect();
             for b in new_groups {
                 tracing::info!(
@@ -434,11 +449,11 @@ impl ListenerManager {
                 );
                 let previous = stopped
                     .iter()
-                    .find(|(g, _)| g.cfg.name == b.cfg.name)
-                    .map(|(g, _)| g.src_limiter.clone());
+                    .find(|g| g.cfg.name == b.cfg.name)
+                    .map(|g| g.src_limiter.clone());
                 groups.insert(b.cfg.name.clone(), self.spawn_group(b, previous));
             }
-            (stopped, failed)
+            (stopped, udp_binds, failed)
         };
 
         // Phase 2: stop the old groups. Signal every one before awaiting any,
@@ -446,22 +461,25 @@ impl ListenerManager {
         // reload (or a cancelled reload future) still finds, signals and joins
         // them instead of losing them with a local.
         let n_stopped = stopped.len();
-        let mut waiting = Vec::with_capacity(n_stopped);
+        let mut waiting: Vec<(u64, Protocol)>;
         {
             let mut retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
             retired.retain(|r| !r.finished());
-            for (g, successor) in stopped {
+            for g in stopped {
                 tracing::info!(listener = %g.cfg.name, bind = %g.cfg.bind, "stopping listener");
                 g.signal();
-                if let Some(binds) = &successor {
-                    g.hand_off(binds.clone());
-                }
-                waiting.push((g.id, g.cfg.protocol, successor));
                 retired.push(g);
             }
+            // Also the groups an earlier reload left draining.
+            if !udp_binds.is_empty() {
+                for g in retired.iter() {
+                    g.hand_off(udp_binds.clone());
+                }
+            }
+            waiting = retired.iter().map(|g| (g.id, g.cfg.protocol)).collect();
         }
-        // A TCP accept task returns at once, so wait for it. A UDP worker the
-        // successor takes over closes its socket at once; wait briefly so the
+        // A TCP accept task returns at once, so wait for it. A UDP worker whose port a
+        // new group takes over closes its socket at once; wait briefly so the
         // next datagram of a new flow cannot still hash to a socket that is
         // about to go. Other UDP workers keep serving their live sessions until
         // they idle out and stay in `retired`, so a chatty client cannot hold
@@ -470,17 +488,16 @@ impl ListenerManager {
         loop {
             {
                 let mut retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
-                waiting.retain(|(id, protocol, successor)| {
+                waiting.retain(|(id, protocol)| {
                     // Gone from `retired`: `stop_all` took it.
                     let Some(g) = retired.iter().find(|r| r.id == *id) else {
                         return false;
                     };
-                    match (protocol, successor) {
-                        (Protocol::Tcp, _) => !g.finished(),
-                        (Protocol::Udp, Some(binds)) => {
-                            ticks < HANDOFF_POLLS && !g.overlapping_finished(binds)
+                    match protocol {
+                        Protocol::Tcp => !g.finished(),
+                        Protocol::Udp => {
+                            ticks < HANDOFF_POLLS && !g.overlapping_finished(&udp_binds)
                         }
-                        (Protocol::Udp, None) => false,
                     }
                 });
                 retired.retain(|r| !r.finished());
@@ -556,6 +573,10 @@ mod tests {
         assert!(overlaps(a("127.0.0.1:80"), a("0.0.0.0:80")));
         assert!(!overlaps(a("127.0.0.1:80"), a("127.0.0.1:81")));
         assert!(!overlaps(a("127.0.0.1:80"), a("127.0.0.2:80")));
-        assert!(!overlaps(a("[::]:80"), a("127.0.0.1:80")));
+        // `[::]` is dual-stack, `0.0.0.0` is IPv4 only.
+        assert!(overlaps(a("[::]:80"), a("127.0.0.1:80")));
+        assert!(overlaps(a("0.0.0.0:80"), a("[::]:80")));
+        assert!(overlaps(a("[::]:80"), a("[::1]:80")));
+        assert!(!overlaps(a("0.0.0.0:80"), a("[::1]:80")));
     }
 }
