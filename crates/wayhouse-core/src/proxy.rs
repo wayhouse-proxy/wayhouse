@@ -66,9 +66,9 @@ pub async fn handle_tcp(
                 s
             }
             Err(e) => {
-                // Running out of fds or ports is ours, not the backend's.
+                // A local shortage or a source we cannot bind is ours, not the backend's.
                 let local = matches!(&e, ProxyError::Connect { source, .. }
-                    if crate::util::is_local_resource_error(source));
+                    if crate::util::is_proxy_side_error(source, transparent_source.is_some()));
                 if !local {
                     guard.observe(false);
                 }

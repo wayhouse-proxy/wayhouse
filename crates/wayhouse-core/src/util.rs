@@ -31,6 +31,21 @@ pub fn is_local_resource_error(e: &std::io::Error) -> bool {
     )
 }
 
+/// Whether a failed connect or first send of a client's session is this proxy's (or the
+/// client's) doing, so it must not count against the backend. On top of
+/// [`is_local_resource_error`]: a datagram too long to send on, and a source address already
+/// in use. With a transparent source (`transparent`) also a client port the proxy may not
+/// bind, because the client picks that port.
+pub fn is_proxy_side_error(e: &std::io::Error, transparent: bool) -> bool {
+    use nix::errno::Errno;
+    is_local_resource_error(e)
+        || match e.raw_os_error().map(Errno::from_raw) {
+            Some(Errno::EMSGSIZE | Errno::EADDRINUSE) => true,
+            Some(Errno::EACCES) => transparent,
+            _ => false,
+        }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,5 +77,21 @@ mod tests {
             &std::io::Error::from_raw_os_error(111)
         )); // ECONNREFUSED
         assert!(!is_local_resource_error(&std::io::Error::other("x")));
+    }
+
+    #[test]
+    fn what_a_client_can_cause_is_not_blamed_on_the_backend() {
+        let side = |code, transparent| {
+            is_proxy_side_error(&std::io::Error::from_raw_os_error(code), transparent)
+        };
+        // EMFILE, EMSGSIZE, EADDRINUSE
+        for code in [24, 90, 98] {
+            assert!(side(code, false), "{code}");
+        }
+        // EACCES: a privileged client port in transparent mode, a firewall otherwise.
+        assert!(side(13, true));
+        assert!(!side(13, false));
+        // ECONNREFUSED
+        assert!(!side(111, true));
     }
 }
