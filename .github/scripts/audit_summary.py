@@ -2,12 +2,12 @@
 """Render cargo audit JSON reports (cargo_audit.sh) for the CI run page.
 
     audit_summary.py <report-dir> >> "$GITHUB_STEP_SUMMARY"   # Markdown
-    audit_summary.py --annotations <report-dir>                # ::warning lines
+    audit_summary.py --annotations <report-dir>                # ::error lines
 
-Informational: reporting never fails a job. A missing or malformed report
-becomes a note, and the exit code is always 0. Vulnerabilities get a table and
-an annotation; warnings (unmaintained, unsound, yanked) only a list. Tested by
-audit_summary_test.py.
+Reporting only: the cargo_audit.sh step is what fails the job. A missing or
+malformed report becomes a note, and the exit code is always 0. Vulnerabilities
+get a table, warnings (unmaintained, unsound, yanked) a list, and each lockfile
+with either an annotation. Tested by audit_summary_test.py.
 """
 import argparse
 import glob
@@ -58,7 +58,7 @@ def warnings(report):
 
 
 def markdown(reports, notes, missing):
-    out = ["### cargo audit (informational)", ""]
+    out = ["### cargo audit", ""]
     if reports:
         out += ["Audited: " + ", ".join(f"`{esc(n)}`" for n in reports) + ".", ""]
     rows = [(name, v) for name, rep in reports.items() for v in vulns(rep)]
@@ -92,13 +92,18 @@ def markdown(reports, notes, missing):
 
 
 def annotations(reports, missing):
-    lines = [f"::warning title=cargo audit: {m}::cargo audit failed on {m}; see the step log"
+    lines = [f"::error title=cargo audit: {m}::cargo audit failed on {m}; see the step log"
              for m in missing]
     for name, rep in reports.items():
-        n = len(vulns(rep))
-        if n:
-            lines.append(f"::warning title=cargo audit: {name}::{n} vulnerabilit"
-                         f"{'y' if n == 1 else 'ies'} in {name}; see the run summary")
+        v, w = len(vulns(rep)), len(list(warnings(rep)))
+        found = []
+        if v:
+            found.append(f"{v} vulnerabilit{'y' if v == 1 else 'ies'}")
+        if w:
+            found.append(f"{w} warning{'' if w == 1 else 's'}")
+        if found:
+            lines.append(f"::error title=cargo audit: {name}::{' and '.join(found)} in {name}; "
+                         "see the run summary")
     return lines
 
 

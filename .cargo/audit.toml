@@ -1,5 +1,7 @@
 # Accepted RustSec advisories (cargo audit reads this file from .cargo/).
 # Every entry needs a reason and a way out. No blanket ignores.
+# CI fails on anything not listed here, warnings (unmaintained, unsound) included. A yanked
+# crate has no advisory ID and cannot be listed: bump it.
 
 [advisories]
 ignore = [

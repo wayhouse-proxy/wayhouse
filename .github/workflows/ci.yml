@@ -836,11 +836,12 @@ jobs:
   # - docs: Markdown formatting (Prettier, version pinned in the Makefile) and relative links.
   # - audit: RustSec advisories for every Cargo.lock in the repo (cargo audit): the check
   #   Trivy can't do for crates (it sees GHSA only). No build, just the lockfiles
-  #   and the advisory DB. Informational (owner's call): it never fails the run; findings show
-  #   as a table on the run's summary page and as warning annotations, and the
-  #   JSON is in the cargo-audit artifact. Accepted advisories:
-  #   .cargo/audit.toml ([advisories] ignore = [...], each with a reason). Licenses,
-  #   registries and git sources (.cargo/deny.toml) do fail the run.
+  #   and the advisory DB. It fails the run on any advisory not accepted in
+  #   .cargo/audit.toml ([advisories] ignore = [...], each with a reason), warnings
+  #   (unmaintained, unsound, yanked) included; the nightly run catches advisories
+  #   published without a code change. Findings show on the run's summary page and as
+  #   error annotations, and the JSON is in the cargo-audit artifact. Licenses,
+  #   registries and git sources (.cargo/deny.toml) fail the run too.
   checks:
     needs: changes
     runs-on: ubuntu-24.04   # pinned: see the comment above `jobs:`
@@ -895,13 +896,13 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           tool: cargo-audit@0.22.2,cargo-deny@0.20.2
-      - name: cargo audit (informational)
-        if: needs.changes.outputs.code == 'true'
-        continue-on-error: true
-        run: sh .github/scripts/cargo_audit.sh target/cargo-audit
       - name: cargo deny (licenses, sources, bans)
         if: needs.changes.outputs.code == 'true'
         run: cargo deny --config .cargo/deny.toml check licenses sources bans
+      # After deny, so a new advisory does not hide a license or source finding.
+      - name: cargo audit
+        if: needs.changes.outputs.code == 'true'
+        run: sh .github/scripts/cargo_audit.sh target/cargo-audit
       - name: cargo audit report
         if: always() && needs.changes.outputs.code == 'true'
         run: |
