@@ -3646,7 +3646,7 @@
                 }
               }
             },
-            "description": "`base` is not the latest revision (the body carries `current`), or a confirm window needs every HA member to run a build that supports it."
+            "description": "`base` is neither the latest revision nor the live one below a staged canary (the body carries `current`), or a confirm window needs every HA member to run a build that supports it."
           },
           "422": {
             "content": {

@@ -103,4 +103,19 @@ describe("useConfigDoc", () => {
     api.validateConfig.mockRejectedValueOnce(new ApiError(422, "pool eu has no targets"));
     expect(await result.current.validate()).toEqual({ ok: false, message: "pool eu has no targets" });
   });
+
+  it("an edit after a canary starts from the live configuration, not from the canary", async () => {
+    api.submitConfig.mockResolvedValueOnce({ revision: 8 });
+    const { result } = await loaded();
+    act(() => result.current.setValue({ settings: { workers: 64 } }));
+    await act(async () => void (await result.current.apply({ canaryGroup: "eu" })));
+    expect(result.current.text).toBe(FILE);
+    expect(result.current.changes).toBe(0);
+    act(() => result.current.setValue({ ...(result.current.value as object), schema_version: 3 }));
+    api.submitConfig.mockResolvedValueOnce({ revision: 9 });
+    await act(async () => void (await result.current.apply()));
+    const [text, opts] = api.submitConfig.mock.lastCall!;
+    expect(text).toContain("workers: 2");
+    expect(opts).toEqual({ base: 7 });
+  });
 });

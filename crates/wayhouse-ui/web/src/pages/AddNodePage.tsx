@@ -20,6 +20,7 @@ import {
   unsupported,
   validAdvertise,
   validBackends,
+  validK8sName,
   validName,
   validNamespace,
   validPin,
@@ -148,6 +149,7 @@ export function AddNodePage() {
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
     if (!validName(name)) e.name = "1 to 64 letters, digits, '.', '_' or '-'.";
+    else if (target === "k8s" && !validK8sName(name)) e.name = "Kubernetes takes lowercase letters, digits, '-' and '.', starting and ending with a letter or digit.";
     // The overlay's init container already points at the in-cluster controller and its CA.
     if (!pool && !validUrl(prefs.controllerUrl, { httpsOnly: true })) e.controllerUrl = "An https:// URL the new node can reach.";
     if (!pool && !validPin(prefs.pin)) e.pin = "sha256: followed by 64 hex digits, as `wayhouse-controller init` printed it.";
