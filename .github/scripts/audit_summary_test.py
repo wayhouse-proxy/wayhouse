@@ -83,16 +83,20 @@ class Summary(unittest.TestCase):
         self.assertIn("could not read", out)
         self.assertIn("crates/wayhouse-config/fuzz/Cargo.lock", out)
 
-    def test_annotations(self):
+    def test_annotations_are_errors_for_vulnerabilities_and_warnings(self):
         rc, out = run({"root": report([VULN], unmaintained=[UNMAINTAINED]), "x": report()},
                       "--annotations", not_audited=["crates/wayhouse-config/fuzz/Cargo.lock"])
         self.assertEqual(rc, 0)
-        lines = [l for l in out.splitlines() if l.startswith("::warning")]
+        lines = [l for l in out.splitlines() if l.startswith("::error")]
         self.assertEqual(len(lines), 2, out)
-        self.assertTrue(any("Cargo.lock" in l and "1 vulnerab" in l for l in lines), out)
+        self.assertTrue(any("1 vulnerability and 1 warning in Cargo.lock" in l for l in lines), out)
+
+    def test_warnings_alone_are_annotated(self):
+        rc, out = run({"root": report(yanked=[YANKED])}, "--annotations")
+        self.assertIn("::error title=cargo audit: Cargo.lock::1 warning in Cargo.lock", out)
 
     def test_no_annotations_when_clean(self):
-        rc, out = run({"root": report(unmaintained=[UNMAINTAINED])}, "--annotations")
+        rc, out = run({"root": report()}, "--annotations")
         self.assertEqual((rc, out.strip()), (0, ""))
 
 

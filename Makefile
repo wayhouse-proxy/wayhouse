@@ -41,7 +41,7 @@ test-minimal:
 	cargo clippy -p wayhouse-core --no-default-features --all-targets -- -D warnings
 	cargo test -p wayhouse-core --no-default-features
 
-## audit: scan dependencies for known vulnerabilities (cargo install cargo-audit --locked)
+## audit: fail on any unaccepted RustSec advisory or warning (cargo install cargo-audit --locked)
 audit:
 	sh .github/scripts/cargo_audit.sh
 

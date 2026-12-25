@@ -65,7 +65,7 @@ One runner does the work that needs no build:
 
 - the version policy (0.x only, and the lockfile agrees with the manifest) and the upgrading document's version table against the code, **always**, because they also guard release pull requests,
 - when docs changed: the formatting check, **relative links and anchors**, and the **coverage check** that every config key, flag, metric and feature is in the hand written docs or in a short allowlist. It is here and not in the site deploy so that an undocumented item blocks a merge, while a gap can never block the site from deploying (see [the documentation site](docs-site.md)),
-- when code changed: the RustSec advisory audit, which is informational, and **cargo deny** for licences, sources and bans, which **does fail** the run.
+- when code changed: **cargo deny** for licences, sources and bans, and the RustSec advisory audit. Both **fail** the run. The audit fails on any vulnerability and on any unmaintained, unsound or yanked crate that is not accepted, with a reason, in `.cargo/audit.toml`.
 
 ## One gate
 
@@ -95,7 +95,7 @@ The **cache warm** workflow runs on every push to main that is not docs only, an
 - **No second run on main.** A bad merge result that the queue did not catch would show up at the nightly run, not at once. The queue tests the exact tree, so this is rare.
 - **A skipped job counts as passed.** The path scoping is only as good as its rules, which is why they err towards running more and why the nightly runs every job.
 - **The sniffer job depends on another repository.** An outage of the sniffers repository or a missing release asset blocks the pull requests that run it. The remedy is to re-run once, like any flaky dependency.
-- **Informational scans.** Trivy and the advisory audit report and never block, because new advisories land on their own schedule and would otherwise break unrelated pull requests.
+- **One informational scan.** Trivy reports and never blocks, because a new advisory in a base image would otherwise break unrelated pull requests. The Rust advisory audit does block: a new advisory turns the next run red, including the nightly one, until the lockfile is bumped or the advisory is accepted.
 - **Cold Mondays.** Weekly cache resets cost one slow day of builds in exchange for bounded cache size.
 - **Merge queue runs are slow.** The queue builds on a temporary branch and a queued change waits for those ahead of it.
 
