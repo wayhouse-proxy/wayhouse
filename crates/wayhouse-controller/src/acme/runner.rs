@@ -5,6 +5,7 @@
 //! with the leader's term, so a deposed leader's late result is dropped. A failure advances a
 //! replicated backoff, so a new leader continues it instead of hammering the CA.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -249,7 +250,8 @@ impl Runner {
                     metrics::counter!("wayhouse_acme_issue_total", "result" => "error")
                         .increment(1);
                     tracing::warn!(site = %site.name, error = %why.why, "acme: issuance failed");
-                    self.record_failure(site, &why, now).await;
+                    // The order may have run for a while: the pause starts now.
+                    self.record_failure(site, &why, (self.clock)()).await;
                     failed.push(site.name.clone());
                 }
             }
@@ -272,14 +274,16 @@ impl Runner {
 
     fn due(&self, site: &Site, now: u64) -> Result<bool, super::AcmeStoreError> {
         if let Some(a) = self.store.attempt(&site.name)? {
-            if a.next_attempt_at > now {
+            // A pause longer than any we set comes from a clock that was far ahead.
+            if a.next_attempt_at > now && a.next_attempt_at <= now + MAX_RETRY_AFTER_SECS {
                 return Ok(false);
             }
         }
         Ok(match self.store.cert(&site.name)? {
             None => true,
             Some(c) => {
-                c.names != site.names
+                // As sets: the order of the names is not a change.
+                c.names.iter().collect::<BTreeSet<_>>() != site.names.iter().collect()
                     // Moved from a staging CA to a trusted one: replace the rehearsal cert.
                     || (c.untrusted && !self.untrusted_ca)
                     || renew::due(c.issued_at, c.not_after, now, jitter(&site.name))
@@ -444,7 +448,8 @@ impl Runner {
             .ok()
             .flatten()
             .unwrap_or_default();
-        let (window_start, window_failures) = if now < prev.window_start + WINDOW_SECS {
+        let window = prev.window_start..prev.window_start + WINDOW_SECS;
+        let (window_start, window_failures) = if window.contains(&now) {
             (prev.window_start, prev.window_failures + 1)
         } else {
             (now, 1)
@@ -1282,5 +1287,60 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stale.data, WriteResponse::AcmeResult(Applied::WrongTerm));
+    }
+
+    #[tokio::test]
+    async fn a_pause_counts_from_the_failure_not_from_the_start_of_the_pass() {
+        let f = fixture().await;
+        put(&f, http_site("web", "web.example.com"));
+        let now = f.now.clone();
+        // The order runs for half an hour before the CA gets no usable answer.
+        f.fake.serve_http_challenges_from(move |_| {
+            now.fetch_max(1_800_001_800, Ordering::SeqCst);
+            None
+        });
+        assert_eq!(f.runner.run_once().await, ran(&[], &["web"]));
+        let next = f.store.attempt("web").unwrap().unwrap().next_attempt_at;
+        assert!(next > f.now.load(Ordering::SeqCst), "{next}");
+    }
+
+    #[tokio::test]
+    async fn a_clock_that_was_once_far_ahead_does_not_block_issuance() {
+        let f = fixture().await;
+        put(&f, site("web", "web.example.com"));
+        let real = f.now.load(Ordering::SeqCst);
+        let ahead = real + 100 * DAY;
+        let attempt = Attempt {
+            failures: 1,
+            next_attempt_at: ahead + 300,
+            last_error: None,
+            window_start: ahead,
+            window_failures: MAX_FAILURES_PER_HOUR,
+        };
+        let op = AcmeOp::Attempt {
+            site: "web".into(),
+            attempt,
+        };
+        f.store.apply_local(&op).unwrap();
+        // The first try fails: the pause after it is an ordinary one again.
+        f.runner
+            .record_failure(&site("web", "web.example.com"), &"x".into(), real)
+            .await;
+        let a = f.store.attempt("web").unwrap().unwrap();
+        assert!(a.next_attempt_at <= real + WINDOW_SECS, "{a:?}");
+        f.store.apply_local(&op).unwrap();
+        assert_eq!(f.runner.run_once().await, ran(&["web"], &[]));
+    }
+
+    #[tokio::test]
+    async fn the_same_names_in_another_order_are_not_reissued() {
+        let f = fixture().await;
+        let mut s = site("web", "a.example.com");
+        s.names.push("b.example.com".into());
+        put(&f, s.clone());
+        assert_eq!(f.runner.run_once().await, ran(&["web"], &[]));
+        s.names.reverse();
+        put(&f, s);
+        assert_eq!(f.runner.run_once().await, ran(&[], &[]));
     }
 }

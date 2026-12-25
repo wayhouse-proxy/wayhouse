@@ -57,7 +57,7 @@ The sync wakes every 5 seconds by default. A cycle is a straight line with exits
 3. **Read the pool listing only if some site needs it,** meaning a `direct` upstream exists. A line of the listing the sync cannot parse **fails the cycle**, since dropping a backend it did not understand would silently remove it from Caddy.
 4. **Read the certificate files** of every site with a `tls` section. One unreadable file, or one that is not PEM, fails the **whole** cycle, because a document missing a site's certificate would take that site down on load.
 5. **Render.** A pure function from the view, the pools and the certificates to one JSON value. A site with a `tls` section and no loaded certificate is an error.
-6. **Compare.** An identical document is not sent again, unless a forced resend is due. A document Caddy has already refused is remembered, so a bad configuration is not re-sent every five seconds.
+6. **Compare.** An identical document is not sent again, unless a forced resend is due. A document Caddy has already refused is remembered, so a bad configuration is not re-sent every five seconds. A forced resend tries it again, and when it is still refused, sends the last good document, so a Caddy that restarted meanwhile gets its sites back.
 7. **Load.** `POST /load` to Caddy's admin API.
 
 The loader's answer is sorted into three kinds. A 2xx is success. A **4xx is a rejection**: Caddy keeps its previous configuration, the document is remembered, a counter increments and the error carries Caddy's message, which is capped at 500 characters. Anything else, such as a refused connection, a timeout or a 5xx, is a transient failure at the `send` stage and is retried on the next tick.

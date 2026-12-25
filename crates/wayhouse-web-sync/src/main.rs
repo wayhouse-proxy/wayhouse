@@ -170,7 +170,9 @@ async fn main() -> anyhow::Result<()> {
         }
         let force = last_send.elapsed() >= resend;
         match syncer.run_once(force).await {
-            Outcome::Loaded | Outcome::Unchanged if force => last_send = Instant::now(),
+            Outcome::Loaded | Outcome::Unchanged | Outcome::Rejected if force => {
+                last_send = Instant::now()
+            }
             _ => {}
         }
     }

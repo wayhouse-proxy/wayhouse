@@ -106,7 +106,9 @@ removes every listener):
 - Removing the last site (or the whole `web:` section) after something was loaded sends a complete
   document with no routes, so the sites really stop.
 - If Caddy refuses a document (4xx, for example a bad CIDR) it keeps its previous configuration; the
-  sync logs it, counts it in `wayhouse_web_sync_rejects_total` and does not resend the same document.
+  sync logs it, counts it in `wayhouse_web_sync_rejects_total` and tries the same document again
+  only every `--resend-sec`, because the reason can go away without a config change (a missing file).
+  If it is refused again, the sync sends the last good document, in case Caddy restarted meanwhile.
 - An unchanged document is re-sent every `--resend-sec` (60 s): an identical load is a no-op for a
   Caddy that kept its configuration and restores one that restarted.
 - The admin API is only reachable on a unix socket or a loopback address; the sync refuses any other

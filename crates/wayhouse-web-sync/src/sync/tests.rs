@@ -266,3 +266,39 @@ async fn the_acme_forward_reaches_the_document_sent_to_caddy() {
         serde_json::json!([{"path": ["/.well-known/acme-challenge/*"]}])
     );
 }
+
+fn refuse(s: &Syncer<FakeSource, FakeLoader>) {
+    s.loader
+        .replies
+        .borrow_mut()
+        .push_back(Err(LoadError::Rejected {
+            status: 400,
+            body: "bad".into(),
+        }));
+}
+
+/// The reason for a refusal can go away without a config change, for example a missing file.
+#[tokio::test]
+async fn a_forced_resend_tries_a_refused_document_again() {
+    let w = web(vec![addr_site()]);
+    let mut s = syncer(vec![Ok(Some(w.clone())), Ok(Some(w))]);
+    refuse(&s);
+    assert_eq!(s.run_once(false).await, Outcome::Rejected);
+    assert_eq!(s.run_once(true).await, Outcome::Loaded);
+}
+
+/// Caddy may have restarted since, and then it has nothing at all.
+#[tokio::test]
+async fn a_forced_resend_that_is_refused_restores_the_last_good_document() {
+    let good = web(vec![addr_site()]);
+    let bad = web(vec![addr_site(), addr_site()]);
+    let mut s = syncer(vec![Ok(Some(good)), Ok(Some(bad.clone())), Ok(Some(bad))]);
+    assert_eq!(s.run_once(false).await, Outcome::Loaded);
+    refuse(&s);
+    assert_eq!(s.run_once(false).await, Outcome::Rejected);
+    refuse(&s);
+    assert_eq!(s.run_once(true).await, Outcome::Rejected);
+    let sent = s.loader.sent.borrow();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[3], sent[0]);
+}

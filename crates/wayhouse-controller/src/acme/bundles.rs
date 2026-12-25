@@ -20,8 +20,8 @@ use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
-use super::types::{cert_slot, Gateway, SEAL_SCOPE};
-use super::AcmeStore;
+use super::types::{cert_slot, Gateway, Site, StoredCert, SEAL_SCOPE};
+use super::{AcmeStore, AcmeStoreError};
 use crate::plugins::hooks::{source_key, Limiter, SOURCE_RATE};
 use crate::plugins::secrets::KeyringHandle;
 
@@ -208,7 +208,7 @@ async fn list(
     };
     let mut out = Vec::new();
     for s in sites.iter().filter(|s| s.gateways.contains(&gw.name)) {
-        match st.store.cert(&s.name) {
+        match servable_cert(&st.store, s) {
             Ok(Some(c)) => out.push(serde_json::json!({
                 "site": s.name, "version": c.version, "not_after": c.not_after,
             })),
@@ -217,6 +217,14 @@ async fn list(
         }
     }
     Json(serde_json::json!({ "sites": out })).into_response()
+}
+
+/// The site's certificate, unless it holds a name the site no longer has. The gateways listed now
+/// were not chosen for that name, so they wait for the reissue; one that installed the old
+/// certificate keeps its files until then.
+fn servable_cert(store: &AcmeStore, site: &Site) -> Result<Option<StoredCert>, AcmeStoreError> {
+    let cert = store.cert(&site.name)?;
+    Ok(cert.filter(|c| c.names.iter().all(|n| site.names.contains(n))))
 }
 
 /// True when an `If-None-Match` value names `version` (or `*`).
@@ -270,10 +278,10 @@ async fn fetch(
         Err(e) => return internal(e),
     };
     // A site this gateway is not listed on looks the same as one that does not exist.
-    if !found.is_some_and(|s| s.gateways.contains(&gw.name)) {
+    let Some(found) = found.filter(|s| s.gateways.contains(&gw.name)) else {
         return missing();
-    }
-    let cert = match st.store.cert(&site) {
+    };
+    let cert = match servable_cert(&st.store, &found) {
         Ok(Some(c)) => c,
         Ok(None) => return err(StatusCode::NOT_FOUND, "no certificate has been issued yet"),
         Err(e) => return internal(e),
@@ -329,7 +337,7 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::acme::{AcmeOp, Applied, Site, StoredCert};
+    use crate::acme::{AcmeOp, Applied};
 
     #[test]
     fn the_bearer_scheme_is_case_insensitive_and_tokens_are_checked_for_shape() {
@@ -737,5 +745,28 @@ mod tests {
         assert!(a.starts_with("gwt_") && a.len() > 40);
         assert_eq!(hash_token(&a).len(), 64);
         assert_ne!(hash_token(&a), hash_token(&b));
+    }
+
+    /// Changing a site's names keeps its old certificate until the new one is issued. A gateway
+    /// that is on the site now must not get a key for names the site no longer has.
+    #[tokio::test]
+    async fn a_certificate_for_names_the_site_no_longer_has_is_not_served() {
+        let f = fixture();
+        f.site("web", "*.example.com", &["hardened"]);
+        f.cert("web", 1);
+        f.site("web", "a.example.com", &["edge"]);
+        let edge = f.gateway("edge");
+        let (status, _, body) = f.get("/acme/bundles", Some(&edge), &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"sites":[]}"#));
+        let (status, _, body) = f.get("/acme/bundles/web", Some(&edge), &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+        // The new certificate is served, and one more name does not withdraw it.
+        f.cert("web", 2);
+        let mut more = site("web", "a.example.com", &["edge"]);
+        more.names.push("b.example.com".into());
+        f.store.apply_local(&AcmeOp::SiteSet(more)).unwrap();
+        let (status, _, _) = f.get("/acme/bundles/web", Some(&edge), &[]).await;
+        assert_eq!(status, StatusCode::OK);
     }
 }

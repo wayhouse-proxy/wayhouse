@@ -191,6 +191,10 @@ nobody registered. Deleting a gateway removes its name from every site that list
 registering the same name later does not give the new holder the old sites; list the name in the
 sites again to grant it. A site with an empty list is issued and renewed but no gateway can read it.
 
+When a name is removed from a site, its old certificate is no longer served, because the gateways
+listed now may not be meant to hold a key for that name. The site has no bundle until the new
+certificate is issued; a gateway that installed the old one keeps its files meanwhile.
+
 The controller stores only the SHA-256 of a token and replicates only that. To rotate a
 token, delete the gateway and register it again (a second `POST` of a taken name is `409`).
 `GET /acme/bundles/{site}` answers `ETag: "<version>"` and `304` to a matching
