@@ -62,10 +62,10 @@ async fn delete_ui_sessions() {}
 #[utoipa::path(
     get, path = "/ui/oidc/status", tag = "Session",
     summary = "Is single sign-on on",
-    description = "Tells the login page which single sign-on buttons to offer (`providers`: `name`, `label` and the `login` path of each; empty unless `--oidc-issuer` or `--oidc-providers-file` is set) and whether to still show the password form (`local`, false with `--oidc-only`). Needs no session.",
+    description = "Tells the login page which single sign-on buttons to offer (`providers`: `name`, `label` and the `login` path of each; empty unless `--oidc-issuer` or `--oidc-providers-file` is set) and whether to still show the password form (`local`, false with `--oidc-only`) and whether it asks for a username (`username`, true with `--users-file`). Needs no session.",
     security(()),
     responses(
-        (status = 200, description = "`{\"enabled\": true, \"local\": true, \"providers\": [{\"name\": \"corp\", \"label\": \"corp\", \"login\": \"/ui/oidc/corp/login\"}]}`.", body = String, content_type = "application/json")
+        (status = 200, description = "`{\"enabled\": true, \"local\": true, \"username\": false, \"providers\": [{\"name\": \"corp\", \"label\": \"corp\", \"login\": \"/ui/oidc/corp/login\"}]}`.", body = String, content_type = "application/json")
     )
 )]
 #[allow(dead_code)]

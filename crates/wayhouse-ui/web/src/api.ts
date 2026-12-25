@@ -59,29 +59,30 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return resp;
 }
 
+/** The error of a failed answer: the `error` text of a JSON body, else the body as it is. */
+function apiError(resp: Response, text: string): ApiError {
+  let message = text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+    if (typeof (parsed as any)?.error === "string") message = (parsed as any).error;
+  } catch {
+    // not JSON; use the raw text as-is
+  }
+  return new ApiError(resp.status, message || resp.statusText, parsed);
+}
+
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await request(path, init);
   const text = await resp.text();
-  if (!resp.ok) {
-    let message = text;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-      if (typeof (parsed as any)?.error === "string") message = (parsed as any).error;
-    } catch {
-      // not JSON; use the raw text as-is
-    }
-    throw new ApiError(resp.status, message || resp.statusText, parsed);
-  }
+  if (!resp.ok) throw apiError(resp, text);
   return text ? (JSON.parse(text) as T) : (undefined as T);
 }
 
 async function requestText(path: string, init?: RequestInit): Promise<string> {
   const resp = await request(path, init);
   const text = await resp.text();
-  if (!resp.ok) {
-    throw new ApiError(resp.status, text || resp.statusText);
-  }
+  if (!resp.ok) throw apiError(resp, text);
   return text;
 }
 
@@ -92,20 +93,21 @@ async function requestText(path: string, init?: RequestInit): Promise<string> {
 // requestJson) is required here, or a successful login throws trying to
 // JSON.parse("ok").
 
-export async function login(password: string): Promise<void> {
+export async function login(password: string, username?: string): Promise<void> {
   await requestText("/ui/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   });
 }
 
 export type SsoProvider = { name: string; label: string; login: string };
-export type SsoStatus = { enabled: boolean; local: boolean; providers: SsoProvider[] };
+/** `username`: the password form needs a name too (the server has a users file). */
+export type SsoStatus = { enabled: boolean; local: boolean; username: boolean; providers: SsoProvider[] };
 
 /** Which single sign-on buttons the server offers, and whether the password form still applies. */
 export async function getSsoStatus(): Promise<SsoStatus> {
-  const off: SsoStatus = { enabled: false, local: true, providers: [] };
+  const off: SsoStatus = { enabled: false, local: true, username: false, providers: [] };
   try {
     const resp = await request("/ui/oidc/status");
     if (!resp.ok) return off;
@@ -123,6 +125,7 @@ export async function getSsoStatus(): Promise<SsoStatus> {
     return {
       enabled: body.enabled === true && providers.length > 0,
       local: body.local !== false,
+      username: body.username === true,
       providers,
     };
   } catch {
