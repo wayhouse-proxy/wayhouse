@@ -906,7 +906,7 @@ the leader and relays its answer.",
         (status = 200, description = "Accepted. `revision` is the number the document now has.", body = SubmitResponse),
         (status = 400, description = "An unknown `stage`; `stage=canary` without a `group` of 1 to 128 bytes; `confirm_within` outside 10 to 600 seconds, on a canary revision, or with no previous revision to fall back to.", body = ErrorBody),
         (status = 403, description = "This controller is a slave tier and does not accept writes.", body = ErrorBody),
-        (status = 409, description = "`base` is not the latest revision (the body carries `current`), or a confirm window needs every HA member to run a build that supports it.", body = StaleBaseResponse),
+        (status = 409, description = "`base` is neither the latest revision nor the live one below a staged canary (the body carries `current`), or a confirm window needs every HA member to run a build that supports it.", body = StaleBaseResponse),
         (status = 422, description = "The document does not parse or validate, or its `schema_version` is newer than the oldest live proxy supports.", body = ErrorBody),
         (status = 503, description = "The proxy registry cannot be read to check the schema version.", body = ErrorBody),
     )
@@ -1027,7 +1027,7 @@ async fn submit(
         // A write that lands between this check and the commit is not caught (no lock, only a
         // guard against overwriting an edit the caller has not seen).
         if let (Some(base), true) = (base, ha.is_leader()) {
-            if let Err(e) = check_base(&state.store, base) {
+            if let Err(e) = check_base(state, base) {
                 return store_error_response(e);
             }
         }
@@ -1047,6 +1047,11 @@ async fn submit(
         .await;
     }
 
+    // The store compares again in its transaction, so a write that lands in between is refused.
+    let base = match base.map(|base| check_base(state, base)).transpose() {
+        Ok(base) => base,
+        Err(e) => return store_error_response(e),
+    };
     match state.apply_revision_if_current(
         base,
         text.into_bytes(),
@@ -1359,13 +1364,19 @@ pub async fn confirm_loop(state: AppState) {
     }
 }
 
-/// `Err(StaleBase)` unless the latest revision is `base` (`0` = none yet).
-fn check_base(store: &Store, base: u64) -> Result<(), StoreError> {
-    let current = store.current_revision()?.unwrap_or(0);
-    if current == base {
-        Ok(())
+/// The latest revision, if an edit of revision `base` (`0` = none yet) overwrites nothing its
+/// author has not seen, else `Err(StaleBase)`. That is the latest revision itself, or the live one
+/// while only canaries are staged above it: `GET /config` answers with the live one, so a client
+/// cannot name the canary.
+fn check_base(state: &AppState, base: u64) -> Result<u64, StoreError> {
+    let latest = state.store.current_revision()?.unwrap_or(0);
+    let live = state
+        .current_for_group(None, None)?
+        .map_or(0, |(rev, _)| rev);
+    if base == latest || base == live {
+        Ok(latest)
     } else {
-        Err(StoreError::StaleBase { current })
+        Err(StoreError::StaleBase { current: latest })
     }
 }
 
@@ -3514,6 +3525,35 @@ listeners:
         );
         let (status, body) = status_and_error(submit_with_base(&app, 0, VALID_CONFIG).await).await;
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    }
+
+    /// A client reads the revision everyone gets, not the canary staged above it, so that is the
+    /// base it can name.
+    #[tokio::test]
+    async fn a_staged_canary_does_not_make_the_live_revision_a_stale_base() {
+        let (state, _dir) = test_state();
+        let app = router(state);
+        let canary = |base: u64| {
+            Request::post(format!("/config?stage=canary&group=eu&base={base}"))
+                .body(Body::from(VALID_CONFIG))
+                .unwrap()
+        };
+        // Also before anything is live: base 0 is what a client that reads a 404 sends.
+        for (base, status) in [(0, StatusCode::OK), (0, StatusCode::OK)] {
+            assert_eq!(
+                app.clone().oneshot(canary(base)).await.unwrap().status(),
+                status
+            );
+        }
+        let submit = |base| submit_with_base(&app, base, VALID_CONFIG);
+        assert_eq!(submit(0).await.status(), StatusCode::OK); // revision 3, live
+        let staged = app.clone().oneshot(canary(3)).await.unwrap();
+        assert_eq!(staged.status(), StatusCode::OK); // revision 4
+        assert_eq!(submit(3).await.status(), StatusCode::OK); // revision 5, live
+        assert_eq!(submit(3).await.status(), StatusCode::CONFLICT);
+        assert_eq!(submit(4).await.status(), StatusCode::CONFLICT);
+        assert_eq!(submit(9).await.status(), StatusCode::CONFLICT);
+        assert_eq!(submit(5).await.status(), StatusCode::OK);
     }
 
     #[tokio::test]

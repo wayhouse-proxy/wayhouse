@@ -97,13 +97,19 @@ export function useConfigDoc(): ConfigDoc {
   const apply = useCallback(async (opts: Omit<SubmitOptions, "base"> = {}) => {
     try {
       const r = await submitConfig(text, { ...opts, base: revision ?? 0 });
-      setSavedText(text);
-      setRevision(r.revision);
+      if (opts.canaryGroup) {
+        // Only that group gets the edit. The document stays on the live revision, or the next
+        // edit would send the canary to everyone.
+        setText(savedText);
+      } else {
+        setSavedText(text);
+        setRevision(r.revision);
+      }
       return { ok: true as const, revision: r.revision };
     } catch (e) {
       return { ok: false as const, stale: e instanceof ApiError && e.status === 409, message: e instanceof Error ? e.message : String(e) };
     }
-  }, [text, revision]);
+  }, [text, savedText, revision]);
 
   return {
     text, savedText, revision, value: parsed.value, savedValue: saved.value, parseError: parsed.error, schema,

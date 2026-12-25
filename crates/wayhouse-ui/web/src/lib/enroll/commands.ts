@@ -82,6 +82,8 @@ export interface Step {
 // --- validation (mirrors the controller, so the operator hears it before minting) ---
 
 export const validName = (s: string) => /^[A-Za-z0-9._-]{1,64}$/.test(s) && s !== "subscribe";
+/** The node's credentials go into the Secret `wayhouse-<name>`, so Kubernetes has to accept the name. */
+export const validK8sName = (s: string) => validName(s) && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(s);
 export const validPin = (s: string) => /^sha256:[0-9a-fA-F]{64}$/.test(s);
 export const validTag = (s: string) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(s);
 /** Like the enroll CLI's check, plus what a replica needs: https and an explicit port. */
@@ -424,7 +426,7 @@ function k8s(s: Spec): Step[] {
       title: "Store the result as a Secret, then delete the local copy",
       language: "sh",
       holdsCode: false,
-      text: `kubectl -n ${ns} create secret generic ${sh(secret)} --from-file=${sh(`./${dir}`)}\nrm -r ${sh(`./${dir}`)}`,
+      text: `kubectl -n ${ns} create secret generic ${sh(secret)} --from-file=${sh(`./${dir}`)} &&\n  rm -r ${sh(`./${dir}`)}`,
       note: "No pod ever holds the code. These two steps become one command once `enroll --output k8s-secret` ships.",
     },
   ];

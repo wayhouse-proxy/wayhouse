@@ -742,7 +742,8 @@ change nothing about the document format, so they need no schema bump. The examp
   ```
 
 - **`POST /config?base=<revision>`** refuses with `409 {"error":"...","current":N}` when the latest
-  revision is not `<revision>`, so a save cannot silently overwrite an edit made meanwhile (a file
+  revision is not `<revision>` (or, while only canaries are staged above it, the live revision that
+  `GET /config` answers with), so a save cannot silently overwrite an edit made meanwhile (a file
   edit, `curl`, another browser tab). `base=0` means "no revision yet". Without `base` a submission
   behaves as before. It combines with `stage=canary`. `GET /config` reports the revision in
   `X-Config-Revision`. With HA the leader checks `base` before it proposes the write; a write that

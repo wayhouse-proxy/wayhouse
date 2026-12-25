@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   generate,
@@ -6,6 +10,7 @@ import {
   unsupported,
   validAdvertise,
   validBackends,
+  validK8sName,
   validName,
   validPin,
   validUrl,
@@ -208,6 +213,22 @@ describe("generate", () => {
     expect(frag.text).toContain("secretName: \"wayhouse-edge-1\"");
     expect(frag.text).toContain("CREDENTIALS_DIRECTORY");
     expect(frag.text).not.toContain(CODE);
+  });
+
+  it("the credentials survive a kubectl that fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "enroll-"));
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "kubectl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    mkdirSync(join(dir, "wayhouse-edge-1"));
+    const step = generate(spec("proxy", "k8s"))[1];
+    const run = spawnSync("sh", ["-c", step.text], { cwd: dir, env: { PATH: `${join(dir, "bin")}:${process.env.PATH}` } });
+    expect(run.status).not.toBe(0);
+    expect(existsSync(join(dir, "wayhouse-edge-1"))).toBe(true);
+  });
+
+  it("a kubernetes node name must fit in a Secret name", () => {
+    for (const good of ["edge-1", "edge.1", "a"]) expect(validK8sName(good)).toBe(true);
+    for (const bad of ["Edge-1", "edge_1", "-edge", "edge-", "edge..1", "", "x".repeat(65), "subscribe"]) expect(validK8sName(bad)).toBe(false);
   });
 
   it("an agent on kubernetes is refused with a reason", () => {

@@ -77,3 +77,51 @@ describe("diff", () => {
     expect(diff({ a: { b: 1, c: 2 } }, { a: { b: 1, c: 3 } })).toEqual([{ kind: "set", path: ["a", "c"], value: 3 }]);
   });
 });
+
+describe("anchors and aliases", () => {
+  const editOf = (text: string, change: (v: any) => void) => {
+    const before = parseText(text).value;
+    const after = structuredClone(before);
+    change(after);
+    const out = patchText(text, before, after);
+    expect(parseText(out).value).toEqual(after);
+    return out;
+  };
+  const SHARED = `x-hc: &hc
+  interval_ms: 1000
+  rise: 3
+pools:
+  - name: a # first
+    health_check: *hc
+  - name: b
+    health_check: *hc
+`;
+  const IN_POOL = `pools:
+  - name: a
+    health_check: &hc { interval_ms: 1000, rise: 3 }
+  - name: b
+    health_check: *hc
+`;
+
+  it("keeps them when the edit does not touch what they share", () => {
+    const out = editOf(SHARED, (v) => (v.pools[1].name = "c"));
+    expect(out).toContain("&hc");
+    expect(out.match(/\*hc/g)).toHaveLength(2);
+  });
+
+  it("an edit below an alias changes that place only and keeps the other keys", () => {
+    expect(editOf(SHARED, (v) => (v.pools[0].health_check.interval_ms = 2000))).toContain("# first");
+    editOf(SHARED, (v) => delete v.pools[0].health_check.rise);
+    editOf("x: &x\n  a: {b: 1, c: 2}\npools:\n  - y: *x\n", (v) => (v.pools[0].y.a.b = 5));
+  });
+
+  it("an edit of the anchored value leaves the places that alias it alone", () => {
+    editOf(IN_POOL, (v) => (v.pools[0].health_check.interval_ms = 2000));
+    editOf(IN_POOL, (v) => delete v.pools[0].health_check);
+    editOf(IN_POOL, (v) => v.pools.splice(0, 1));
+  });
+
+  it("an alias without its anchor is a parse error, not an exception", () => {
+    expect(parseText("a: *nope").error).toMatch(/nope/);
+  });
+});

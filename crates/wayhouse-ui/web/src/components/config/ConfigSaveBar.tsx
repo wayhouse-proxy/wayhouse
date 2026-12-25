@@ -61,7 +61,7 @@ export function ConfigSaveBar({ doc, onApplied }: { doc: ConfigDoc; onApplied?: 
     setBusy(false);
     if (!r.ok) return setFailure({ message: r.message, stale: r.stale });
     setOpen(false);
-    setDone(canary ? `Revision ${r.revision} applied to canary group ${group.trim()} only. Promote it from Config history.` : `Applied as revision ${r.revision}.`);
+    setDone(canary ? `Revision ${r.revision} applied to canary group ${group.trim()} only. The editor shows the live configuration again. Promote it from Config history.` : `Applied as revision ${r.revision}.`);
     qc.invalidateQueries({ queryKey: PENDING_KEY });
     onApplied?.(r.revision);
   }
