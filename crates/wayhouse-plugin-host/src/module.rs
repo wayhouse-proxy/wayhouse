@@ -9,6 +9,8 @@ use crate::manifest::Manifest;
 
 /// Largest module the host accepts (as for sniffers).
 pub const MAX_MODULE_BYTES: usize = 8 * 1024 * 1024;
+/// Largest `wayhouse.plugin-caps` section. Checking a declaration costs more than its size.
+const MAX_CAPS_BYTES: usize = 64 * 1024;
 
 /// The ABI version a plugin declares, or the host speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +153,12 @@ pub fn inspect(bytes: &[u8]) -> Result<ModuleInfo, ModuleError> {
         });
     }
     let caps = caps.ok_or(ModuleError::CapsMissing)?;
+    if caps.len() > MAX_CAPS_BYTES {
+        return Err(ModuleError::CapsInvalid(format!(
+            "it is {} bytes, over the {MAX_CAPS_BYTES} byte limit",
+            caps.len()
+        )));
+    }
     let declared = parse_declared(caps)?;
     let manifest = manifest.map(Manifest::parse).transpose()?;
     declared
@@ -250,6 +258,13 @@ pub(crate) mod tests {
         assert!(matches!(inspect(&[]), Err(ModuleError::Empty)));
         let big = vec![0u8; MAX_MODULE_BYTES + 1];
         assert!(matches!(inspect(&big), Err(ModuleError::TooLarge { .. })));
+    }
+
+    #[test]
+    fn rejects_an_oversize_capability_section() {
+        let caps = format!("{}{}", GOOD_CAPS, " ".repeat(MAX_CAPS_BYTES));
+        let m = wat_with(Some(GOOD_ABI), &[&caps], "");
+        assert!(matches!(inspect(&m), Err(ModuleError::CapsInvalid(_))));
     }
 
     #[test]

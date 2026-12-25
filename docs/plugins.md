@@ -64,7 +64,7 @@ An official, prebuilt plugin cannot know the panel host or the node network of e
 ABI 0.2 lets a module declare **options** the operator fills in at install, and bind some
 capability values to them (see [the plugin host](deep-dive/topics/plugin-host.md)).
 
-An optional custom section, `wayhouse.plugin-manifest` (JSON, up to 16 KiB), holds a `name`, an
+The `wayhouse.plugin-caps` section holds at most 64 KiB. An optional custom section, `wayhouse.plugin-manifest` (JSON, up to 16 KiB), holds a `name`, an
 `options` schema and the `bindings`:
 
 ```json
@@ -226,6 +226,9 @@ Rules:
   assignments stay. A plugin that declares its routes on every tick gets them back with its next
   successful tick; one that only calls `routes_set` when something changed should call it every
   tick. A plugin that stops calling `routes_set` while its ticks succeed keeps its set.
+- **A changed approval counts at once.** Routes and ports that a new approval no longer covers
+  leave `GET /plugin-routes` when it is stored, without waiting for the plugin. An entry whose port
+  left the approved ranges gets a new one at the plugin's next call that declares it.
 - Routes of kind `web` are listed under `web_routes` in the overlay (a separate list, so a proxy
   that predates the kind never sees them). A proxy adds each as a site of its `web:` block
   (`hosts: [host]`, one `addr` upstream) unless an operator site already has that host, which is
@@ -502,6 +505,8 @@ memory sizes, globals, imports, exports and total code bytes (`Bounds`, set thro
 `Limits::bounds`). `CompilePool` runs `PluginHost::load` on a fixed set of worker threads
 behind a bounded queue: a full queue answers `Busy` at once and a slow compile answers
 `TimedOut` (the compile itself cannot be interrupted, so it keeps its worker until done).
+Guest calls share the pool, but one that started is waited for to its own limits, and the
+install's next call waits too, also when the webhook sender has disconnected.
 The controller must load modules through the pool, never on its main loop. The workspace sets `panic = "abort"` for the release profile, so a panic in a compile worker (for example a wasmtime bug) ends the process rather than silently shrinking the pool; the bounds exist to keep hostile input away from that path.
 
 A plugin's state holds at most 1024 keys (a `state_put` of a new key past that returns -1). A declared `state.max_bytes` above 1 MiB is rejected, and `PluginHost::new` refuses a zero

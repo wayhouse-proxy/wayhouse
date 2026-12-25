@@ -65,7 +65,7 @@ The forwarded path is where the care goes. Path parameters reach the handlers de
 
 ## Tiers
 
-A tier's aggregator is itself a valid leaf to its parent. With `--parent-url` it pushes **every instance it knows**, each renamed `"{tier name}/{instance}"`, to the parent's ingest. Namespacing keeps the parent's schema, storage and fleet endpoints unchanged, since it just sees more, longer named instances, and it keeps this tier's local names intact for its own view and fan out, because only the copy sent upward is renamed. As with the proxies, there is no retry buffer.
+A tier's aggregator is itself a valid leaf to its parent. With `--parent-url` it pushes **every instance that is not stale**, each renamed `"{tier name}/{instance}"`, to the parent's ingest. A stale one is left out, so that the parent's copy turns stale too. Namespacing keeps the parent's schema, storage and fleet endpoints unchanged, since it just sees more, longer named instances, and it keeps this tier's local names intact for its own view and fan out, because only the copy sent upward is renamed. As with the proxies, there is no retry buffer.
 
 ## What was traded away
 

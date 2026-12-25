@@ -121,7 +121,7 @@ impl Limiter {
 
 /// IPv6 callers share a bucket per /64, as the UI login limit does.
 fn ip_key(ip: IpAddr) -> String {
-    match ip {
+    match ip.to_canonical() {
         IpAddr::V4(v) => format!("ip:{v}"),
         IpAddr::V6(v) => {
             let o = v.octets();

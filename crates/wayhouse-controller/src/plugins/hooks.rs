@@ -110,7 +110,8 @@ impl<K: std::hash::Hash + Eq + Clone> Limiter<K> {
 
 /// An IPv6 source counts by its /64.
 pub(crate) fn source_key(ip: IpAddr) -> IpAddr {
-    match ip {
+    // On a `[::]` listener an IPv4 caller arrives as `::ffff:a.b.c.d`.
+    match ip.to_canonical() {
         IpAddr::V6(v6) => {
             let mut o = v6.octets();
             o[8..].fill(0);
@@ -591,6 +592,14 @@ mod tests {
         assert_eq!(hash_token(&a), hash_token(&a));
         assert_eq!(hash_token(&a).len(), 64);
         assert_ne!(hash_token(&a), hash_token(&b));
+    }
+
+    #[test]
+    fn ipv4_callers_of_a_dual_stack_listener_keep_a_bucket_each() {
+        let key = |ip: &str| source_key(ip.parse().unwrap());
+        assert_eq!(key("::ffff:192.0.2.1"), key("192.0.2.1"));
+        assert_ne!(key("::ffff:192.0.2.1"), key("::ffff:192.0.2.2"));
+        assert_eq!(key("2001:db8::1"), key("2001:db8::2"));
     }
 
     #[test]
