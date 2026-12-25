@@ -42,12 +42,25 @@ Setting `--tunnel-iface` turns the feature on. `--tunnel-controller-url`, `--tun
 
 The controller token can also come from `$CREDENTIALS_DIRECTORY/tunnel-controller-token` or the environment variable `WAYHOUSE_TUNNEL_CONTROLLER_TOKEN`, but never from the command line. The proxy refuses to send a token over plain `http://` to a host that is not loopback unless you pass `--allow-insecure-controller`.
 
+## On the controller
+
+The controller keeps the registry and, if you give it a network, assigns the tunnel addresses.
+
+| Flag                   | Default | What it does                                                                                                                                                                                                           |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--tunnel-network`     | none    | The network addresses come from: IPv6 `/64` to `/120`, or IPv4 `/16` to `/30`. Without it, pinned addresses are only checked for uniqueness. A replicated controller records it once, when the cluster is initialised. |
+| `--tunnel-stale-after` | `14d`   | An address not registered again for this long is shown as `stale` in `GET /tunnel/addresses` and logged daily. `0` disables it.                                                                                        |
+| `--tunnel-lease-ttl`   | `0`     | Release an address whose owner has not registered for this long (at least `2h`). `0` never expires.                                                                                                                    |
+| `--tunnel-readdress`   | off     | After you change `--tunnel-network`: start even though stored addresses fall outside it, and move each peer at its next registration. This interrupts that peer's traffic until it restarts. Not with HA.              |
+
+Durations take `s`, `m`, `h` or `d`. An admin releases one address by hand on the `/tunnel` page.
+
 ## On each origin
 
 Every origin needs a preshared key, so it enrolls first. Mint a one-time code on the controller (`POST /enrollments {"name": "origin-1"}`, see [Enrolling an origin agent](../../12-deployment.md)), then:
 
 ```sh
-wayhouse-agent enroll --controller-url https://controller.example:9900 --code-file ./code
+wayhouse-agent enroll --controller-url https://controller.example:9901 --code-file ./code
 wayhouse-agent --backends :25565
 ```
 

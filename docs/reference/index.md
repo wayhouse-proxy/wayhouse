@@ -19,5 +19,6 @@ Lookup material, generated from the source on every build so it cannot drift:
 
 These pages list everything. What each thing means and when to use it is in the
 [Manual](../manual/index.md) and the [Deep dive](../deep-dive/index.md). A CI check
-(`make docs-coverage`) fails when a flag, key, metric or feature is missing from those
-hand-written pages, apart from the known gaps in `docs/coverage-allowlist.txt`.
+(`make docs-coverage`) fails when a flag, config key, metric or feature is missing from the
+Manual, or a route, screen or environment variable from the hand-written pages, apart from the
+known gaps in `docs/coverage-allowlist.txt`.

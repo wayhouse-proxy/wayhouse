@@ -1,25 +1,3 @@
 # Documentation gaps that are known. Shrink this list by documenting the item and
 # deleting its line; check_coverage.py fails on a documented item that is still listed.
 # Format: <kind> <name>
-api /a
-api /admin/sniffers/demo
-api /big.sig
-api /demo.wasm
-api /fleet/sniffers/demo/rollback
-api /h
-api /i
-api /index.json
-api /loop
-api /m.wasm.sig
-api /pools/local/backends
-api /release-feed.json
-api /release-feed.json.sig
-api /slow
-api /v1/auth/approle/login
-api /v1/kv/data/a
-api /v1/kv/data/closed
-api /v1/kv/data/moved
-api /v1/kv/data/wayhouse/proxy
-api /sniffers/demo.json
-api /x
-env WAYHOUSE_UPDATE_OPENAPI

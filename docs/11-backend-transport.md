@@ -233,8 +233,8 @@ and logs why. A re-enroll starts over at generation 0 and removes every other ge
 
 ### Per-origin tokens
 
-With `--auth-token` set, redeeming an agent code issues the origin a token of its own instead of
-the shared `--agent-token` (same `agent-token` file, so nothing changes on the host). Only its
+With `--auth-token-file` set, redeeming an agent code issues the origin a token of its own instead of
+the shared `--agent-token-file` (same `agent-token` file, so nothing changes on the host). Only its
 SHA-256 is stored, replicated with the other UI data. It unlocks `POST /peers` for its own name
 only, `GET /proxy-peers/subscribe` and `GET /peers/{name}/psk` for its own name; a re-enroll
 replaces it and the old one stops working at once. The shared agent token still registers
@@ -332,7 +332,7 @@ mis-chooses) one. Design and decisions:
   registration endpoints are bearer-gated, and `DELETE` plus the stale flag are the
   remedy.
   `wayhouse-ui` shows the same table on its Tunnel addresses page (`GET /api/tunnel/addresses`,
-  proxied with `--controller-url`/`--controller-token`). Each row has a **Release**
+  proxied with `--controller-url`/`--controller-token-file`). Each row has a **Release**
   button (admin role, behind a confirmation) that proxies the registry `DELETE`
   (`DELETE /api/tunnel/origins/{name}` → `/peers/{name}`, `/api/tunnel/proxies/{name}` →
   `/proxy-peers/{name}`).

@@ -11,6 +11,32 @@ Reads need the **viewer** role. The verbs that change something need the **opera
 
 If the UI has no `--aggregator-url`, every `/api/fleet` call answers `503`. If the aggregator is configured but cannot be reached, it answers `502`.
 
+## Point the proxies at it
+
+Each proxy pushes its state with `--aggregator URL`:
+
+| Proxy flag                  | Default                    | What it does                                                                                                                                                             |
+| --------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--aggregator-instance`     | `settings.admin.listen`    | The name this proxy has in the fleet.                                                                                                                                    |
+| `--aggregator-interval-sec` | `10`                       | Seconds between pushes.                                                                                                                                                  |
+| `--aggregator-admin-url`    | `http(s)://<admin listen>` | The URL the aggregator calls to run a verb on this proxy. Set it when the admin API binds `0.0.0.0` or loopback, or sits behind NAT, a port mapping or a TLS terminator. |
+
+The aggregator accepts a pushed admin URL only if its host is the address the push came from,
+unless `--instance-url-allow` lists it (an address, a CIDR block, a host name or `*.suffix`).
+
+## Tiers of aggregators
+
+A regional aggregator can push its merged view up to a parent:
+
+```sh
+wayhouse-aggregator --parent-url https://fleet.example.com:9902 --tier-name eu-west \
+  --parent-token-file /etc/wayhouse/parent-token
+```
+
+`--tier-name` is required with `--parent-url`. Instances appear at the parent as
+`eu-west/<instance>`, so two tiers' names never collide. `--parent-push-interval-sec`
+(default `10`) sets how often it pushes.
+
 ## Read the fleet
 
 | Endpoint                                       | Returns                                                                                 |

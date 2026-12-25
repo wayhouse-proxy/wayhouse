@@ -174,6 +174,8 @@ def cli_flags():
                 if "arg(skip" in attrs.replace(" ", "") or "command(flatten" in attrs.replace(" ", "") or ":" not in decl:
                     continue
                 a = _attr_args(next((x for x in attrs.split("#[") if x.startswith("arg")), ""))
+                if a.get("hide"):  # test-only switches, not in --help
+                    continue
                 if a.get("long") is True:
                     flag = "--" + name.group(1).replace("_", "-")
                 elif a.get("long"):
@@ -242,7 +244,8 @@ def api_routes():
     for path in sorted(glob.glob(os.path.join(REPO, "crates/*/src/**/*.rs"), recursive=True)):
         if "test" in os.path.basename(path):
             continue
-        text = _read(path)
+        # Routes inside a test module are mock servers, not the API.
+        text = re.split(r"#\[cfg\(test\)\]\s*(?:pub(?:\(crate\))? )?mod ", _read(path))[0]
         crate = os.path.relpath(path, REPO).split(os.sep)[1]
         for m in re.finditer(r"\.route\(\s*\"(/[^\"]*)\"\s*,", text):
             depth, i = 1, m.end()
@@ -271,7 +274,8 @@ def env_vars():
         for name in re.findall(r'env\s*=\s*"([A-Z][A-Z0-9_]+)"', text) + \
                 re.findall(r'env::var(?:_os)?\(\s*"([A-Z][A-Z0-9_]+)"', text) + \
                 re.findall(r'"(WAYHOUSE_[A-Z][A-Z0-9_]+)"', text):
-            if "_TEST_" not in name and "fleet-tests" not in path and name not in ("WAYHOUSE_GIT_SHA", "WAYHOUSE_LONG_VERSION"):
+            if "_TEST_" not in name and "fleet-tests" not in path and name not in (
+                    "WAYHOUSE_GIT_SHA", "WAYHOUSE_LONG_VERSION", "WAYHOUSE_UPDATE_OPENAPI"):
                 out.setdefault(name, os.path.relpath(path, REPO).replace(os.sep, "/"))
     return [{"name": n, "source": s} for n, s in sorted(out.items())]
 

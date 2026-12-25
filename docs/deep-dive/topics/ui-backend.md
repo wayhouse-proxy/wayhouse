@@ -36,7 +36,7 @@ There are three roles, declared from low to high so that "at least this role" is
 
 The design is explicit that this is not a general permission matrix. Every route the process serves already falls into one of these three buckets, and a richer model would solve a problem this surface does not have. A gate takes a minimum role. A missing or invalid session is a **401** and a valid session with too low a role is a **403**, so the frontend can tell "not logged in" from "logged in, not allowed". On success, the username is placed in the request as the **actor**, and the proxies forward it as `X-Actor`, which the controller records per revision. That is the durable half of the audit trail.
 
-Accounts come from a users file with Argon2id password hashes and a role each. `--hash-password` produces a hash so plaintext never sits in a file. The older single shared `--ui-password` is kept as a legacy mode that is implicitly admin, which the module notes as the one place the project's usual "clean break over compatibility shim" stance did not apply. Open mode, with no password and no users file, is loopback only by policy.
+Accounts come from a users file with Argon2id password hashes and a role each. `--hash-password` produces a hash so plaintext never sits in a file. The older single shared `--ui-password-file` is kept as a legacy mode that is implicitly admin, which the module notes as the one place the project's usual "clean break over compatibility shim" stance did not apply. Open mode, with no password and no users file, is loopback only by policy.
 
 ## Login limits
 

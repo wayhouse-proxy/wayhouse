@@ -369,12 +369,12 @@ controller log for operator intent, all documented per flag in the subsections b
 **`GET /metrics` on the fleet binaries.** Each serves a Prometheus endpoint
 (`wayhouse_http::metrics`) with `wayhouse_build_info{component,version,commit}` and the TLS handshake
 counters above. It is gated like the rest of the binary's API: on `wayhouse-controller` and
-`wayhouse-aggregator` by `--auth-token` (`Authorization: Bearer`, open when no token is set),
-unless a dedicated `--metrics-token` (at least 16 bytes) is given: then `/metrics`
+`wayhouse-aggregator` by `--auth-token-file` (`Authorization: Bearer`, open when no token is set),
+unless a dedicated `--metrics-token-file` (at least 16 bytes) is given: then `/metrics`
 accepts only that token (not the admin token) and the token opens nothing else, so
-Prometheus never holds the admin secret. `wayhouse-ui` has only `--metrics-token`, because a
+Prometheus never holds the admin secret. `wayhouse-ui` has only `--metrics-token-file`, because a
 scraper cannot hold the UI's browser session. A `wayhouse-ui` with a login configured and no
-`--metrics-token` does not serve `/metrics` at all; an open UI (no login) serves it
+`--metrics-token-file` does not serve `/metrics` at all; an open UI (no login) serves it
 open. Per-request or per-store metrics for these binaries are not built; the
 per-instance proxy surface stays on each `wayhouse`.
 
@@ -388,7 +388,7 @@ failed or badly signed feed is ignored.
 
 ### `wayhouse-controller` — structural config distribution
 
-One `--auth-token`-gated (optional) surface, backed by an embedded `redb`
+One `--auth-token-file`-gated (optional) surface, backed by an embedded `redb`
 store that never forgets a revision (ADR 20):
 
 - `POST /config` — submit a raw YAML config (the same document a `wayhouse
@@ -449,7 +449,7 @@ store that never forgets a revision (ADR 20):
   second or so of each other. A listener on the UI port is not detected (the
   controller does not know it): pass `confirm_within`.
 
-A `wayhouse` instance opts in with `--controller <url>` (+ `--controller-token` if
+A `wayhouse` instance opts in with `--controller <url>` (+ `--controller-token-file` if
 the controller requires one) **instead of** `--config <file>` — the two are
 mutually exclusive. On a controller outage `wayhouse` keeps running its
 last-applied config and retries the subscribe connection with capped
@@ -503,9 +503,9 @@ every existing client stays unaware HA exists). Reads (`GET
 /config`/`/config/subscribe`/`/intent/subscribe`/etc.) are served by
 whichever replica gets the request, straight from its own local copy — not
 a linearizable read, a deliberate relaxation justified in `docs/10`
-"Intra-tier HA (design)". `--ha-token` gates the new peer-only `/raft/*`
+"Intra-tier HA (design)". `--ha-token-file` gates the new peer-only `/raft/*`
 routes (`append`, `vote`, `snapshot`) — a separate secret from
-`--auth-token`. **HA combines with `--role slave`**: only the
+`--auth-token-file`. **HA combines with `--role slave`**: only the
 Raft leader subscribes to the parent and proposes each relayed revision into
 the group; the relay cursor (the highest parent revision absorbed, one per
 log) is replicated with the log, so a newly elected leader resumes where the
@@ -537,17 +537,17 @@ history must be replaced by a fresh one to join a hierarchy, per `docs/10`
 parent's current config and starts relaying both logs, exactly like a
 `--role slave` boot — the response body's `seeded_config_revision` is the
 parent's revision number seeded from (`null` if the parent's config log was
-empty at that moment). Same `--auth-token` gate as `/config*`/`/intent*`.
+empty at that moment). Same `--auth-token-file` gate as `/config*`/`/intent*`.
 
 ### `wayhouse-aggregator` — fleet reads and operational fan-out
 
-One `--auth-token`-gated (optional) surface fed by every instance's own push,
-plus a `--instance-token` this aggregator presents going back out to each
-instance's admin API (a separate secret from `--auth-token` — one gates calls
+One `--auth-token-file`-gated (optional) surface fed by every instance's own push,
+plus a `--instance-token-file` this aggregator presents going back out to each
+instance's admin API (a separate secret from `--auth-token-file` — one gates calls
 in, the other authenticates calls out):
 
 **Hierarchy**: `--parent-url` (+ `--tier-name`, required;
-`--parent-token`; `--parent-push-interval-sec`, default 10) makes this tier
+`--parent-token-file`; `--parent-push-interval-sec`, default 10) makes this tier
 also push its own merged view — every instance it currently knows,
 individually, with its name rewritten `"{tier_name}/{instance}"` — up to a
 parent aggregator's `POST /ingest`, on the same interval shape `wayhouse`'s own
@@ -662,7 +662,7 @@ Every broadcast response is `{"results": [{"instance", "status", "error", "detai
 that couldn't be reached; an instance that refuses (non-2xx) also carries
 `detail`, the first 200 bytes of its reply; a broadcast never fails or blocks on one bad
 instance. A `wayhouse` instance opts in with `--aggregator <url>` (+
-`--aggregator-token`, `--aggregator-instance`, `--aggregator-interval-sec`,
+`--aggregator-token-file`, `--aggregator-instance`, `--aggregator-interval-sec`,
 default 10s, and `--aggregator-admin-url`, the base URL the aggregator should
 fan out to when `http(s)://<settings.admin.listen>` is not reachable from it,
 e.g. in a container, behind NAT or a TLS terminator) — independent of `--controller`, pushing state and pulling
@@ -675,8 +675,8 @@ bearer tokens on the operator's behalf; the browser only ever holds a session
 cookie (`POST /ui/login`/`/ui/logout`, `GET /ui/session`), never a bearer
 token. Everything else is a thin, header-preserving proxy:
 `/api/fleet/*` → the `wayhouse-aggregator` routes above (`--aggregator-url`/
-`--aggregator-token`), `/api/config*` → the `wayhouse-controller` routes above
-(`--controller-url`/`--controller-token`), and `GET /ws/fleet` — a browser
+`--aggregator-token-file`), `/api/config*` → the `wayhouse-controller` routes above
+(`--controller-url`/`--controller-token-file`), and `GET /ws/fleet` — a browser
 WebSocket fed by one shared subscription to the aggregator's
 `/fleet/subscribe` (one aggregator connection total, fanned out to every
 connected browser, not one per tab). An open socket does not outlive its
@@ -742,7 +742,7 @@ minimum role gets `403` (distinct from `401`, which means no valid session
 at all).
 
 **Audit**: every write `wayhouse-ui` proxies carries an `X-Actor: <username>`
-header (`--ui-password` mode never sets it — there's no per-session
+header (`--ui-password-file` mode never sets it — there's no per-session
 identity there). `wayhouse-controller` records it per revision — `GET
 /config/revisions`' new `actor` field is the durable half of this audit
 trail. `wayhouse-aggregator` logs `(instance/pool, actor, verb)` via `tracing`
@@ -758,7 +758,7 @@ UI, **Configure > Features** shows each flag with its value, where the value com
 turning it off costs, and (with more than one node reporting) which nodes run it off or
 without the code. Everything below works the same on a single instance. The examples use the
 controller directly; they are valid in fish and bash (`$TOKEN` is the controller's
-`--auth-token`, `$CTL` its address, `$AGG` and `$AGG_TOKEN` the aggregator's address and its own `--auth-token`).
+`--auth-token-file`, `$CTL` its address, `$AGG` and `$AGG_TOKEN` the aggregator's address and its own `--auth-token-file`).
 
 | Symptom | Flip | Cost of flipping | Ends |
 |---|---|---|---|

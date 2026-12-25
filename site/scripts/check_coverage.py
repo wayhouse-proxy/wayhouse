@@ -2,8 +2,11 @@
 """Fails when something users can see is not mentioned in the hand-written docs.
 
 Checks that every config key, command-line flag, metric, runtime feature flag and Cargo feature
-appears in the Markdown under docs/ (the generated Reference pages do not count, they list
-everything by construction). Known gaps are listed in docs/coverage-allowlist.txt, one
+appears in the Manual (docs/manual/ and the guides sync_docs.py places there; the design
+chapters and the Deep dive do not count), and every API route, screen and environment variable
+somewhere in the hand-written Markdown under docs/ (the generated Reference pages do not count,
+they list everything by construction). It also fails on a flag named without its `-file`
+ending, which the programs do not accept. Known gaps are listed in docs/coverage-allowlist.txt, one
 `kind name` per line; an entry that is now documented is an error too, so the list only shrinks.
 
 Usage: check_coverage.py [--write-allowlist] [--report]. Stdlib only.
@@ -15,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reference as ref  # noqa: E402
+import sync_docs  # noqa: E402
 
 DOCS = os.path.join(ref.REPO, "docs")
 ALLOWLIST = os.path.join(DOCS, "coverage-allowlist.txt")
@@ -22,6 +26,32 @@ ALLOWLIST = os.path.join(DOCS, "coverage-allowlist.txt")
 DEV_CRATES = {"wayhouse-bench", "wayhouse-settings"}
 USER_FEATURE_CRATES = {"wayhouse", "wayhouse-controller"}
 SKIP = ("superpowers", "design-system", "reference")
+# Kinds an operator sets or reads: these must be in the Manual.
+MANUAL_KINDS = {"config", "flag", "metric", "feature", "cargo-feature"}
+# Pages that keep old names on purpose: the decision log and the migration guide.
+HISTORY = ("09-technology-choices.md", "migrating.md")
+
+
+def pages():
+    """(path relative to docs/, text) of every hand-written page."""
+    for path in glob.glob(os.path.join(DOCS, "**", "*.md"), recursive=True):
+        rel = os.path.relpath(path, DOCS).replace(os.sep, "/")
+        if rel.split("/")[0] not in SKIP:
+            with open(path, encoding="utf-8") as f:
+                yield rel, f.read()
+
+
+def manual():
+    return "\n".join(text for rel, text in pages() if sync_docs.dest_of(rel)[0].startswith("manual/"))
+
+
+def stale_flags():
+    """`--x` in a page when only `--x-file` exists."""
+    flags = {i["flag"] for c in ref.cli_flags() for i in c["items"]}
+    renamed = {f[: -len("-file")] for f in flags if f.endswith("-file")} - flags
+    rx = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)(?![\w*-])")
+    return sorted("%s: %s" % (rel, m) for rel, text in pages() if rel not in HISTORY
+                  for m in set(rx.findall(text)) & renamed)
 
 
 def corpus():
@@ -31,11 +61,7 @@ def corpus():
     for path in glob.glob(os.path.join(DOCS, "reference", "openapi", "*.json")):
         with open(path, encoding="utf-8") as f:
             parts.append(f.read())
-    for path in glob.glob(os.path.join(DOCS, "**", "*.md"), recursive=True):
-        if os.path.relpath(path, DOCS).split(os.sep)[0] in SKIP:
-            continue
-        with open(path, encoding="utf-8") as f:
-            parts.append(f.read())
+    parts += [text for _, text in pages()]
     return "\n".join(parts)
 
 
@@ -86,8 +112,9 @@ def main(argv):
     if short:
         print("\n".join(short))
         return 1
-    text = corpus()
-    missing = sorted("%s %s" % (k, n) for k, n, rx in items() if not rx.search(text))
+    text, by_hand = corpus(), manual()
+    missing = sorted("%s %s" % (k, n) for k, n, rx in items()
+                     if not rx.search(by_hand if k in MANUAL_KINDS else text))
     total = sum(1 for _ in items())
     if "--write-allowlist" in argv:
         with open(ALLOWLIST, "w", encoding="utf-8") as f:
@@ -114,7 +141,10 @@ def main(argv):
         print("undocumented: %s  (document it in docs/, or add it to docs/coverage-allowlist.txt)" % m)
     for m in stale:
         print("now documented, remove from docs/coverage-allowlist.txt: %s" % m)
-    return 1 if new or stale else 0
+    wrong = stale_flags()
+    for w in wrong:
+        print("no such flag (did you mean the -file form?): %s" % w)
+    return 1 if new or stale or wrong else 0
 
 
 if __name__ == "__main__":

@@ -28,15 +28,15 @@ if every player should land somewhere.
 
 ## Matchers
 
-| `type`        | Matches on                                                                                                                                                                       |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always`      | Everything. Use it as the last rule.                                                                                                                                             |
-| `client_cidr` | The client's source IP, as a list of prefixes.                                                                                                                                   |
-| `dst`         | The destination IP the client connected to, as `cidrs:`. Only distinguishes addresses the host serves separately.                                                                |
-| `port`        | The destination port: a number or a `"lo-hi"` range.                                                                                                                             |
-| `first_bytes` | The first bytes of the connection: a `prefix:` (`hex:...` or `ascii:...`, up to 512 bytes) and/or a `length: { min, max }` window. On TCP, the length is what one peek returned. |
-| `sni`         | The hostname in a TLS ClientHello, with `host:` patterns that are exact, `*.suffix` or `.suffix`. TCP only. The proxy only peeks at the hello; TLS ends at the backend.          |
-| `sniffer`     | A verdict from a WASM sniffer, see [Sniffers](../../sniffers.md).                                                                                                                |
+| `type`        | Matches on                                                                                                                                                                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `always`      | Everything. Use it as the last rule.                                                                                                                                                                                                                      |
+| `client_cidr` | The client's source IP, as a list of prefixes.                                                                                                                                                                                                            |
+| `dst`         | The destination IP the client connected to, as `cidrs:`. Only distinguishes addresses the host serves separately.                                                                                                                                         |
+| `port`        | The destination port: a number or a `"lo-hi"` range.                                                                                                                                                                                                      |
+| `first_bytes` | The first bytes of the connection: a `prefix:` (`hex:...` or `ascii:...`, up to 512 bytes) and/or a `length: { min: 1, max: 64 }` window (both required, both inclusive). On TCP, the length is what one peek returned; on UDP it is the datagram length. |
+| `sni`         | The hostname in a TLS ClientHello, with `host:` patterns that are exact, `*.suffix` or `.suffix`. TCP only. The proxy only peeks at the hello; TLS ends at the backend.                                                                                   |
+| `sniffer`     | A verdict from a WASM sniffer, see [Sniffers](../../sniffers.md).                                                                                                                                                                                         |
 
 ## Route by hostname (TLS)
 

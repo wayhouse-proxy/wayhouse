@@ -23,7 +23,7 @@ A proxy needs a few secrets: the admin bearer token, the gossip pre-shared key, 
 
 The file named by `--<name>-file` may also be a `vault://<mount>/<path>#<field>` reference to a KV version 2 secret. `live_secret` follows files and references while the process runs and hands the value on through a `RotatingSecret`, so the old one keeps working for a window. The UI's login password accepts only the newest value, and its OIDC client secret is read once. See [Tokens and secrets](../../manual/security/secrets-and-tokens.md).
 
-A trailing newline in a file is dropped. An empty secret is an error and never "no secret": a mis-mounted file must not quietly turn authentication off. There is deliberately no `--token <value>` form for the same reason as the first rule above.
+A trailing newline in a file is dropped. An empty secret is an error and never "no secret": a mis-mounted file must not quietly turn authentication off. There is deliberately no flag that takes the token itself, for the same reason as the first rule above.
 
 ## References in config
 

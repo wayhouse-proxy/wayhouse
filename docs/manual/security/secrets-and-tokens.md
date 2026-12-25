@@ -27,7 +27,7 @@ The login password of `wayhouse-ui` (`--ui-password-file`) has no such window: o
 
 A proxy takes a new `settings.admin.auth_token` on a reload and accepts the old one for 600 seconds.
 
-An enrolled node is given the newest value the controller holds. The controller's admin, proxy, agent and UI tokens must still differ after a change, or the change is refused. HA replicas must all get a new `--auth-token` or `--ha-token` within four intervals of each other. Do not enroll a controller or an aggregator until five intervals after the last program took a new token: a new node gets only the new value, and the others may still send the old one.
+An enrolled node is given the newest value the controller holds. The controller's admin, proxy, agent and UI tokens must still differ after a change, or the change is refused. HA replicas must all get a new `--auth-token-file` or `--ha-token-file` within four intervals of each other. Do not enroll a controller or an aggregator until five intervals after the last program took a new token: a new node gets only the new value, and the others may still send the old one.
 
 A file that is empty or missing leaves the last good value in place, and so does a value that is too short for a token the program checks. A token the program only sends, such as `--controller-token-file` on a proxy, has no length check: a truncated value is taken. A failed read is logged, and counted in `wayhouse_secret_refresh_failures_total` (`wayhouse-agent` and `wayhouse-certsync` serve no metrics, so they only log it).
 
@@ -111,15 +111,15 @@ A reference is followed like a file: a new version of the secret takes over as d
 
 ## Token files by binary
 
-| Flag                             | Used by                   | The token is for                                                                                                                                        |
-| -------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--aggregator-token-file`        | `wayhouse`, `wayhouse-ui` | What the proxy presents on every push to `--aggregator`, or what the UI presents to `--aggregator-url`, when the aggregator has its own `--auth-token`. |
-| `--instance-token-file`          | `wayhouse-aggregator`     | What the aggregator presents when it fans a command out to each proxy's admin API (`settings.admin.auth_token`). A separate secret from `--auth-token`. |
-| `--plugin-overlay-token-file`    | `wayhouse`                | What the proxy presents to `--plugin-overlay-url`, if the controller requires one.                                                                      |
-| `--tunnel-controller-token-file` | `wayhouse`                | What the proxy presents to `--tunnel-controller-url`. See [Reach origins over WireGuard](../pools/wireguard-tunnel.md).                                 |
-| `--ha-join-proof-file`           | `wayhouse-controller`     | The join proof that came with a controller replica's enrollment code. See [Enroll a node](../operate/enroll-a-node.md).                                 |
+| Flag                             | Used by                   | The token is for                                                                                                                                             |
+| -------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--aggregator-token-file`        | `wayhouse`, `wayhouse-ui` | What the proxy presents on every push to `--aggregator`, or what the UI presents to `--aggregator-url`, when the aggregator has its own `--auth-token-file`. |
+| `--instance-token-file`          | `wayhouse-aggregator`     | What the aggregator presents when it fans a command out to each proxy's admin API (`settings.admin.auth_token`). A separate secret from `--auth-token-file`. |
+| `--plugin-overlay-token-file`    | `wayhouse`                | What the proxy presents to `--plugin-overlay-url`, if the controller requires one.                                                                           |
+| `--tunnel-controller-token-file` | `wayhouse`                | What the proxy presents to `--tunnel-controller-url`. See [Reach origins over WireGuard](../pools/wireguard-tunnel.md).                                      |
+| `--ha-join-proof-file`           | `wayhouse-controller`     | The join proof that came with a controller replica's enrollment code. See [Enroll a node](../operate/enroll-a-node.md).                                      |
 
-The environment variables follow the rule above: `WAYHOUSE_AGGREGATOR_TOKEN`, `WAYHOUSE_CONTROLLER_TOKEN` (the token a UI or node uses to reach the controller) and `WAYHOUSE_INGEST_TOKEN` (the telemetry token the controller hands to an enrolled aggregator or proxy, the same secret as the aggregator's `--ingest-token`) all name a secret the same way.
+The environment variables follow the rule above: `WAYHOUSE_AGGREGATOR_TOKEN`, `WAYHOUSE_CONTROLLER_TOKEN` (the token a UI or node uses to reach the controller) and `WAYHOUSE_INGEST_TOKEN` (the telemetry token the controller hands to an enrolled aggregator or proxy, the same secret as the aggregator's `--ingest-token-file`) all name a secret the same way.
 
 Bearer tokens are only sent over `https://`. Plain `http://` to a host that is not loopback is refused unless you pass `--allow-insecure-controller`, which is meant for a network that is private by construction. HA replicas have their own flag, `--allow-insecure-ha`. A request to the same machine (`localhost`, `127.0.0.0/8`, `::1`) never goes through `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, so a token sent over plain `http://` does not leave it.
 

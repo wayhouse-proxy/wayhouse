@@ -64,8 +64,24 @@ cargo build --release          # binaries land in target/release/
 make ui                        # the UI frontend, only if you run wayhouse-ui
 ```
 
-Optional Cargo features can be switched off to slim the proxy down (for example
-`--no-default-features`); the [feature flags reference](../../reference/index.md) lists them.
+The proxy has optional Cargo features, all on by default. Build without the ones you do not
+need, for a smaller binary:
+
+```sh
+cargo build --release -p wayhouse --no-default-features                   # none of them
+cargo build --release -p wayhouse --no-default-features --features tunnel # just the tunnel
+```
+
+| Feature         | What it adds                                                     |
+| --------------- | ---------------------------------------------------------------- |
+| `wasm-sniffers` | Loading [sniffer modules](../../sniffers.md).                    |
+| `grpc-resolver` | gRPC [external resolvers](../extend/resolvers.md).               |
+| `dns-srv`       | The DNS SRV [backend source](../pools/backend-sources.md).       |
+| `tunnel`        | The [WireGuard tunnel](../pools/wireguard-tunnel.md) to origins. |
+| `gossip`        | [Regional health](../pools/regional-health.md).                  |
+
+A config that needs a missing feature is refused at startup with a message naming it. The
+controller has one optional feature, `acme` (certificate issuance), also on by default.
 
 ## Check the version
 

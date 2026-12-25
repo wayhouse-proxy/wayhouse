@@ -72,24 +72,36 @@ Extracting from source text is less exact than asking the compiler, and it fails
 way: if a refactor changes how routes are declared, the extractor finds fewer of them and the
 page just gets shorter. That is why the coverage check has a **minimum count per kind**.
 
+## The API pages
+
+The route lists and request shapes of the four HTTP APIs come from the code itself, not from
+text extraction. Handlers carry `utoipa` annotations, each program assembles them into an
+OpenAPI 3.1 document, and the rendering is checked in under `docs/reference/openapi/`.
+`openapi_pages.py` turns those files into the per-route pages. Tests keep them honest: one
+fails when a checked-in file is stale (`make update-openapi` rewrites them), one when a route is
+served without a description or described without being served, and for the proxy's hand-written
+mirror types, one compares their keys with the real JSON.
+
 ## Making sure nothing is missing
 
 "Document every feature" is only achievable if it is enforced, so CI enforces it twice.
 
-**Options.** `check_coverage.py` takes every config key, flag, metric, runtime flag, endpoint,
-screen and environment variable from the extractors and checks that the hand-written pages
-(not the generated Reference, which lists everything by construction) mention it. Known gaps
-sit in `docs/coverage-allowlist.txt`. The list works as a ratchet: a new undocumented item
-fails the check, and so does a listed item that has since been documented, so the file only
-shrinks and doubles as the Manual's to-do list. The check runs in the `docs` job of the main CI
-workflow, so a gap cannot merge, and it is deliberately not part of the Pages workflow, so a gap
-can never block a site deploy.
+**Options.** `check_coverage.py` takes every config key, flag, metric, runtime flag, Cargo
+feature, endpoint, screen and environment variable from the extractors and checks that the
+hand-written pages mention it. The generated Reference does not count, because it lists
+everything by construction. What an operator sets or reads (keys, flags, metrics and feature
+switches) has to be in the **Manual**: a mention in a design chapter is not enough. The check also
+fails on a flag written without its `-file` ending, since the programs take secrets only from
+files. Known gaps sit in `docs/coverage-allowlist.txt`. The list works as a ratchet: a new
+undocumented item fails the check, and so does a listed item that has since been documented. The
+check runs in the `checks` job of the main CI workflow, so a gap cannot merge, and it is
+deliberately not part of the Pages workflow, so a gap can never block a site deploy.
 
 **Mechanisms.** Options are only half of a feature. Internal mechanisms such as caching, gossip,
 retry and backoff, signing and the release pipeline have no flag to grep for. `docs/deep-dive/topics.tsv`
 maps every source file to the Deep dive topic that explains it, and `check_deep_dive.py` fails
 when a file belongs to no topic, so new code cannot appear without a place for its explanation.
-A topic is `todo` until its page exists.
+A topic is `todo` until its page exists. CI runs it beside the coverage check.
 
 ## Publishing
 

@@ -23,17 +23,25 @@ variable.
 ## Then by theme
 
 - **Routing and clients:** [route players by rules](routing/route-by-rules.md),
-  [keep the client IP](routing/keep-client-ip.md).
-- **Security and limits:** [protect a listener](security/protect-a-listener.md).
+  [keep the client IP](routing/keep-client-ip.md),
+  [steer players with DNS](../global-steering.md).
+- **Pools and backends:** [pools and health checks](pools/pools.md),
+  [backend sources](pools/backend-sources.md),
+  [the WireGuard tunnel](pools/wireguard-tunnel.md),
+  [regional health](pools/regional-health.md).
+- **Security and limits:** [protect a listener](security/protect-a-listener.md),
+  [secrets and tokens](security/secrets-and-tokens.md),
+  [rotate keys](security/rotate-keys.md), [single sign-on](security/single-sign-on.md).
 - **Operating:** [drain and maintain](operate/drain-and-maintain.md),
   [monitor](operate/monitor.md), [the admin console](operate/console.md),
-  [process flags](operate/process-settings.md), [feature flags](operate/feature-flags.md),
-  upgrading.
-- **Extending:** [registries and update checks](extend/registries.md).
-- **Certificates, plugins, sniffers, web sites and the admin UI** have their own sections.
+  [config revisions](operate/config-revisions.md), [enroll a node](operate/enroll-a-node.md),
+  [a replicated controller](operate/controller-ha.md),
+  [the fleet API](operate/fleet-api.md), [process flags](operate/process-settings.md),
+  [feature flags](operate/feature-flags.md), [upgrading](../upgrading.md).
+- **Certificates:** [ACME certificates](../acme.md).
+- **Extending:** [resolvers](extend/resolvers.md), [sniffers](../sniffers.md),
+  [plugins](../plugins.md), [registries and update checks](extend/registries.md).
+- **Web sites:** [the web front door](../web-proxy.md).
 
-> [!NOTE]
-> The manual is being written theme by theme. Where a theme has no page yet, the
-> [Reference](../reference/index.md) lists every key, flag, endpoint, screen and metric, and
-> the [Deep dive](../deep-dive/index.md) explains how each feature works. The coverage list
-> in `docs/coverage-allowlist.txt` is the to-do list for the manual.
+The [Reference](../reference/index.md) lists every key, flag, endpoint, screen and metric, and
+the [Deep dive](../deep-dive/index.md) explains how each feature works.
