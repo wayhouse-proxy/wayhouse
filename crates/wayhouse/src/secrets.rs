@@ -212,6 +212,10 @@ pub struct Live {
     /// Set once the "gossip needs a restart" warning was logged, so it is not repeated on every
     /// reload (a mesh that is configured but failed to start would otherwise warn each time).
     pub gossip_warned: std::sync::atomic::AtomicBool,
+    /// The last controller revision applied and its config text. The pushed revisions and the
+    /// re-fetch after an overlay change both apply under this lock, so neither can put an older
+    /// revision back over a newer one.
+    pub last_revision: tokio::sync::Mutex<Option<(u64, String)>>,
 }
 
 /// Why [`Live::prepare`] refused a config.

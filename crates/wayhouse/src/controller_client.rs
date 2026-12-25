@@ -354,28 +354,80 @@ pub async fn watch_admin_reloads(
         let _ = tokio::time::timeout(Duration::ZERO, admin.notified()).await;
 
         let (revision, text) = refetch(&base_url, &token).await;
-        match wayhouse_config::parse_str(&crate::plugin_overlay::merge(&text)) {
-            Ok(cfg) => {
-                let applied = crate::reload::apply_config(
-                    cfg,
-                    &handle,
-                    &resolvers,
-                    sniffer_loader.as_deref(),
-                    &sniffers,
-                    &live,
-                    "admin-triggered overlay change",
-                )
-                .await;
-                if applied == Applied::Yes {
-                    note_applied(revision);
-                }
-            }
-            Err(e) => tracing::error!(
-                error = %e,
-                "re-fetched controller config failed to parse after an admin-triggered reload"
-            ),
-        }
+        apply_refetched(
+            revision,
+            text,
+            &handle,
+            &resolvers,
+            sniffer_loader.as_deref(),
+            &sniffers,
+            &live,
+        )
+        .await;
     }
+}
+
+/// Applies the config [`watch_admin_reloads`] fetched.
+async fn apply_refetched(
+    revision: u64,
+    text: String,
+    handle: &RuntimeHandle,
+    resolvers: &Resolvers,
+    sniffer_loader: Option<&SnifferLoader>,
+    sniffers: &Sniffers,
+    live: &Live,
+) {
+    if let Err(e) = apply_revision(
+        revision,
+        text,
+        handle,
+        resolvers,
+        sniffer_loader,
+        sniffers,
+        live,
+        "admin-triggered overlay change",
+    )
+    .await
+    {
+        tracing::error!(
+            error = %e,
+            "re-fetched controller config failed to parse after an admin-triggered reload"
+        );
+    }
+}
+
+/// Applies `text`, revision `revision`. If a newer revision was applied while this one was on
+/// its way, that one is applied again instead: the overlays it is merged with may be new.
+#[allow(clippy::too_many_arguments)] // same flat wiring as `run`
+async fn apply_revision(
+    revision: u64,
+    text: String,
+    handle: &RuntimeHandle,
+    resolvers: &Resolvers,
+    sniffer_loader: Option<&SnifferLoader>,
+    sniffers: &Sniffers,
+    live: &Live,
+    source_desc: &str,
+) -> Result<Applied, wayhouse_config::ConfigError> {
+    let mut last = live.last_revision.lock().await;
+    let newer = last.clone().filter(|(newest, _)| *newest > revision);
+    let (revision, text) = newer.unwrap_or((revision, text));
+    let cfg = wayhouse_config::parse_str(&crate::plugin_overlay::merge(&text))?;
+    let applied = crate::reload::apply_config(
+        cfg,
+        handle,
+        resolvers,
+        sniffer_loader,
+        sniffers,
+        live,
+        source_desc,
+    )
+    .await;
+    if applied == Applied::Yes {
+        note_applied(revision);
+        *last = Some((revision, text));
+    }
+    Ok(applied)
 }
 
 async fn apply_sse_event(
@@ -388,24 +440,20 @@ async fn apply_sse_event(
 ) -> Option<(u64, bool)> {
     let SseRevision { revision, config } = parse_sse_event(event)?;
 
-    match wayhouse_config::parse_str(&crate::plugin_overlay::merge(&config)) {
-        Ok(cfg) => {
-            let applied = crate::reload::apply_config(
-                cfg,
-                handle,
-                resolvers,
-                sniffer_loader,
-                sniffers,
-                live,
-                &format!("controller revision {revision}"),
-            )
-            .await;
-            match applied {
-                Applied::Yes => note_applied(revision),
-                Applied::Rejected => {}
-                Applied::SecretsUnavailable => return Some((revision, true)),
-            }
-        }
+    let applied = apply_revision(
+        revision,
+        config,
+        handle,
+        resolvers,
+        sniffer_loader,
+        sniffers,
+        live,
+        &format!("controller revision {revision}"),
+    )
+    .await;
+    match applied {
+        Ok(Applied::Yes | Applied::Rejected) => {}
+        Ok(Applied::SecretsUnavailable) => return Some((revision, true)),
         Err(e) => {
             metrics::counter!(m::CONFIG_RELOAD, "result" => "failed").increment(1);
             tracing::error!(
@@ -574,6 +622,48 @@ mod tests {
         let sealed = "schema_version: 4\nsettings:\n  admin:\n    auth_token: { secret: admin-token }\npools:\n  - name: p\n    targets: [\"127.0.0.1:9\"]\n    health_check:\n      type: none\nlisteners:\n  - name: l\n    bind: \"127.0.0.1:0\"\n    pool: p\n";
         assert_eq!(apply(sealed.to_owned()).await, Some((7, true)));
         assert_eq!(apply("pools: [".to_owned()).await, Some((7, false)));
+        runtime
+            .shutdown_with_grace(Duration::from_millis(100))
+            .await;
+    }
+
+    /// The re-fetch for an overlay change and the pushed revisions run side by side, so a fetch
+    /// that was slow to apply can end up behind a newer push.
+    #[tokio::test]
+    async fn a_slow_refetch_does_not_put_an_older_revision_back() {
+        let yaml = |target: &str| {
+            format!(
+                "pools:\n  - {{ name: p, targets: [\"{target}\"], health_check: {{ type: none }} }}\nlisteners:\n  - {{ name: l, bind: \"127.0.0.1:0\", pool: p }}\n"
+            )
+        };
+        let runtime = wayhouse_core::Runtime::start(
+            wayhouse_core::Snapshot::from_config(
+                &wayhouse_config::parse_str(&yaml("127.0.0.1:1")).unwrap(),
+            ),
+            Arc::default(),
+            1,
+        );
+        let handle = runtime.handle();
+        let (resolvers, sniffers, live) =
+            (Resolvers::default(), Sniffers::default(), Live::default());
+        let targets = || {
+            handle.current().pools["p"]
+                .backends()
+                .iter()
+                .map(|b| b.addr.port())
+                .collect::<Vec<_>>()
+        };
+        let ev = event(6, &yaml("127.0.0.1:6"));
+        apply_sse_event(&ev, &handle, &resolvers, None, &sniffers, &live).await;
+        assert_eq!(targets(), [6]);
+
+        // Fetched before revision 6 was pushed, for an overlay change that must still land.
+        handle
+            .backend_overlay()
+            .add("p", "127.0.0.1:9".parse().unwrap());
+        let old = yaml("127.0.0.1:5");
+        apply_refetched(5, old, &handle, &resolvers, None, &sniffers, &live).await;
+        assert_eq!(targets(), [6, 9]);
         runtime
             .shutdown_with_grace(Duration::from_millis(100))
             .await;
