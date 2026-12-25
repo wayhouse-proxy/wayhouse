@@ -3330,4 +3330,60 @@ mod tests {
             );
         }
     }
+
+    /// A trial that ran out is reverted, and the reverted revision's log entry is scrubbed. A
+    /// replica that replays the scrubbed log must still write the revert, or every later revision
+    /// has another number there.
+    #[tokio::test]
+    async fn a_replay_of_a_scrubbed_trial_still_writes_the_revert() {
+        let mut on_trial = config_entry(2, &cfg("two"));
+        let EntryPayload::Normal(WriteRequest::Config { trial, .. }) = &mut on_trial.payload else {
+            panic!("not a config entry");
+        };
+        *trial = Some(crate::confirm::Trial {
+            revert_to: 1,
+            deadline_ms: 1,
+            reasons: Vec::new(),
+        });
+        let revert = normal_entry(
+            3,
+            WriteRequest::RevertConfig {
+                revision: 2,
+                actor: None,
+            },
+        );
+        let (mut leader, _d1) = test_sm();
+        append_and_apply(
+            &mut leader,
+            vec![
+                config_entry(1, &cfg("one")),
+                on_trial,
+                revert,
+                config_entry(4, &cfg("four")),
+            ],
+        )
+        .await;
+        assert_eq!(leader.config.store.current_revision().unwrap(), Some(4));
+        assert!(
+            !log_text(&leader, 2).contains(TOKEN),
+            "the entry is scrubbed"
+        );
+        let replay: Vec<Entry<TypeConfig>> = (1..=4)
+            .map(|i| {
+                let raw = leader.log.get(u64::to_be_bytes(i)).unwrap().unwrap();
+                serde_json::from_slice(&raw).unwrap()
+            })
+            .collect();
+
+        let (mut follower, _d2) = test_sm();
+        append_and_apply(&mut follower, replay).await;
+        assert_eq!(follower.config.store.current_revision().unwrap(), Some(4));
+        for r in 1..=4 {
+            assert_eq!(
+                follower.config.store.get(r).unwrap(),
+                leader.config.store.get(r).unwrap(),
+                "revision {r}"
+            );
+        }
+    }
 }

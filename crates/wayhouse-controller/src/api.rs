@@ -232,11 +232,15 @@ impl AppState {
     /// The revision on trial, if its trial is live: the record names the newest revision every
     /// subscriber sees (a canary revision above it reaches one group only, so it does not end the
     /// trial). Any newer promoted revision retires it, so there is nothing to clear.
+    ///
+    /// Unlike [`Self::current_for_group`] this counts a scrubbed revision: a replica that replays
+    /// the leader's scrubbed log must decide as the leader did when it had the plaintext.
     pub fn pending(&self) -> Result<Option<Pending>, StoreError> {
         let Some(raw) = self.pending.get(PENDING_KEY)? else {
             return Ok(None);
         };
-        let live = self.current_for_group(None, None)?.map(|(rev, _)| rev);
+        let newest = self.store.current_revision()?.unwrap_or(0);
+        let live = (1..=newest).rev().find(|&rev| self.is_visible(rev, None));
         Ok(serde_json::from_slice::<Pending>(&raw)
             .ok()
             .filter(|p| Some(p.revision) == live))
