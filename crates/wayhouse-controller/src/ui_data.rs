@@ -905,7 +905,11 @@ impl UiStore {
                 };
                 // A node id belongs to one controller code: checked here, in the atomic step, so
                 // two admins minting at once on different replicas cannot both get it.
-                if *kind == Kind::Enrollment && value["role"] == "controller" {
+                // A pool code has no id of its own (each redeem gets one), so it takes none.
+                if *kind == Kind::Enrollment
+                    && value["role"] == "controller"
+                    && value["node_id"].is_u64()
+                {
                     for (other, rec) in self.list(Kind::Enrollment)? {
                         if other != *name
                             && rec["role"] == "controller"

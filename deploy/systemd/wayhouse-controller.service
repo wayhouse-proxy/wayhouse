@@ -24,6 +24,8 @@ ExecStart=/usr/local/bin/wayhouse-controller \
   --data-dir=/var/lib/wayhouse/controller \
   --plugins \
   --secret-key-file=/var/lib/wayhouse/secret.keys
+# Above the 4096 connections each HTTP listener holds; systemd's default is 1024.
+LimitNOFILE=65536
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

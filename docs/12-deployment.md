@@ -837,7 +837,9 @@ wayhouse-controller --listen 0.0.0.0:8443 \
   handshake within 10 s. At most 16 handshakes may be pending per source (an IPv4
   address or an IPv6 /64); more are closed at once. At 512 pending handshakes in total a
   new connection is still accepted and the oldest pending handshake is dropped, so a
-  flood of idle connects cannot lock real clients out. A source may also open at most 20
+  flood of idle connects cannot lock real clients out. A finished handshake counts as pending
+  until the server takes the connection, so at the connection cap waiting peers stay bounded
+  too. A source may also open at most 20
   new connections a second on average (bursts of 64), so it cannot cycle connects under
   its pending cap. A limit being hit logs a warning (at most once a minute) and
   counts into `wayhouse_tls_handshakes_refused_total` / `wayhouse_tls_handshakes_evicted_total` on

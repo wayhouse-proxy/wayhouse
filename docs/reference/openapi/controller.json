@@ -3083,6 +3083,16 @@
             },
             "description": "Adopted. `seeded_config_revision` is the parent's revision this tier started from, `null` if the parent had none."
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "`parent_token` would travel over plain http beyond loopback."
+          },
           "409": {
             "content": {
               "application/json": {

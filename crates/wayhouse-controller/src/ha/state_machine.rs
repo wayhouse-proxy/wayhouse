@@ -2743,6 +2743,37 @@ mod tests {
         );
     }
 
+    /// A trial planned while revision 1 was live, committed after someone else's revision 2.
+    #[tokio::test]
+    async fn a_trial_falls_back_to_what_was_live_when_it_landed() {
+        let trial = crate::confirm::Trial {
+            revert_to: 1,
+            deadline_ms: 9_000,
+            reasons: vec!["admin_listen".into()],
+        };
+        let (mut a, _a) = test_sm();
+        apply_one(&mut a, 1, trial_config(b"pools: []", None)).await;
+        apply_one(&mut a, 2, trial_config(b"pools: [] # b", None)).await;
+        apply_one(
+            &mut a,
+            3,
+            trial_config(b"pools: [] # c", Some(trial.clone())),
+        )
+        .await;
+        assert_eq!(a.config.pending().unwrap().unwrap().trial.revert_to, 2);
+
+        // The same for a canary that is promoted with a trial.
+        let canary = WriteRequest::Config {
+            bytes: b"pools: [] # d".to_vec(),
+            stage: crate::api::Stage::canary("eu".into()),
+            actor: None,
+            trial: None,
+        };
+        apply_one(&mut a, 4, canary).await;
+        apply_one(&mut a, 5, WriteRequest::PromoteTrial { revision: 4, trial }).await;
+        assert_eq!(a.config.pending().unwrap().unwrap().trial.revert_to, 3);
+    }
+
     #[tokio::test]
     async fn a_trial_is_replicated_confirmed_and_carried_in_the_snapshot() {
         let trial = crate::confirm::Trial {

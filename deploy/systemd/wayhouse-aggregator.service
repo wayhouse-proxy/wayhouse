@@ -12,6 +12,8 @@ LoadCredential=ingest-token:/etc/wayhouse/credentials/ingest-token
 ExecStart=/usr/local/bin/wayhouse-aggregator \
   --listen=127.0.0.1:9902 \
   --instance-url-allow=127.0.0.0/8
+# Above the 4096 connections each HTTP listener holds; systemd's default is 1024.
+LimitNOFILE=65536
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

@@ -17,6 +17,9 @@ use super::TypeConfig;
 
 const VOTE_KEY: &[u8] = b"vote";
 const LAST_PURGED_KEY: &[u8] = b"last_purged";
+/// Most stored bytes in one replication batch (one entry may exceed it alone). An append has to
+/// finish within a heartbeat interval, and the peer takes at most `routes::MAX_APPEND_BODY`.
+const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 fn encode_idx(idx: u64) -> [u8; 8] {
     idx.to_be_bytes()
@@ -69,6 +72,29 @@ impl RaftLogReader<TypeConfig> for LogStore {
             let entry: openraft::Entry<TypeConfig> =
                 serde_json::from_slice(&v).map_err(Self::io_err)?;
             out.push(entry);
+        }
+        Ok(out)
+    }
+
+    /// The first entries of `start..end` that fit [`MAX_BATCH_BYTES`], at least one. A stored
+    /// entry is the JSON that also goes over the wire, so its length is the size sent.
+    async fn limited_get_log_entries(
+        &mut self,
+        start: u64,
+        end: u64,
+    ) -> Result<Vec<openraft::Entry<TypeConfig>>, StorageError<NodeIdT>> {
+        let mut out = Vec::new();
+        let mut bytes = 0;
+        for item in self
+            .entries
+            .range::<[u8; 8], _>(encode_idx(start)..encode_idx(end))
+        {
+            let (_, v) = item.map_err(Self::io_err)?;
+            bytes += v.len();
+            if !out.is_empty() && bytes > MAX_BATCH_BYTES {
+                break;
+            }
+            out.push(serde_json::from_slice(&v).map_err(Self::io_err)?);
         }
         Ok(out)
     }
@@ -131,13 +157,14 @@ impl RaftLogStorage<TypeConfig> for LogStore {
         I: IntoIterator<Item = openraft::Entry<TypeConfig>> + Send,
         I::IntoIter: Send,
     {
+        // One transaction for the batch: a commit per entry costs a follower the time it has
+        // to answer in.
+        let mut batch = crate::kv::Batch::default();
         for entry in entries {
-            let idx = entry.get_log_id().index;
             let bytes = serde_json::to_vec(&entry).map_err(Self::io_err)?;
-            self.entries
-                .insert(encode_idx(idx), bytes)
-                .map_err(Self::io_err)?;
+            batch.insert(encode_idx(entry.get_log_id().index), bytes);
         }
+        self.entries.apply_batch(batch).map_err(Self::io_err)?;
         self.entries.flush_async().await.map_err(Self::io_err)?;
         callback.log_io_completed(Ok(()));
         Ok(())
@@ -353,6 +380,28 @@ mod tests {
         let mut reopened = LogStore::open(&db).unwrap();
         let state = reopened.get_log_state().await.unwrap();
         assert_eq!(state.last_log_id.unwrap().index, 2);
+    }
+
+    #[tokio::test]
+    async fn a_replication_batch_is_bounded_in_bytes_but_never_empty() {
+        let (mut store, _dir) = open();
+        let big = |i| config_entry(i, vec![b'x'; MAX_BATCH_BYTES / 20]);
+        seed(&store, &(1..=20).map(big).collect::<Vec<_>>());
+        let batch = store.limited_get_log_entries(1, 21).await.unwrap();
+        let bytes: usize = batch
+            .iter()
+            .map(|e| serde_json::to_vec(e).unwrap().len())
+            .sum();
+        assert!(batch.len() > 1 && bytes <= MAX_BATCH_BYTES, "{bytes}");
+        assert_eq!(batch[0].get_log_id().index, 1);
+
+        // One entry over the limit still goes out, alone.
+        seed(
+            &store,
+            &[config_entry(21, vec![b'x'; MAX_BATCH_BYTES]), entry(22)],
+        );
+        let batch = store.limited_get_log_entries(21, 23).await.unwrap();
+        assert_eq!(batch.len(), 1);
     }
 
     #[tokio::test]

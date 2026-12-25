@@ -537,7 +537,10 @@ history must be replaced by a fresh one to join a hierarchy, per `docs/10`
 parent's current config and starts relaying both logs, exactly like a
 `--role slave` boot — the response body's `seeded_config_revision` is the
 parent's revision number seeded from (`null` if the parent's config log was
-empty at that moment). Same `--auth-token` gate as `/config*`/`/intent*`.
+empty at that moment, or the parent did not answer within 10 s; the tier then
+seeds as soon as it does). A `parent_token` with a plain `http://` parent beyond
+loopback is refused with `400`, unless the controller runs with
+`--allow-insecure-controller`. Same `--auth-token` gate as `/config*`/`/intent*`.
 
 ### `wayhouse-aggregator` — fleet reads and operational fan-out
 

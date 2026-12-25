@@ -701,13 +701,15 @@ impl TlsListener {
                 let (config, tx) = (config.clone(), tx.clone());
                 let task = tokio::spawn(async move {
                     let result = handshake(stream, config, &limits).await;
-                    drop(slot); // no longer pending, even while `ready` is full
                     match result {
                         Ok(tls) => {
                             let _ = tx.send((tls, peer)).await;
                         }
                         Err(e) => tracing::debug!(%peer, error = %e, "TLS handshake failed"),
                     }
+                    // Only now: while `ready` is full (the server is at its connection cap),
+                    // a finished handshake still waits, and only the slot bounds how many do.
+                    drop(slot);
                 });
                 handshakes
                     .lock()
