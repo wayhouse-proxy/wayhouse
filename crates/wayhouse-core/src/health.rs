@@ -167,7 +167,11 @@ fn sweep(
                     .as_ref()
                     .filter(|_| crate::flags::on(GOSSIP_VERDICTS))
                 {
-                    fabric.handle.publish_backend_health(backend.addr, ok);
+                    // The verdict after `rise`/`fall`, not this one probe: a single lost probe
+                    // must not vote a backend down for the whole domain.
+                    fabric
+                        .handle
+                        .publish_backend_health(backend.addr, backend.locally_healthy());
                 }
             });
         }
@@ -306,6 +310,20 @@ mod tests {
         assert!(backend.is_healthy());
     }
 
+    /// The mesh task handles a published vote asynchronously, so poll for it.
+    #[cfg(feature = "gossip")]
+    async fn votes_become(fabric: &GossipFabric, addr: SocketAddr, want: (usize, usize)) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while fabric.handle.domain_votes(addr) != want {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "votes stayed {:?}, want {want:?}",
+                fabric.handle.domain_votes(addr)
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     #[cfg(feature = "gossip")]
     #[tokio::test]
     async fn sweep_publishes_and_then_reads_back_its_own_quorum_verdict() {
@@ -330,26 +348,27 @@ mod tests {
             quorum_fraction: 0.66,
         };
 
-        // The first sweep probes (fails) and publishes "down"; every sweep
-        // after that just re-reads the domain view (the backend isn't due
-        // for another probe yet). The publish is processed asynchronously
-        // by the mesh task, so it may take more than one sweep before this
-        // instance's own vote has landed back in its own domain view —
-        // poll rather than assume a fixed call count.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
+        // One failed probe is not a verdict (`fall` = 3): the vote stays "up".
+        backend.force_due();
+        sweep_and_settle(&snap, Some(&fabric)).await;
+        votes_become(&fabric, backend.addr, (1, 0)).await;
+        sweep_and_settle(&snap, Some(&fabric)).await;
+        assert!(backend.is_healthy(), "one lost probe took the backend out");
+
+        // The third failure in a row is, and the vote follows.
+        for _ in 0..2 {
+            backend.force_due();
             sweep_and_settle(&snap, Some(&fabric)).await;
-            if !backend.is_healthy() {
-                break;
-            }
-            if tokio::time::Instant::now() > deadline {
-                panic!("backend was never overridden down by the domain view");
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        // Still locally "healthy" (fall = 3, only ever probed once per
-        // sweep) — the override is purely from the domain view.
-        assert_eq!(fabric.handle.domain_votes(backend.addr), (0, 1));
+        assert!(!backend.locally_healthy());
+        votes_become(&fabric, backend.addr, (0, 1)).await;
+
+        // Healthy again by this proxy's own streak: only the domain's verdict holds it down.
+        backend.observe(true);
+        backend.observe(true);
+        assert!(backend.locally_healthy());
+        sweep_and_settle(&snap, Some(&fabric)).await;
+        assert!(!backend.is_healthy());
 
         // Switching `gossip_verdicts` off drops the mesh's verdict at the next sweep: the
         // backend is judged by this proxy's own checks again.
