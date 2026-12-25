@@ -20,14 +20,14 @@ esac
 # --replace or a silently older toolchain would otherwise pass the version check above.
 go_want=$(sed -n 's/^FROM --platform=\$BUILDPLATFORM golang:\([0-9][0-9.]*\)-alpine@sha256:[0-9a-f]* AS caddy-build$/\1/p' deploy/Dockerfile)
 net_want=$(sed -n 's/^ARG GOLANG_X_NET_VERSION=\([0-9][0-9.]*\)$/\1/p' deploy/Dockerfile)
-jose_want=$(sed -n 's/^ARG GO_JOSE_VERSION=\([0-9][0-9.]*\)$/\1/p' deploy/Dockerfile)
-[ -n "$go_want" ] && [ -n "$net_want" ] && [ -n "$jose_want" ] || { echo "check-caddy-image: cannot read the Go, x/net and go-jose pins from deploy/Dockerfile" >&2; exit 1; }
+compress_want=$(sed -n 's/^ARG COMPRESS_VERSION=\([0-9][0-9.]*\)$/\1/p' deploy/Dockerfile)
+[ -n "$go_want" ] && [ -n "$net_want" ] && [ -n "$compress_want" ] || { echo "check-caddy-image: cannot read the Go, x/net and compress pins from deploy/Dockerfile" >&2; exit 1; }
 info=$(docker run --rm --cap-drop ALL --user 65532:65532 "$img" build-info)
 echo "$info" | grep -Eq "^go[[:space:]]+go$go_want\$" || { echo "check-caddy-image: the binary was not built with Go $go_want; build-info says:" >&2; echo "$info" >&2; exit 1; }
 # `caddy build-info` prints `dep<TAB>module<TAB>version`, and a replaced module's new version on the
 # next line as `=><TAB>module<TAB>version<TAB>hash`.
 echo "$info" | grep -Eq "^=>[[:space:]]+golang\.org/x/net[[:space:]]+v$net_want([[:space:]]|\$)" || { echo "check-caddy-image: the binary does not carry golang.org/x/net v$net_want; build-info says:" >&2; echo "$info" >&2; exit 1; }
-echo "$info" | grep -Eq "^=>[[:space:]]+github\.com/go-jose/go-jose/v4[[:space:]]+v$jose_want([[:space:]]|\$)" || { echo "check-caddy-image: the binary does not carry go-jose/v4 v$jose_want; build-info says:" >&2; echo "$info" >&2; exit 1; }
+echo "$info" | grep -Eq "^=>[[:space:]]+github\.com/klauspost/compress[[:space:]]+v$compress_want([[:space:]]|\$)" || { echo "check-caddy-image: the binary does not carry klauspost/compress v$compress_want; build-info says:" >&2; echo "$info" >&2; exit 1; }
 # Our --replace pins must not go below what Caddy's own go.mod asks for, or a bump of Caddy would
 # silently downgrade a dependency. A failed download is a warning, a confirmed downgrade fails.
 mod=$(curl -fsS --max-time 20 "https://raw.githubusercontent.com/caddyserver/caddy/v$want/go.mod" 2>/dev/null || true)
@@ -38,7 +38,7 @@ check_not_below() {
     { echo "check-caddy-image: Caddy $want requires $1 v$have, newer than the pinned v$2: bump the pin in deploy/Dockerfile" >&2; exit 1; }
 }
 check_not_below golang.org/x/net "$net_want"
-check_not_below github.com/go-jose/go-jose/v4 "$jose_want"
+check_not_below github.com/klauspost/compress "$compress_want"
 docker run --rm --entrypoint cat "$img" /etc/caddy/base.json | grep -q '"persist": false' ||
   { echo "check-caddy-image: base.json lacks admin.config.persist=false" >&2; exit 1; }
 echo "ok: $img is Caddy $want"
