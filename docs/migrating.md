@@ -14,6 +14,8 @@ The official plugins for ABI 0.4 are `acme-dns-cloudflare` 0.3.0, `pelican` 0.3.
 
 Under HA, upgrade every controller before you turn on `--session-store controller` for single sign-on: new sessions are refused while a member runs an older build.
 
+Every program now reads its token and password files again while it runs (before: once, at start) and takes over a changed value by itself, with a window in which the old one still works ([how](manual/security/secrets-and-tokens.md#change-a-token-without-a-restart)). A 0.5.0 program does not, so do not change a token until the whole fleet runs 0.6.0. After that, a new value written to a token file goes live without a restart, and every program that shares the token needs it within four minutes.
+
 Proxies now report themselves to the controller every 15 seconds (before: every 60). `--public-addr` is optional and only needed by a plugin that reads `fleet_nodes`.
 
 ## From 0.4.0 to 0.5.0
@@ -487,8 +489,8 @@ Skip this unless you want to publish HTTP(S) sites through the same entry node.
 - Run **`wayhouse-web-sync`** (a binary inside the `wayhouse` image, started with
   `entrypoint: /usr/local/bin/wayhouse-web-sync`) next to `wayhouse` and a Caddy. Without
   a `web:` section it sends nothing and Caddy keeps its base configuration.
-- Use the **`wayhouse-caddy`** image (stock Caddy 2.11.7 built with a patched Go,
-  `golang.org/x/net` and `go-jose/v4`, without `curl`, uid 65532, high ports, no capabilities) rather than the upstream
+- Use the **`wayhouse-caddy`** image (stock Caddy 2.11.9 built with a patched Go,
+  `golang.org/x/net` and `klauspost/compress`, without `curl`, uid 65532, high ports, no capabilities) rather than the upstream
   `caddy` image. Recipes: [`deploy/compose/compose.web.yml`](../deploy/compose/compose.web.yml),
   [`deploy/k8s/overlays/web-gateway/web-gateway.yaml`](../deploy/k8s/overlays/web-gateway/web-gateway.yaml).
 - Caddy's own ACME is off; certificates come from files or from controller ACME
