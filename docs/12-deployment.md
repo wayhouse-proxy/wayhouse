@@ -466,7 +466,8 @@ Setting `--auth-token` requires the proxy and agent tokens, and all of them (and
 when given) must differ; the controller
 refuses to start otherwise. The admin token still works on every route (the UI, operators and a
 slave controller's `--parent-token` use it). Under HA every replica takes the same three flags.
-`wayhouse-certsync` reads `/acme/bundles` (private keys) and so holds the admin token.
+`wayhouse-certsync` reads `/acme/bundles` (private keys) with its own gateway token, never the
+admin token, which those routes refuse.
 Known limit: all proxies share one proxy token, so one compromised proxy can re-register another
 proxy's tunnel record with `POST /proxy-peers`. Agents that enrolled have their own tokens (below);
 an agent on the shared token can still re-register any origin that did not enroll (#581).

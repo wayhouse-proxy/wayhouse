@@ -53,18 +53,17 @@ impl Syncer {
                 continue;
             }
             let installed = install::local_state(&self.dir, &site);
-            let local = installed.map(|l| l.version);
-            if local == Some(entry.version) {
-                continue;
-            }
-            // A follower that has not applied the newest issuance lists an older version.
-            // Versions only restart when a site is deleted and recreated, and then the new
-            // certificate expires later than the old one.
+            // Nothing new, or a follower that has not applied the newest issuance and lists an
+            // older version. Versions only restart when a site is deleted and recreated, and
+            // then the new certificate expires later than the old one.
             if installed
-                .is_some_and(|l| entry.version < l.version && entry.not_after <= l.not_after)
+                .is_some_and(|l| entry.version <= l.version && entry.not_after <= l.not_after)
             {
                 continue;
             }
+            // The ETag is the version alone, so it cannot tell a recreated site's certificate
+            // from the installed one of the same version.
+            let local = installed.map(|l| l.version).filter(|v| *v != entry.version);
             match self.controller.fetch(&site, local).await {
                 Ok(Fetched::NotModified | Fetched::Gone) => {}
                 Ok(Fetched::Bundle(bundle)) => match install::install(&self.dir, &site, &bundle) {
@@ -91,7 +90,8 @@ impl Syncer {
                         .failed
                         .push((site, format!("writing the files: {e}"))),
                 },
-                // A bad token or an unreachable controller fails every site alike.
+                // A bad token or an unreachable controller fails every site alike. A controller
+                // that answers may only be unable to open this one key.
                 Err(e @ (FetchError::Unauthorized(_) | FetchError::Unreachable(_))) => {
                     return Err(e)
                 }
@@ -152,8 +152,10 @@ mod tests {
         fetches: Vec<String>,
         lists: usize,
         down: bool,
-        /// Answer 503 to bundle requests once this many have been served.
-        down_after_fetches: Option<usize>,
+        /// Answer 401 to bundle requests once this many have been served.
+        revoked_after_fetches: Option<usize>,
+        /// Answer 503 for this site's bundle.
+        broken: Option<String>,
         /// The `not_after` served in lists and bundles.
         not_after: u64,
     }
@@ -186,13 +188,22 @@ mod tests {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         let mut f = f.lock().unwrap();
-        if f.down_after_fetches.is_some_and(|n| f.fetches.len() >= n) {
+        if f.revoked_after_fetches
+            .is_some_and(|n| f.fetches.len() >= n)
+        {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        if f.broken.as_ref() == Some(&site) {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
         f.fetches.push(site.clone());
         let Some(v) = f.sites.get(&site).copied() else {
             return StatusCode::NOT_FOUND.into_response();
         };
+        // As the controller does: the ETag is the version alone.
+        if h.get("if-none-match").and_then(|v| v.to_str().ok()) == Some(&format!("\"{v}\"")) {
+            return StatusCode::NOT_MODIFIED.into_response();
+        }
         Json(serde_json::json!({
             "version": v,
             "chain_pem": format!("-----BEGIN CERTIFICATE-----\nchain-{site}-{v}\n-----END CERTIFICATE-----\n"),
@@ -305,10 +316,7 @@ mod tests {
         s.run_once().await.unwrap();
         // A 5xx answer, then no answer at all.
         server.state.lock().unwrap().down = true;
-        assert!(matches!(
-            s.run_once().await,
-            Err(FetchError::Unreachable(_))
-        ));
+        assert!(matches!(s.run_once().await, Err(FetchError::Refused(_))));
         server.task.abort();
         let _ = server.task.await;
         assert!(matches!(
@@ -355,6 +363,38 @@ mod tests {
         assert!(!dir.path().parent().unwrap().join("evil").exists());
     }
 
+    #[tokio::test]
+    async fn one_unreadable_bundle_does_not_hold_back_the_other_sites_or_the_reload() {
+        let server = serve(&[("a", 1), ("b", 1), ("c", 1)]).await;
+        server.state.lock().unwrap().broken = Some("b".into());
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = syncer(vec![server.url.clone()], TOKEN, dir.path());
+        s.reload_pending = true;
+        let report = s.run_once().await.unwrap();
+        assert_eq!(report.updated, ["a", "c"]);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].0, "b");
+        assert!(!s.reload_pending);
+    }
+
+    /// Deleting and recreating a site starts at version 1 again, so the number alone does not
+    /// tell the two certificates apart.
+    #[tokio::test]
+    async fn a_recreated_site_is_installed_when_its_version_is_the_same() {
+        let server = serve(&[("web", 1)]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = syncer(vec![server.url.clone()], TOKEN, dir.path());
+        s.run_once().await.unwrap();
+        server.state.lock().unwrap().not_after = 2_100_000_000;
+        let report = s.run_once().await.unwrap();
+        assert_eq!(report.updated, ["web"]);
+        let local = install::local_state(dir.path(), "web").unwrap();
+        assert_eq!(local.not_after, 2_100_000_000);
+        // A replica that still has the old one does not bring it back.
+        server.state.lock().unwrap().not_after = 2_000_000_000;
+        assert_eq!(s.run_once().await.unwrap(), Report::default());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_reload_is_not_lost_when_a_later_site_fails_in_the_same_pass() {
@@ -373,11 +413,11 @@ mod tests {
             dir.path().join("certs"),
             Some(vec!["sh".into(), "-c".into(), script]),
         );
-        // Site "a" is written, then the controller goes away before "b" is fetched.
-        server.state.lock().unwrap().down_after_fetches = Some(1);
+        // Site "a" is written, then the token is refused before "b" is fetched.
+        server.state.lock().unwrap().revoked_after_fetches = Some(1);
         assert!(matches!(
             s.run_once().await,
-            Err(FetchError::Unreachable(_))
+            Err(FetchError::Unauthorized(_))
         ));
         assert_eq!(
             install::local_version(&dir.path().join("certs"), "a"),
@@ -387,7 +427,7 @@ mod tests {
         // By the next pass nothing is left to write, so only the pending reload can run.
         {
             let mut f = server.state.lock().unwrap();
-            f.down_after_fetches = None;
+            f.revoked_after_fetches = None;
             f.sites.remove("b");
         }
         let report = s.run_once().await.unwrap();

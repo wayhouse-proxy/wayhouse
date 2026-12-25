@@ -53,7 +53,7 @@ pub struct Syncer<S, L> {
     loaded: Option<Value>,
     /// The last section we rendered from, to empty it if `web:` is later removed.
     last_web: Option<WebView>,
-    /// A document Caddy refused, so an unchanged config is not re-sent every cycle.
+    /// A document Caddy refused, so an unchanged config is only re-sent when a resend is due.
     rejected: Option<Value>,
 }
 
@@ -79,7 +79,8 @@ impl<S: Source, L: Loader> Syncer<S, L> {
 
     /// `resend`: send even if the document equals the last one loaded. The caller
     /// sets it periodically so a Caddy that restarted (and lost its configuration)
-    /// is brought back; an identical load is a no-op for a Caddy that kept it.
+    /// is brought back; an identical load is a no-op for a Caddy that kept it. A document it
+    /// refused is tried again then, and the last good one restored if it is refused again.
     pub async fn run_once(&mut self, resend: bool) -> Outcome {
         let web = match self.source.web().await {
             Ok(Some(w)) => w,
@@ -142,7 +143,7 @@ impl<S: Source, L: Loader> Syncer<S, L> {
             mark_ok();
             return Outcome::Unchanged;
         }
-        if self.rejected.as_ref() == Some(&doc) {
+        if self.rejected.as_ref() == Some(&doc) && !resend {
             return Outcome::Rejected;
         }
         match self.loader.load(&doc).await {
@@ -159,6 +160,12 @@ impl<S: Source, L: Loader> Syncer<S, L> {
             Err(LoadError::Rejected { status, body }) => {
                 tracing::error!(status, %body, "Caddy rejected the configuration; it keeps its previous one");
                 metrics::counter!(m::REJECTS).increment(1);
+                // Caddy may have restarted without its configuration: give it the last good one.
+                if let Some(good) = self.loaded.as_ref().filter(|good| resend && **good != doc) {
+                    if let Err(e) = self.loader.load(good).await {
+                        tracing::warn!(error = %e, "cannot restore the last good configuration");
+                    }
+                }
                 self.rejected = Some(doc);
                 Outcome::Rejected
             }

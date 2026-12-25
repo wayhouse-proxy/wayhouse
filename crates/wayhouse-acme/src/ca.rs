@@ -343,7 +343,23 @@ impl AcmeCa {
         self.open(existing).await.map(|(_, c)| c)
     }
 
+    /// [`Self::open_account`] within the margin of one order: the HTTP client has no timeout of
+    /// its own, and a CA that never answers would stop the issuing task for good.
     async fn open(
+        &self,
+        existing: Option<&AccountCreds>,
+    ) -> Result<(Account, AccountCreds), IssueError> {
+        tokio::time::timeout(self.order_margin, self.open_account(existing))
+            .await
+            .unwrap_or_else(|_| {
+                Err(IssueError::Account(format!(
+                    "the CA did not answer within {}s",
+                    self.order_margin.as_secs()
+                )))
+            })
+    }
+
+    async fn open_account(
         &self,
         existing: Option<&AccountCreds>,
     ) -> Result<(Account, AccountCreds), IssueError> {
@@ -723,5 +739,27 @@ mod tests {
             order_limit(Duration::from_secs(3600), 100, margin),
             MAX_ORDER
         );
+    }
+
+    /// A CA that takes the connection and never answers.
+    struct Silent;
+    impl HttpClient for Silent {
+        fn request(
+            &self,
+            _: http::Request<BodyWrapper<Bytes>>,
+        ) -> Pin<Box<dyn Future<Output = Result<BytesResponse, instant_acme::Error>> + Send>>
+        {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ca_that_never_answers_does_not_hang_the_account_step() {
+        let ca = AcmeCa::new("https://ca.invalid/dir", true)
+            .with_http(Box::new(|| Box::new(Silent)))
+            .order_margin(Duration::from_millis(50));
+        let opened = tokio::time::timeout(Duration::from_secs(5), ca.ensure_account(None)).await;
+        let err = opened.expect("gives up by itself").unwrap_err();
+        assert!(matches!(err, IssueError::Account(_)), "{err}");
     }
 }

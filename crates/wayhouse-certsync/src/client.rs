@@ -17,6 +17,9 @@ pub enum FetchError {
     /// No controller answered usefully; the reasons, one per URL.
     #[error("no controller could be reached: {0}")]
     Unreachable(String),
+    /// Every controller failed, but at least one did answer (a 5xx or a 429).
+    #[error("no controller gave a usable answer: {0}")]
+    Refused(String),
     #[error(
         "the controller refused the gateway token (HTTP {0}); check --token-file, the gateway \
          may have been revoked"
@@ -104,6 +107,7 @@ impl Controller {
         let n = self.urls.len();
         let start = self.preferred.load(Ordering::Relaxed) % n;
         let mut reasons = Vec::new();
+        let mut answered = false;
         for i in 0..n {
             let idx = (start + i) % n;
             let url = &self.urls[idx];
@@ -125,6 +129,7 @@ impl Controller {
                     if r.status().is_server_error()
                         || r.status() == StatusCode::TOO_MANY_REQUESTS =>
                 {
+                    answered = true;
                     reasons.push(format!(
                         "{}: HTTP {}",
                         url.host_str().unwrap_or("?"),
@@ -140,7 +145,12 @@ impl Controller {
                 }
             }
         }
-        Err(FetchError::Unreachable(reasons.join("; ")))
+        let reasons = reasons.join("; ");
+        Err(if answered {
+            FetchError::Refused(reasons)
+        } else {
+            FetchError::Unreachable(reasons)
+        })
     }
 
     /// The body, read in chunks so a response without a `Content-Length` cannot grow past the cap.

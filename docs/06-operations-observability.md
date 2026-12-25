@@ -162,7 +162,7 @@ Served on the sync's own `GET /metrics` (`--metrics-listen`, default `127.0.0.1:
   configuration (loaded, or already identical). Alert on `time() - this`.
 - `wayhouse_web_sync_loads_total` (counter) — documents Caddy accepted.
 - `wayhouse_web_sync_rejects_total` (counter) — documents Caddy refused (4xx); it keeps its previous
-  configuration, and the sync does not resend the same document.
+  configuration, and the sync tries the same document again only when a resend is due.
 - `wayhouse_web_sync_errors_total{stage="read"|"render"|"send"}` (counter) — cycles that failed before
   Caddy had a new document: `read` Wayhouse (`/web`, `/pools`), `render` (including unreadable
   certificate files), `send` (Caddy unreachable, timeout, 5xx).
