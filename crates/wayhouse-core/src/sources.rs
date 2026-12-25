@@ -130,6 +130,11 @@ impl SourceManager {
                 .iter()
                 .filter_map(|p| groups.remove(p).map(|g| (p.clone(), g)))
                 .collect();
+            // Before any successor starts: a late answer from the old source must not land on
+            // top of the new one's.
+            for (_, g) in &stopped {
+                let _ = g.stop.send(true);
+            }
 
             for (pool, cfg) in snap.sources.iter().filter(|(_, c)| c.enabled) {
                 if !groups.contains_key(pool) {
@@ -277,6 +282,69 @@ mod tests {
             .map(|(p, c)| (p.to_string(), c.clone()))
             .collect();
         s
+    }
+
+    /// Hands out a source whose first pool address answers only after a while.
+    struct SlowOldFactory;
+
+    struct SlowSource {
+        addr: SocketAddr,
+        delay: Duration,
+    }
+
+    #[async_trait::async_trait]
+    impl BackendSource for SlowSource {
+        fn pool(&self) -> &str {
+            "p"
+        }
+        fn kind(&self) -> &'static str {
+            "dns_srv"
+        }
+        fn refresh_interval(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        async fn fetch(&self) -> Result<Vec<SocketAddr>, SourceError> {
+            tokio::time::sleep(self.delay).await;
+            Ok(vec![self.addr])
+        }
+    }
+
+    impl SourceFactory for SlowOldFactory {
+        fn build(
+            &self,
+            _pool: &str,
+            cfg: &SourceConfig,
+        ) -> Result<Arc<dyn BackendSource>, SourceError> {
+            let SourceKind::DnsSrv { record } = &cfg.kind else {
+                unreachable!("test only uses dns_srv")
+            };
+            let delay = Duration::from_millis(if cfg.name == "old" { 5000 } else { 10 });
+            Ok(Arc::new(SlowSource {
+                addr: record.parse().unwrap(),
+                delay,
+            }))
+        }
+    }
+
+    /// The answer of a replaced source must not land on top of its successor's, and the reload
+    /// must not wait for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_replaced_source_still_fetching_cannot_overwrite_the_new_one() {
+        let discovery = Arc::new(Discovery::new());
+        let mgr = SourceManager::new(discovery.clone(), Arc::default(), Arc::new(SlowOldFactory));
+        mgr.start_all(&snap_with(&[("p", src_cfg("old", "10.0.0.1:7777"))]));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let started = tokio::time::Instant::now();
+        mgr.reconcile(&snap_with(&[("p", src_cfg("new", "10.0.0.2:7777"))]))
+            .await;
+        assert!(started.elapsed() < Duration::from_secs(1));
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(
+            discovery.get("p").unwrap(),
+            vec!["10.0.0.2:7777".parse().unwrap()]
+        );
+        mgr.stop_all().await;
     }
 
     #[tokio::test]

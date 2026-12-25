@@ -128,13 +128,14 @@ async fn coalesce(source: &dyn BackendSource, shutdown: &mut watch::Receiver<boo
         tokio::select! {
             () = source.changed() => {}
             () = tokio::time::sleep_until(quiet) => return true,
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
-                    return false;
-                }
-            }
+            () = stopped(shutdown) => return false,
         }
     }
+}
+
+/// Resolves once `shutdown` is `true` or its sender is gone.
+async fn stopped(shutdown: &mut watch::Receiver<bool>) {
+    let _ = shutdown.wait_for(|stop| *stop).await;
 }
 
 /// Poll one source on its interval, and again whenever it signals
@@ -159,15 +160,17 @@ pub async fn refresh_loop(
                     return;
                 }
             }
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
-                    return;
-                }
-                continue;
-            }
+            () = stopped(shutdown) => return,
         }
 
-        match source.fetch().await {
+        // A stop ends a fetch in progress: its answer is not wanted any more, and the reload
+        // that stops this task waits for it.
+        let fetched = tokio::select! {
+            biased;
+            () = stopped(shutdown) => return,
+            r = source.fetch() => r,
+        };
+        match fetched {
             Ok(addrs) if addrs.is_empty() => {
                 tracing::warn!(
                     pool,
