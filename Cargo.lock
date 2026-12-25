@@ -5340,7 +5340,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5385,7 +5385,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-acme"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5417,7 +5417,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-agent"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5440,7 +5440,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-aggregator"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5462,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-bench"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5474,7 +5474,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-certsync"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5493,7 +5493,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-config"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "schemars 1.2.2",
@@ -5508,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-control"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5523,7 +5523,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-controller"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5570,7 +5570,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -5595,7 +5595,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-enroll"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -5617,7 +5617,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-fleet-tests"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5636,7 +5636,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-http"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arc-swap",
  "axum",
@@ -5664,11 +5664,11 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-plugin-abi"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "wayhouse-plugin-host"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5688,7 +5688,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-registry"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -5708,7 +5708,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-secrets"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -5724,7 +5724,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-settings"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "nix 0.29.0",
@@ -5737,11 +5737,11 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-sniffer-abi"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "wayhouse-ui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5786,7 +5786,7 @@ dependencies = [
 
 [[package]]
 name = "wayhouse-web-sync"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
