@@ -900,8 +900,8 @@ impl Runner {
         }
     }
 
-    /// Whether `set` needs a commit: it differs from the placed table, or an entry still
-    /// waits for a port and the approved ports have room again.
+    /// Whether `set` needs a commit: it differs from the placed table, an entry holds a port
+    /// that is no longer approved, or one still waits for a port and there is room again.
     fn port_set_changed(
         &self,
         id: &str,
@@ -915,7 +915,8 @@ impl Runner {
             .map(|a| (&a.key, &a.backend, a.proto))
             .collect();
         placed.sort();
-        if declared != placed {
+        let approved = self.store.get(id)?.and_then(|rec| rec.approved.port_routes);
+        if declared != placed || approved.is_some_and(|cap| table.iter().any(|a| !a.within(&cap))) {
             return Ok(true);
         }
         if table.iter().all(|a| a.port.is_some()) {
@@ -927,7 +928,7 @@ impl Runner {
     /// Runs a webhook or event call for `id` and commits its effects, so the answer a webhook
     /// returns is for state that was committed. Only the leader runs hooks.
     pub async fn run_hook(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         hook: Hook,
     ) -> Result<Option<WebhookResponse>, HookError> {
@@ -938,7 +939,7 @@ impl Runner {
     /// what it reported; `None` when it returned without answering (the caller treats that
     /// as a failure).
     pub async fn run_acme_dns(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         request: AcmeDnsRequest,
     ) -> Result<Option<AcmeDnsAnswer>, HookError> {
@@ -948,7 +949,20 @@ impl Runner {
             .acme_dns)
     }
 
-    async fn run_hook_effects(&self, id: &str, hook: Hook) -> Result<Effects, HookError> {
+    /// In a task of its own: a caller that goes away (a webhook sender, a timeout) must not
+    /// free the install's turn or drop the commit while the guest still runs.
+    async fn run_hook_effects(
+        self: &Arc<Self>,
+        id: &str,
+        hook: Hook,
+    ) -> Result<Effects, HookError> {
+        let (runner, id) = (self.clone(), id.to_string());
+        tokio::spawn(async move { runner.run_hook_to_end(&id, hook).await })
+            .await
+            .unwrap_or_else(|e| Err(HookError::Unavailable(e.to_string())))
+    }
+
+    async fn run_hook_to_end(&self, id: &str, hook: Hook) -> Result<Effects, HookError> {
         let Some(term) = self.lead() else {
             return Err(HookError::NotLeader);
         };
@@ -1692,6 +1706,119 @@ mod tests {
             r.schedule.lock().await.loaded.contains_key(HID),
             "the scan evicted a plugin that only has a webhook"
         );
+    }
+
+    /// Keeps the fixture's only worker busy for `ms`.
+    fn occupy(r: &Arc<Runner>, ms: u64) {
+        let pool = r.pool.clone();
+        std::thread::spawn(move || {
+            let _ = pool.call(move || std::thread::sleep(Duration::from_millis(ms)));
+        });
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    #[tokio::test]
+    async fn a_hook_whose_caller_disconnects_still_commits_its_state() {
+        let (r, store, _d) = fixture(1, 4);
+        hooked_install(&store);
+        r.run_hook(HID, Hook::Webhook(request())).await.unwrap();
+        occupy(&r, 300);
+        let caller = r.clone();
+        let call =
+            tokio::spawn(async move { caller.run_hook(HID, Hook::Webhook(request())).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        call.abort(); // what the server does when the sender goes away
+
+        // The next call waits for the abandoned one and sees its state.
+        r.run_hook(HID, Hook::Webhook(request())).await.unwrap();
+        assert_eq!(counter_value(&store, HID), Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_changed_approval_withdraws_old_ports_and_the_next_tick_replaces_them() {
+        let (r, store, _d) = fixture(1, 4);
+        let caps = r#"{"triggers":{"on_timer":true},"tick_interval_secs":30,"port_routes":{"ports":["${opt:p}"],"proto":["udp"],"backends":["10.0.0.0/8"],"max_entries":4}}"#;
+        let manifest = r#"{"name":"bound","options":{"type":"object","required":["p"],"properties":{"p":{"type":"string"}}},"bindings":[{"option":"p","kind":"port_range"}]}"#;
+        let set = r#"[{"key":"a","backend":"10.0.0.1:1","proto":"udp"}]"#;
+        let esc = |s: &str| s.replace('"', "\\\"");
+        let module = wat::parse_str(format!(
+            r#"(module
+  (@custom "wayhouse.plugin-abi" "{ABI}")
+  (@custom "wayhouse.plugin-caps" "{}")
+  (@custom "wayhouse.plugin-manifest" "{}")
+  (import "wayhouse" "port_routes_set" (func $prs (param i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 300) "{}")
+  (func (export "alloc") (param i32) (result i32) (i32.const 1024))
+  (func (export "init") (param i32 i32))
+  (func (export "on_timer") (drop (call $prs (i32.const 300) (i32.const {})))))"#,
+            esc(caps),
+            esc(manifest),
+            esc(set),
+            set.len()
+        ))
+        .unwrap();
+        let info = inspect(&module).unwrap();
+        let old = serde_json::json!({"p": "30000-30009"});
+        let new = serde_json::json!({"p": "31000-31009"});
+        let (was, now) = (
+            info.effective_caps(&old).unwrap(),
+            info.effective_caps(&new).unwrap(),
+        );
+        install_approved(&store, AID, &module, was.clone());
+        store.set_config(AID, &old, &was, &was).unwrap();
+        let ports = || -> Vec<u16> {
+            let overlay = store.overlay().unwrap();
+            overlay.port_routes.iter().map(|p| p.port).collect()
+        };
+        let t0 = Instant::now();
+        r.run_due(t0).await;
+        r.run_due(secs(t0, 30)).await;
+        assert_eq!(ports(), [30000], "{:?}", r.status(AID));
+
+        // The operator moves the range; the plugin goes on declaring the same set.
+        store.set_config(AID, &new, &was, &now).unwrap();
+        assert!(ports().is_empty(), "a port that is no longer approved");
+        r.run_due(secs(t0, 60)).await;
+        r.run_due(secs(t0, 90)).await;
+        assert_eq!(ports(), [31000], "{:?}", r.status(AID));
+    }
+
+    #[test]
+    fn a_changed_approval_withdraws_hostnames_and_backends_it_no_longer_covers() {
+        let (_r, store, _d) = fixture(1, 4);
+        let caps = |host: &str, net: &str| {
+            let json = format!(
+                r#"{{"log":true,"routes":{{"hosts":["{host}"],"backends":["{net}"],"max_entries":4}}}}"#
+            );
+            wayhouse_plugin_host::Capabilities::parse(json.as_bytes()).unwrap()
+        };
+        let was = caps("*.a.example", "10.1.0.0/16");
+        install_approved(&store, AID, &counter(), was.clone());
+        let route = |host: &str, backend: &str| wayhouse_plugin_host::RouteEntry {
+            host: host.into(),
+            backend: backend.into(),
+            kind: wayhouse_plugin_host::routes::RouteKind::default(),
+        };
+        let set = [
+            route("x.a.example", "10.1.0.1:1"),
+            route("y.a.example", "10.1.9.1:1"),
+        ];
+        store
+            .commit_state_routes(AID, 0, &BTreeMap::new(), Some(&set))
+            .unwrap();
+        let hosts = || -> Vec<String> {
+            let overlay = store.overlay().unwrap();
+            overlay.routes.into_iter().map(|r| r.host).collect()
+        };
+        assert_eq!(hosts().len(), 2);
+        let config = serde_json::json!({});
+        let narrower = caps("*.a.example", "10.1.0.0/24");
+        store.set_config(AID, &config, &was, &narrower).unwrap();
+        assert_eq!(hosts(), ["x.a.example"]);
+        let other = caps("*.b.example", "10.1.0.0/24");
+        store.set_config(AID, &config, &narrower, &other).unwrap();
+        assert!(hosts().is_empty());
     }
 
     #[tokio::test]

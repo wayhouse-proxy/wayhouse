@@ -54,8 +54,13 @@ pub async fn run(cfg: PushConfig, store: Arc<IngestStore>) {
 
     loop {
         ticker.tick().await;
-        let instances = store.snapshot();
-        for state in instances {
+        let now = crate::util::unix_ms();
+        for state in store.snapshot() {
+            // The parent stamps what it receives as fresh, so a silent instance is left out: the
+            // parent's own copy then turns stale like this tier's.
+            if now.saturating_sub(state.received_at_ms) > crate::api::STALE_AFTER_MS {
+                continue;
+            }
             let payload = namespaced(&tier_name, state.payload);
             let mut req = client.post(&url).json(&payload);
             if let Some(token) = &token {
@@ -167,6 +172,12 @@ mod tests {
         let store = Arc::new(IngestStore::new());
         store.ingest(payload("proxy-1"));
         store.ingest(payload("proxy-2"));
+        // Its host died: the parent would stamp a relayed copy as fresh.
+        store.insert_state(crate::ingest::InstanceState {
+            payload: payload("dead"),
+            received_at_ms: crate::util::unix_ms() - crate::api::STALE_AFTER_MS - 5_000,
+            mismatch_rose_at_ms: None,
+        });
 
         let cfg = PushConfig {
             base_url: format!("http://{addr}"),
@@ -187,5 +198,6 @@ mod tests {
             .collect();
         assert!(names.contains(&"region-a/proxy-1".to_string()));
         assert!(names.contains(&"region-a/proxy-2".to_string()));
+        assert!(!names.contains(&"region-a/dead".to_string()));
     }
 }

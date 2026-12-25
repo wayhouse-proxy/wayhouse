@@ -4,8 +4,10 @@
 //! worker threads, a bounded queue (a full queue answers [`PoolError::Busy`] at once),
 //! and a caller-side timeout ([`PoolError::TimedOut`]). A timed-out job that already
 //! started still occupies its worker until it finishes; one still queued is dropped.
+//! A guest call ([`CompilePool::call`]) has limits of its own, so once it started its caller
+//! waits for it: giving up would lose the record of effects it already had.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,6 +19,11 @@ use crate::module::ModuleError;
 use crate::runtime::{Plugin, PluginHost};
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Where a job is; a job leaves `QUEUED` once, for the worker or for a caller that gave up.
+const QUEUED: u8 = 0;
+const STARTED: u8 = 1;
+const ABANDONED: u8 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PoolError {
@@ -88,13 +95,13 @@ impl CompilePool {
             .map_err(PoolError::Module)
     }
 
-    /// Run any blocking job (a guest call) on a worker under the pool's timeout:
-    /// `Busy` when the queue is full, `TimedOut` when it does not finish in time.
+    /// Run a guest call on a worker: `Busy` when the queue is full, `TimedOut` when no worker
+    /// takes it within the pool's timeout (it then never runs).
     pub fn call<T: Send + 'static>(
         &self,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, PoolError> {
-        self.run(f)
+        self.run_job(f, self.timeout, true)
     }
 
     pub(crate) fn run<T: Send + 'static>(
@@ -109,13 +116,28 @@ impl CompilePool {
         f: impl FnOnce() -> T + Send + 'static,
         timeout: Duration,
     ) -> Result<T, PoolError> {
+        self.run_job(f, timeout, false)
+    }
+
+    /// `finish`: a job that started is waited for past the timeout.
+    fn run_job<T: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> T + Send + 'static,
+        timeout: Duration,
+        finish: bool,
+    ) -> Result<T, PoolError> {
         let (tx, rx) = mpsc::channel();
         // Set when the caller stops waiting: a job still queued then is dropped, since the
         // caller will retry it and a late run would repeat its effect.
-        let abandoned = Arc::new(AtomicBool::new(false));
-        let gone = abandoned.clone();
+        let stage = Arc::new(AtomicU8::new(QUEUED));
+        let leave_queue = |stage: &AtomicU8, to| {
+            stage
+                .compare_exchange(QUEUED, to, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        };
+        let worker = stage.clone();
         let job: Job = Box::new(move || {
-            if !gone.load(Ordering::SeqCst) {
+            if leave_queue(&worker, STARTED) {
                 let _ = tx.send(f());
             }
         });
@@ -128,8 +150,11 @@ impl CompilePool {
         match rx.recv_timeout(timeout) {
             Ok(v) => Ok(v),
             Err(RecvTimeoutError::Timeout) => {
-                abandoned.store(true, Ordering::SeqCst);
-                Err(PoolError::TimedOut)
+                if leave_queue(&stage, ABANDONED) || !finish {
+                    Err(PoolError::TimedOut)
+                } else {
+                    rx.recv().map_err(|_| PoolError::WorkerGone)
+                }
             }
             Err(RecvTimeoutError::Disconnected) => Err(PoolError::WorkerGone),
         }
@@ -144,6 +169,16 @@ mod tests {
     fn pool(workers: usize, queue: usize, timeout: Duration) -> CompilePool {
         let host = Arc::new(PluginHost::new(Limits::default()).unwrap());
         CompilePool::new(host, workers, queue, timeout).unwrap()
+    }
+
+    #[test]
+    fn a_guest_call_that_started_is_waited_for() {
+        let pool = pool(1, 4, Duration::from_millis(50));
+        let slow = pool.call(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            7
+        });
+        assert!(matches!(slow, Ok(7)), "its effects would be lost: {slow:?}");
     }
 
     #[test]

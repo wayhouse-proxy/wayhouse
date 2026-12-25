@@ -477,9 +477,12 @@ async fn upload_module(
     {
         return forwarded;
     }
-    let info = match inspect(&body) {
-        Ok(i) => i,
-        Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    // Parsing an untrusted module is CPU work; keep it off the async workers.
+    let module = body.clone();
+    let info = match tokio::task::spawn_blocking(move || inspect(&module)).await {
+        Ok(Ok(i)) => i,
+        Ok(Err(e)) => return err(StatusCode::BAD_REQUEST, e),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     match blocking(&st, {
         let (sha, body) = (info.sha256.clone(), body.clone());

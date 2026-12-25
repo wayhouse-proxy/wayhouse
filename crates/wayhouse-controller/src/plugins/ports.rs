@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
-use wayhouse_plugin_host::{PortProtoSel, PortRouteEntry};
+use wayhouse_plugin_host::{PortProtoSel, PortRouteCap, PortRouteEntry};
 
 /// How long a released port waits before another key may take it.
 pub const QUARANTINE_SECS: u64 = 24 * 60 * 60;
@@ -48,6 +48,20 @@ pub struct PortAssignment {
     pub proto: PortProtoSel,
     /// `None` when the approved ports were all taken (reported, never silently dropped).
     pub port: Option<u16>,
+}
+
+impl PortAssignment {
+    /// Whether `approved` still covers this entry and the port it got.
+    pub fn within(&self, approved: &PortRouteCap) -> bool {
+        let entry = PortRouteEntry {
+            key: self.key.clone(),
+            backend: self.backend.clone(),
+            proto: self.proto,
+            prefer: None,
+        };
+        self.port.is_none_or(|p| in_ranges(&approved.ranges(), p))
+            && approved.check_set(&[entry]).is_ok()
+    }
 }
 
 impl PortLedger {

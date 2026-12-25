@@ -175,17 +175,28 @@ impl PluginStore {
         let mut ports = Vec::new();
         for rec in self.list()? {
             // A suspended capability withdraws what the plugin already committed; the stored
-            // table stays, so resuming brings the same routes and ports back.
-            let routes = if rec.enabled && !rec.suspended.contains("routes") {
+            // table stays, so resuming brings the same routes and ports back. A changed
+            // approval withdraws the entries it no longer covers in the same way.
+            let mut routes = if rec.enabled && !rec.suspended.contains("routes") {
                 self.routes(&rec.id)?
             } else {
                 Vec::new()
             };
-            let table = if rec.suspended.contains("port_routes") {
+            routes.retain(|r| {
+                let cap = rec.approved.routes.as_ref();
+                cap.is_some_and(|c| c.check_set(std::slice::from_ref(r)).is_ok())
+            });
+            let mut table = if rec.suspended.contains("port_routes") {
                 Vec::new()
             } else {
                 self.port_routes(&rec.id)?
             };
+            table.retain(|a| {
+                rec.approved
+                    .port_routes
+                    .as_ref()
+                    .is_some_and(|c| a.within(c))
+            });
             ports.push((rec.clone(), table));
             installs.push((rec, routes));
         }
