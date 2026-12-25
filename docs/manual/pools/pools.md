@@ -19,19 +19,19 @@ this page lists every option.
 
 ## The options
 
-| Key                        | Default       | Meaning                                                                                                                                         |
-| -------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                     |               | Required, unique. Listeners and routes refer to it.                                                                                             |
-| `targets`                  | `[]`          | Static backends as `ip:port`. Mutually exclusive with `source`.                                                                                 |
-| `source`                   |               | The name of a `backend_sources` entry that supplies the backends, see [Backend sources](backend-sources.md). Mutually exclusive with `targets`. |
-| `balancer`                 | `round_robin` | `round_robin`, `least_conn`, `consistent_hash` or `weighted`.                                                                                   |
-| `hash_on`                  | `src_ip`      | `consistent_hash` only: hash the client IP (`src_ip`) or IP and port (`src_ip_port`).                                                           |
-| `weights`                  | `{}`          | `weighted` only: `"ip:port": weight` (1 or more). A backend not listed weighs 1, also for discovered backends.                                  |
-| `connect_timeout_ms`       | `300`         | How long to wait for a backend connection.                                                                                                      |
-| `idle_timeout_sec`         | `90`          | Drop a connection or UDP session after this long without traffic. A UDP session reads this once, when it opens.                                 |
-| `proxy_protocol`           | `none`        | `none`, `v1`, `v2` or `v2-udp`, see [Keep the client IP](../routing/keep-client-ip.md).                                                         |
-| `per_backend.max_sessions` | no cap        | Live sessions per backend, shared by TCP connections and UDP sessions.                                                                          |
-| `health_check`             |               | See below.                                                                                                                                      |
+| Key                            | Default       | Meaning                                                                                                                                         |
+| ------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                         |               | Required, unique. Listeners and routes refer to it.                                                                                             |
+| `targets`                      | `[]`          | Static backends as `ip:port`. Mutually exclusive with `source`.                                                                                 |
+| `source`                       |               | The name of a `backend_sources` entry that supplies the backends, see [Backend sources](backend-sources.md). Mutually exclusive with `targets`. |
+| `balancer`                     | `round_robin` | `round_robin`, `least_conn`, `consistent_hash` or `weighted`.                                                                                   |
+| `hash_on`                      | `src_ip`      | `consistent_hash` only: hash the client IP (`src_ip`) or IP and port (`src_ip_port`).                                                           |
+| `weights`                      | `{}`          | `weighted` only: `"ip:port": weight` (1 or more). A backend not listed weighs 1, also for discovered backends.                                  |
+| `connect_timeout_ms`           | `300`         | How long to wait for a backend connection.                                                                                                      |
+| `idle_timeout_sec`             | `90`          | Drop a connection or UDP session after this long without traffic. A UDP session reads this once, when it opens.                                 |
+| `proxy_protocol`               | `none`        | `none`, `v1`, `v2` or `v2-udp`, see [Keep the client IP](../routing/keep-client-ip.md).                                                         |
+| `per_backend` (`max_sessions`) | no cap        | Live sessions per backend, shared by TCP connections and UDP sessions.                                                                          |
+| `health_check`                 |               | See below.                                                                                                                                      |
 
 ### Balancers
 

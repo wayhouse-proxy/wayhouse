@@ -44,6 +44,7 @@ What you get:
 The proxy's first config goes in through the UI (Settings) or straight to the controller:
 
 ```sh
+TOKEN=$(sed -n 's/^WAYHOUSE_CONTROLLER_TOKEN=//p' .env)   # the controller's admin token
 curl --cacert tls/ca.pem --data-binary @wayhouse.yaml \
   -H "Authorization: Bearer $TOKEN" https://127.0.0.1:9901/config
 ```

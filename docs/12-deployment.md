@@ -74,14 +74,14 @@ each `wayhouse` reports, by default `http(s)://<settings.admin.listen>`; when th
 address is not reachable from the aggregator (`0.0.0.0`, loopback, a container
 port mapping, a TLS terminator in front), set `wayhouse --aggregator-admin-url`. The
 k8s DaemonSet reports `http://<node IP>:9900`, and the aggregator presents
-`--instance-token` (the admin `auth_token`). The compose demo cannot use
+`--instance-token-file` (the admin `auth_token`). The compose demo cannot use
 fan-out: its `wayhouse` admin API listens on the host's loopback only, which the
 bridge-networked aggregator cannot reach.
 
-The aggregator separates the credentials: `--ingest-token` is what the `wayhouse`
-instances push with (`--aggregator-token` on `wayhouse`; it unlocks only
-`POST /ingest`), `--auth-token` is for `wayhouse-ui` and operators (`/fleet/*`). Setting
-`--auth-token` requires a different `--ingest-token`; the aggregator refuses to
+The aggregator separates the credentials: `--ingest-token-file` is what the `wayhouse`
+instances push with (`--aggregator-token-file` on `wayhouse`; it unlocks only
+`POST /ingest`), `--auth-token-file` is for `wayhouse-ui` and operators (`/fleet/*`). Setting
+`--auth-token-file` requires a different `--ingest-token-file`; the aggregator refuses to
 start otherwise.
 It only stores an `admin_url` whose host is the pushing connection's own source
 IP (never a loopback address), or one covered by `--instance-url-allow` (CIDR, hostname or `*.suffix`,
@@ -423,33 +423,33 @@ Every fleet API is open when no token is configured. Startup now enforces:
 
 - **Non-loopback bind needs auth.** `wayhouse-controller`, `wayhouse-aggregator` and `wayhouse-ui`
   (`--listen`) and `wayhouse`'s admin API (`settings.admin.listen`) refuse to start on a
-  non-loopback address without a token (`--auth-token`, `--ui-password` /
+  non-loopback address without a token (`--auth-token-file`, `--ui-password-file` /
   `--users-file`, `settings.admin.auth_token`). If the network boundary really is your
   only control, pass `--insecure-no-auth`; it logs a warning instead.
-- **HA needs `--ha-token`.** `wayhouse-controller --ha-peers` / `--ha-join` refuse to start
+- **HA needs `--ha-token-file`.** `wayhouse-controller --ha-peers` / `--ha-join` refuse to start
   without it, with no opt-out: `/raft/*` and `/admin/ha/members` would otherwise accept
   anyone. HA peers should use `https://` URLs (see below), since the token travels in
   each request.
-- **Minimum secret length: 16 bytes** for `--auth-token`, `--ha-token`, `--ui-password`,
+- **Minimum secret length: 16 bytes** for `--auth-token-file`, `--ha-token-file`, `--ui-password-file`,
   `settings.admin.auth_token` and `settings.gossip.psk`. Generate one with
-  `openssl rand -hex 32`. The outbound tokens (`--controller-token` etc., which must
+  `openssl rand -hex 32`. The outbound tokens (`--controller-token-file` etc., which must
   match the remote side) are not checked.
 
 ## Controller tokens: admin, proxy, agent
 
 The controller separates three credentials, so a compromised edge box cannot administer the fleet:
 
-- `--auth-token` is the admin token: config writes, secrets, plugins, ACME, the UI and operators.
-- `--proxy-token` is what `wayhouse` proxies present (`--controller-token`,
-  `--tunnel-controller-token`). It unlocks only what a proxy calls: `GET /config`,
+- `--auth-token-file` is the admin token: config writes, secrets, plugins, ACME, the UI and operators.
+- `--proxy-token-file` is what `wayhouse` proxies present (`--controller-token-file`,
+  `--tunnel-controller-token-file`). It unlocks only what a proxy calls: `GET /config`,
   `GET /config/subscribe`, `GET /secrets/{name}/sealed`, `GET /plugin-routes/subscribe`,
   `GET /intent/subscribe`, `GET /peers/subscribe`, `GET /peers/{name}` (a tunnel backend's address), `GET /features/overrides` (live feature
   overrides) and `POST /proxy-peers`.
-- `--agent-token` is what `wayhouse-agent` presents (`--controller-token`). It unlocks only
+- `--agent-token-file` is what `wayhouse-agent` presents (`--controller-token-file`). It unlocks only
   `POST /peers` and `GET /proxy-peers/subscribe`. An origin that enrolled holds a token of its
   own instead (see "Enrolling an origin agent"), which also unlocks `GET /peers/{name}/psk` for
   that name only.
-- `--ui-token` (optional) is what `wayhouse-ui` presents (`--controller-token`). It unlocks only
+- `--ui-token-file` (optional) is what `wayhouse-ui` presents (`--controller-token-file`). It unlocks only
   the routes the console proxies: config (read, validate, submit, revisions, diff, pending,
   confirm, revert, rollback, promote), plugins, ACME sites and gateways, features and overrides,
   secret names (`GET /secrets`, `PUT`/`DELETE /secrets/{name}`), enrollments, releasing a tunnel
@@ -457,15 +457,15 @@ The controller separates three credentials, so a compromised edge box cannot adm
   `GET /secrets/{name}/sealed`, `GET /peers/{name}/psk`, peer or proxy registration and reads, any
   `*/subscribe` stream, `/intent/*`, `/ha/*` or the adopt route, so a leaked UI host cannot read
   sealed secrets or tunnel keys and can be rotated without touching the admin token. The console
-  is still an admin console: the UI token can submit config. Without `--ui-token`, a `ui`
+  is still an admin console: the UI token can submit config. Without `--ui-token-file`, a `ui`
   enrollment hands out the admin token as before. Every enrollment code minted with the UI token,
   for any role (an `agent` code replaces an origin's token and tunnel key), also needs the signed
-  step-up below, so a leaked UI host cannot mint on its own. A controller with `--ui-token` but no `--enroll-step-up-pubkey-file` therefore cannot mint any code from the console (it answers 409, `agent` codes included): make the key first.
+  step-up below, so a leaked UI host cannot mint on its own. A controller with `--ui-token-file` but no `--enroll-step-up-pubkey-file` therefore cannot mint any code from the console (it answers 409, `agent` codes included): make the key first.
 
-Setting `--auth-token` requires the proxy and agent tokens, and all of them (and `--ui-token`
+Setting `--auth-token-file` requires the proxy and agent tokens, and all of them (and `--ui-token-file`
 when given) must differ; the controller
 refuses to start otherwise. The admin token still works on every route (the UI, operators and a
-slave controller's `--parent-token` use it). Under HA every replica takes the same three flags.
+slave controller's `--parent-token-file` use it). Under HA every replica takes the same three flags.
 `wayhouse-certsync` reads `/acme/bundles` (private keys) and so holds the admin token.
 Known limit: all proxies share one proxy token, so one compromised proxy can re-register another
 proxy's tunnel record with `POST /proxy-peers`. Agents that enrolled have their own tokens (below);
@@ -473,7 +473,7 @@ an agent on the shared token can still re-register any origin that did not enrol
 
 ## Enrolling an origin agent with a one-time code
 
-Instead of copying `--agent-token` and a name onto the origin host, mint a code on the controller
+Instead of copying `--agent-token-file` and a name onto the origin host, mint a code on the controller
 and redeem it there. The controller needs a secret key (`--secret-key-file`); the code travels
 over TLS that the redeemer pins.
 
@@ -511,8 +511,8 @@ with a key an eavesdropper who records it today cannot recover later.
   was registered by hand with the shared agent token holds neither, so a prefix code can still enroll it.
 - `POST /enroll` is the one unauthenticated write route: 1 KiB body, attempts limited per
   address and per code id, and every refusal looks the same.
-- With `--auth-token` on the controller, `agent-token` is a token for this origin alone, not the
-  shared `--agent-token`: it registers only this name and reads only this origin's key. Re-enrolling
+- With `--auth-token-file` on the controller, `agent-token` is a token for this origin alone, not the
+  shared `--agent-token-file`: it registers only this name and reads only this origin's key. Re-enrolling
   a name replaces its token (the old one stops working), starts the key over at generation 0 and
   removes every other generation; the agent must be restarted with the new files.
 - Rotate the key without re-enrolling: `curl -X POST "$CONTROLLER/peers/home-nas/psk/rotate" -H
@@ -533,7 +533,7 @@ files, named after the credentials the binary already reads (`$CREDENTIALS_DIREC
 | `agent` | `wayhouse-agent` | `agent-token`, `tunnel-psk` | admin token |
 | `proxy` | `wayhouse` | `controller-token` (the proxy token), `aggregator-token` (the ingest token, if the controller has one), `secret.keys` (the cluster keyring) | admin token **and signed step-up** |
 | `aggregator` | `wayhouse-aggregator` | `ingest-token`, and `auth-token` (made on the node, never sent) | admin token |
-| `ui` | `wayhouse-ui` | `controller-token` (the UI token when the controller has `--ui-token`, otherwise the **admin token**) | admin token **and signed step-up** |
+| `ui` | `wayhouse-ui` | `controller-token` (the UI token when the controller has `--ui-token-file`, otherwise the **admin token**) | admin token **and signed step-up** |
 
 ```sh
 curl -sS -X POST "$CONTROLLER/enrollments" -H "Authorization: Bearer $(cat admin-token)" \
@@ -590,8 +590,8 @@ sudo wayhouse install --systemd --controller-url https://controller.example:9901
   be checked about the unit (the flags after `--`, the agent's fixed `--data-dir`, a UI without
   `--credential ui-password=` or `--users-file`, which would have no login) is checked before
   the code is spent.
-- The UI also needs `--aggregator-token` and `--ui-password`, and the aggregator needs
-  `--instance-token`: enrollment does not deliver them (the controller does not hold them).
+- The UI also needs `--aggregator-token-file` and `--ui-password-file`, and the aggregator needs
+  `--instance-token-file`: enrollment does not deliver them (the controller does not hold them).
 - Running without systemd: `CREDENTIALS_DIRECTORY=<data-dir> wayhouse --secret-key-file <data-dir>/secret.keys ...`
   reads the same files.
 - The controller's data directory holds token hashes, config revisions and sealed secrets. A
@@ -603,7 +603,7 @@ sudo wayhouse install --systemd --controller-url https://controller.example:9901
 
 A second or third controller joins a running HA group with one command, and the new host never
 holds an admin token to do it. The group must run HA already (`--ha-peers` on the first
-controller; a standalone controller cannot mint this code) and have `--auth-token`, a secret key
+controller; a standalone controller cannot mint this code) and have `--auth-token-file`, a secret key
 (`--secret-key-file`) and `--enroll-step-up-pubkey-file`.
 
 ```sh
@@ -707,7 +707,7 @@ curl -sS -X POST "$CONTROLLER/enrollments" -H "Authorization: Bearer $(cat admin
   `wayhouse-controller-replica-` and `uses` at least the replica count, then
   `kubectl create secret generic wayhouse-enroll-code --from-file=code=...`. Scaling later needs a fresh
   code with uses left. Not validated on a real cluster (CI renders and lints it only).
-- Needs the same group setup as a single-use controller code (HA, `--auth-token`, a secret key and
+- Needs the same group setup as a single-use controller code (HA, `--auth-token-file`, a secret key and
   `--enroll-step-up-pubkey-file`). Roll every replica to this build first (the UI data level is 9).
 
 ### Per-node enrollment on Kubernetes
@@ -804,7 +804,7 @@ by themselves see "Per-node enrollment on Kubernetes" below, the page does not m
 Without the settings below, `wayhouse-controller`, `wayhouse-aggregator`, `wayhouse-ui` and `wayhouse`'s
 admin API serve **plain HTTP**. Run as-is across a network, that exposes:
 
-- the `--auth-token` bearer token on every request, and the `/admin/adopt` calls;
+- the `--auth-token-file` bearer token on every request, and the `/admin/adopt` calls;
 - the full config text, on `GET /config` and the SSE `GET /config/subscribe`;
 - every origin's registration (WireGuard public key, public endpoint, fronted
   backend addresses) on the `/peers*` and `/proxy-peers*` routes.
@@ -972,7 +972,7 @@ wayhouse-controller --listen 127.0.0.1:9901 --ha-node-id 1 --ca-file /etc/wayhou
 
 Raft RPCs (`/raft/append`, `/raft/vote`, `/raft/snapshot`) and writes a follower
 forwards to the leader then go over HTTPS. `id=host:port` still means plain HTTP, and
-the two forms can be mixed. Raft carries the `--ha-token`, so a replica **refuses to start** with a
+the two forms can be mixed. Raft carries the `--ha-token-file`, so a replica **refuses to start** with a
 plain-HTTP peer beyond loopback (and `POST /admin/ha/members` refuses such an address with a `422`)
 unless `--allow-insecure-ha` is set, for a cluster network that is private by construction
 (the Kubernetes HA overlay does not need it: its peers are `https://`); this covers `--ha-advertise` and `--ha-join-via` too. A slave's `--parent-url` has its own flag, `--allow-insecure-controller`. An entry that is not `http(s)://host[:port]` (another
@@ -990,7 +990,7 @@ move a running cluster to `https://` peers, change each member's address with a 
 ### HA membership
 
 Members are changed on a running cluster with the admin routes, gated by
-`--auth-token` (pass it as a bearer token) and answered by any node, which forwards a
+`--auth-token-file` (pass it as a bearer token) and answered by any node, which forwards a
 change to the leader. `X-Actor` is logged.
 
 ```sh
@@ -1010,7 +1010,7 @@ curl -H "Authorization: Bearer $TOKEN" -X PUT -d '{"addr":"https://ctl-3.interna
 An add answers once the new node has caught up, by log or, after the log was purged,
 by snapshot; a large catch-up can take minutes (a forwarded add waits up to five).
 Before an add or a `PUT` the leader asks the node at the given address who it is
-(`/raft/whoami`, behind `--ha-token`) and refuses (`422`) unless it answers with that
+(`/raft/whoami`, behind `--ha-token-file`) and refuses (`422`) unless it answers with that
 node id, and an add also unless the node's log is empty (or it is already a learner of
 this cluster): this keeps a node id from being pointed at another node's address, which
 `openraft` warns can produce two leaders. Other answers: `409` the node is already a
@@ -1068,7 +1068,7 @@ leader imports exactly one node's copy, whichever node wins the first election.
   replicas over TLS"): bootstrap with `https://` peers, or move a running cluster with
   one `PUT /admin/ha/members/{id}` per member (see "HA membership"). With `host:port`
   peers, replica traffic is plain HTTP; then keep
-  the replicas on a private network — `--ha-token` is a shared secret, not encryption.
+  the replicas on a private network — `--ha-token-file` is a shared secret, not encryption.
   The controller logs a warning for each non-loopback `http://` peer.
 - **Upgrading a gossip mesh** (the datagram format gained a MAC'd sender timestamp): upgrade all instances in a failure domain together. While old
   and new instances are mixed they cannot exchange membership or health, so the

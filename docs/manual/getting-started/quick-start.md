@@ -15,8 +15,8 @@ manual builds on it.
 
 ## What you need
 
-- A Linux or macOS machine with a Rust toolchain (the repository pins `stable` in
-  `rust-toolchain.toml`).
+- A Linux machine with a Rust toolchain (the repository pins `stable` in
+  `rust-toolchain.toml`). The images and the CI are Linux only; macOS is not tested.
 - `protoc`, because the gRPC resolver client is generated at build time
   (`apt install protobuf-compiler` or `brew install protobuf`).
 
@@ -64,7 +64,8 @@ if they appeared or vanished. A config that fails validation is rejected and the
 config stays in place; the reason is in the log.
 
 Some settings are read once at startup and need a restart: `settings.workers`, `settings.admin.listen`
-and `settings.admin.tls`, `settings.limits`, `settings.geo_db` and the `settings.sniffers` block. Pools,
+and `settings.admin.tls`, `settings.limits`, `settings.geo_db`, `settings.failure_domain`, `settings.gossip` and the
+`settings.sniffers` block. Pools,
 listeners, routes, resolvers and `backend_sources` reload live. The comments at the end of
 `deploy/config.example.yaml` list what is live and what is not.
 

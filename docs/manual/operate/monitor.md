@@ -35,6 +35,19 @@ Scrape `GET /metrics`. Start with these:
 | Did the last reload work?               | `wayhouse_config_reload_total`, `wayhouse_config_version`                      |
 | Are we running out of file descriptors? | `wayhouse_fd_open` against `wayhouse_fd_limit`, `wayhouse_accept_errors_total` |
 
+More questions, by feature:
+
+| Question                                     | Metric                                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| How long do players stay connected?          | `wayhouse_connection_duration_seconds` (per `listener`)                                                                        |
+| Are PROXY protocol headers being sent?       | `wayhouse_proxy_protocol_headers_total{pool, version}`                                                                         |
+| Is a sniffer slow or failing?                | `wayhouse_sniffer_calls_total{name, result}`, `wayhouse_sniffer_call_seconds`                                                  |
+| Is a feature flag off, and who set it?       | `wayhouse_feature_enabled{flag}`, `wayhouse_feature_source{flag, source}`                                                      |
+| Is someone flooding the HTTPS admin port?    | `wayhouse_tls_handshakes_refused_total{reason}`, `wayhouse_tls_handshakes_evicted_total`                                       |
+| Is the web proxy sync keeping Caddy current? | `wayhouse_web_sync_last_ok`, `_loads_total`, `_rejects_total`, `_errors_total{stage}`, `wayhouse_web_sync_last_render_seconds` |
+
+Regional health has its own metrics, see [Regional health](../pools/regional-health.md).
+
 The [metrics reference](../../reference/index.md) lists every metric with its labels, generated
 from the source.
 

@@ -28,6 +28,37 @@ The proxy, the controller and the aggregator use **bearer tokens**: send `Author
 
 A program started without a token leaves its API open. It refuses to do that on a non-loopback address unless you pass `--insecure-no-auth`, so an open API is a decision, not an accident. Tokens are at least 16 bytes. Treat them like passwords: use HTTPS (`--tls-cert` and `--tls-key`, or `settings.admin.tls` on the proxy), and pass them as files, never on a command line.
 
+## HTTPS
+
+The controller, the aggregator and the UI serve HTTPS with `--tls-cert` and `--tls-key` (PEM,
+leaf first). The proxy's admin API does it with `settings.admin.tls`:
+
+```yaml
+settings:
+    admin:
+        tls:
+            cert: "/etc/wayhouse/tls/proxy.pem"
+            key: "/etc/wayhouse/tls/proxy-key.pem"
+```
+
+A renewed certificate file is picked up within 30 seconds, without a restart. Only TLS 1.3 with
+the post-quantum hybrid key exchange (X25519MLKEM768) is accepted. An older client, such as an
+old `curl` or Prometheus, needs `--tls-allow-classical-kx` (`settings.admin.tls.allow_classical_kx: true`
+on the proxy).
+
+The listener also protects itself against a flood of handshakes. The defaults suit most setups;
+raise the per-source limits for a fleet behind one NAT.
+
+| Flag                           | Proxy key (`settings.admin.tls.`) | Default | Limit                                                                                           |
+| ------------------------------ | --------------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `--tls-max-pending`            | `max_pending`                     | 512     | Handshakes in flight in total. At the cap the oldest pending one is dropped.                    |
+| `--tls-max-pending-per-source` | `max_pending_per_source`          | 16      | Handshakes in flight from one source (an IPv4 address or an IPv6 /64). More are closed at once. |
+| `--tls-new-per-source-per-sec` | `new_per_source_per_sec`          | 20      | New connections per second from one source, on average. `0` turns this off.                     |
+| `--tls-new-per-source-burst`   | `new_per_source_burst`            | 64      | How many a source may open in one burst.                                                        |
+
+Refused and evicted handshakes are counted in `wayhouse_tls_handshakes_refused_total{reason}` and
+`wayhouse_tls_handshakes_evicted_total`.
+
 ## Content types
 
 Routes answer in one of two styles, and the reference says which.

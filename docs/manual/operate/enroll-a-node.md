@@ -11,7 +11,7 @@ Every node binary (proxy, agent, aggregator, UI and controller; `<node-binary>` 
 
 ```sh
 <node-binary> enroll \
-  --controller-url https://controller.example:9900 \
+  --controller-url https://controller.example:9901 \
   --pin sha256:<hex> \
   --code-file /root/enroll-code
 ```
@@ -38,6 +38,20 @@ The code is looked up in this order, and the first one found wins:
 
 If none of these gives a code, the command stops with an error that names the options.
 
+## Mint a code
+
+In the console, `/nodes/add` mints a code and shows the command to run. Over the API it is
+`POST /api/enrollments` (the console) or `POST /enrollments` (the controller) with these fields:
+
+| Field         | Default | What it does                                                                                                                         |
+| ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`        |         | Required. The node's name.                                                                                                           |
+| `role`        | `agent` | `agent`, `proxy`, `aggregator`, `ui` or `controller`.                                                                                |
+| `ttl_secs`    | `900`   | How long the code is valid: up to 7 days, and at most 24 hours for a role that needs a step-up (below).                              |
+| `uses`        | `1`     | How often it can be redeemed. A `ui` code is single use. A `controller` code is single use, or a pool of 2 to 16 uses.               |
+| `name_prefix` |         | For an `agent`, `proxy` or pooled `controller` code: a name ending in `-`. Each node then picks its own name under it with `--name`. |
+| `parent_url`  |         | The controller URL the node should use, when it is not the one you mint on.                                                          |
+
 ## Run the node as a systemd unit
 
 `install --systemd` enrolls and then writes a unit that starts the node with its secrets loaded as systemd credentials. It needs root. It takes every flag of `enroll` plus these:
@@ -53,7 +67,7 @@ If none of these gives a code, the command stops with an error that names the op
 
 ```sh
 <node-binary> install --systemd \
-  --controller-url https://controller.example:9900 --pin sha256:<hex> \
+  --controller-url https://controller.example:9901 --pin sha256:<hex> \
   --code-file /root/enroll-code \
   -- --backends :25565
 ```
@@ -64,7 +78,19 @@ A value that cannot be written safely into a unit file (for instance one with a 
 
 A code can be revoked whether or not it was spent. Over the API it is `DELETE /api/enrollments/{id}` with the admin role. Revoking a spent code also revokes the token it produced.
 
-A controller holds the keys of the fleet, so minting a code for the roles `proxy`, `ui` or `controller` needs the admin token **and** a **step-up assertion**, signed over the exact request with a 60 second expiry. A mint made with the UI token needs one for every role. Without `--enroll-step-up-pubkey-file` those mints cannot be made at all. The signing key is derived from a passphrase and a salt, and the salt is not a secret. `GET /enrollments/step-up` on the controller returns it, and answers `409` when the controller has no step-up key. When you send `"step_up": "<passphrase>"` in the body of `POST /api/enrollments`, the UI backend fetches the salt, signs the request and forwards it, so the passphrase never reaches the controller. `wayhouse-controller step-up sign` does the same from a shell.
+A controller holds the keys of the fleet, so minting a code for the roles `proxy`, `ui` or `controller` needs the admin token **and** a **step-up assertion**, signed over the exact request with a 60 second expiry. A mint made with the UI token needs one for every role. Without `--enroll-step-up-pubkey-file` those mints cannot be made at all. The signing key is derived from a passphrase and a salt, and the salt is not a secret. `GET /enrollments/step-up` on the controller returns it, and answers `409` when the controller has no step-up key. When you send `"step_up": "<passphrase>"` in the body of `POST /api/enrollments`, the UI backend fetches the salt, signs the request and forwards it, so the passphrase never reaches the controller. `wayhouse-controller step-up sign` does the same from a shell:
+
+```sh
+wayhouse-controller step-up init --generate --passphrase-file step-up.pass --out step-up.pub
+# start the controller with --enroll-step-up-pubkey-file step-up.pub, then:
+wayhouse-controller step-up sign --passphrase-file step-up.pass --pubkey-file step-up.pub \
+  --role proxy --name edge-1
+```
+
+`sign` takes `--pubkey-file`, `--passphrase-file`, `--name`, and the same choices as the mint
+fields: `--role`, `--ttl-secs`, `--uses`, `--name-prefix` and `--parent-url`. It prints the
+assertion for that exact request; put it in the `step_up` field of the body. `--passphrase-file -`
+reads standard input.
 
 ## Related
 

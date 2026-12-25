@@ -472,11 +472,11 @@ operational verbs, entirely separate from the controller's Tier-1 write path.
   route-hint, drain an instance) to every instance in its subtree at once,
   reporting partial success per instance rather than failing the whole call.
 - **Trust model.** Two credentials keep telemetry and control apart:
-  `--ingest-token` unlocks only `POST /ingest` (what every `wayhouse` and child tier
-  pushes with), `--auth-token` gates `GET /fleet/*` and every fan-out verb;
-  setting `--auth-token` without a different `--ingest-token` is refused at startup. A
+  `--ingest-token-file` unlocks only `POST /ingest` (what every `wayhouse` and child tier
+  pushes with), `--auth-token-file` gates `GET /fleet/*` and every fan-out verb;
+  setting `--auth-token-file` without a different `--ingest-token-file` is refused at startup. A
   pusher can therefore report state but not drain or edit anyone. Each push's
-  self-reported `admin_url` is where the fan-out later sends `--instance-token`,
+  self-reported `admin_url` is where the fan-out later sends `--instance-token-file`,
   so it is checked at ingest: with `--instance-url-allow` (CIDR, hostname or
   `*.suffix`, repeatable) its host must match an entry (a hostname entry trusts
   whoever controls DNS for that name); without, it must be a non-loopback
@@ -498,7 +498,7 @@ operational verbs, entirely separate from the controller's Tier-1 write path.
 ## Intra-tier HA (design)
 
 > **Status:** the `wayhouse-controller` half is **built** (phase 12 slice 6,
-> `openraft`, `--ha-node-id`/`--ha-peers`/`--ha-token` — see `docs/06` and ADR
+> `openraft`, `--ha-node-id`/`--ha-peers`/`--ha-token-file` — see `docs/06` and ADR
 > 21). The **aggregator** half below (stateless replicas behind one address)
 > stays design-only — it needs no code, just running N replicas. The heading
 > keeps "(design)" because other docs and code comments cite it by that name.
@@ -609,16 +609,16 @@ what order," which a stateless replica set cannot give.
   to know HA exists. The one-hop latency cost only applies to writes (rare,
   human-paced), never to reads or to the data plane.
   The forward re-sends the caller's own `Authorization`, `Content-Type` and
-  `X-Actor`; the leader re-checks the token (the `--ha-token` is never
-  substituted). So every replica must run the same `--auth-token`, and with
+  `X-Actor`; the leader re-checks the token (the `--ha-token-file` is never
+  substituted). So every replica must run the same `--auth-token-file`, and with
   plain-`http` `--ha-peers` entries the caller's bearer token crosses the
   network between nodes in cleartext — use `https` peers (`--ca-file`) when
   that network is not trusted.
 - **Raft RPCs travel over the same `axum` server, a separate route prefix**
-  (`/raft/*`), gated by a **separate peer-only shared secret** (`--ha-token`,
-  distinct from `--auth-token`) rather than mTLS or a new transport — mirrors
-  every other cross-service credential in this fleet (`--instance-token`,
-  `--parent-token`, …), which are all shared-secret bearer tokens over plain
+  (`/raft/*`), gated by a **separate peer-only shared secret** (`--ha-token-file`,
+  distinct from `--auth-token-file`) rather than mTLS or a new transport — mirrors
+  every other cross-service credential in this fleet (`--instance-token-file`,
+  `--parent-token-file`, …), which are all shared-secret bearer tokens over plain
   HTTP on a trusted internal network, not a new trust model for this one
   link. `openraft`'s async network trait is implemented as a thin
   `reqwest`-based client, matching every other outbound HTTP call in these
@@ -804,7 +804,7 @@ surfaces; not designed here.
 ## RBAC and audit (design)
 
 > **Status:** built — `wayhouse-ui --users-file` (argon2 hashes,
-> `viewer`/`operator`/`admin`), `--ui-password` kept as legacy single-secret
+> `viewer`/`operator`/`admin`), `--ui-password-file` kept as legacy single-secret
 > mode, `X-Actor` on every proxied write, and the controller's per-revision
 > `actors` `redb` tree (`GET /config/revisions` gained an `actor` field). See
 > `docs/06` and ADR 23. The heading keeps "(design)" because other docs cite
@@ -822,7 +822,7 @@ trail meaningful — knowing *who* (not just *that*) a revision came from.
 
 ### Multiple human identities, replacing the single shared password
 
-`wayhouse-ui --ui-password` (one shared secret for every operator) is replaced by
+`wayhouse-ui --ui-password-file` (one shared secret for every operator) is replaced by
 `--users-file <path>`, a YAML list:
 
 ```yaml
@@ -846,7 +846,7 @@ users:
   password read from stdin) is the intended way an operator populates
   `users-file` — never handling plaintext passwords in a config file at
   rest.
-- **`--ui-password` is retained** as a legacy single-shared-secret mode
+- **`--ui-password-file` is retained** as a legacy single-shared-secret mode
   (mutually exclusive with `--users-file`) rather than removed outright:
   unlike this codebase's usual "clean break over compat shim" pre-1.0
   stance, forcing every existing single-operator deployment to mint a
@@ -899,7 +899,7 @@ get `require_session` then `require_role(Operator)`, `admin`-level routes
 Every accepted revision (config or intent) already answers "what changed and
 when" via `GET /config/revisions`. It has never recorded **who** submitted
 it — `wayhouse-controller` only ever sees `wayhouse-ui`'s single shared
-`--controller-token`/`--aggregator-token`, identical for every human behind
+`--controller-token-file`/`--aggregator-token-file`, identical for every human behind
 it. Closing this gap needs one addition at each hop:
 
 - `wayhouse-ui` sets a new `X-Actor: <username>` header on every write it

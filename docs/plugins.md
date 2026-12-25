@@ -233,7 +233,7 @@ Rules:
 - A controller started without `--plugins` answers `501` (`404` on an older build) and proxies drop
   the plugin routes at once, keeping their own config; a controller that is only unreachable leaves
   the last overlay in place. A proxy on a config file (no `--controller`) ignores the overlay
-  unless it is started with `--plugin-overlay-url <controller URL>` (and `--plugin-overlay-token`
+  unless it is started with `--plugin-overlay-url <controller URL>` (and `--plugin-overlay-token-file`
   when the controller needs one): the same stream, merged into the file's `plugin_routes:` listeners
   on every reload. The two flags exclude `--controller`.
 - A proxy with no controller at all can take the routes from a file instead:
@@ -656,7 +656,7 @@ empty after a failover.
 
 **Module bytes.** The Raft log carries install records only; the module (up to 8 MiB)
 is a content-addressed blob each replica keeps in its own store and moves over the peer channel
-(`--ha-token`, the protocol gate):
+(`--ha-token-file`, the protocol gate):
 
 - The leader pushes a module (`PUT /raft/plugin-blob/{sha256}`, verified against its hash on
   arrival) to every member and records the install only once a quorum of voters holds it, so an

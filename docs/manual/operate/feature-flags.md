@@ -11,15 +11,16 @@ Use an override when a capability is hurting players right now and you do not wa
 
 ## Which flag for which symptom
 
-| Symptom                                                          | Flip                                                         | Cost                                                              | Ends                                    |
-| ---------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------- | --------------------------------------- |
-| Players land on the wrong pool after a sniffer change            | `sniffers` off                                               | Routes with `sniffer:` never match; sniffer rejects stop dropping | Always has an end time (at most 7 days) |
-| A bad ACL, country list or limit locks real players out          | `acl`, `geo`, `rate_limit` or `per_source` off               | That protection is gone for new connections                       | Always has an end time (at most 7 days) |
-| A plugin's ports must stop taking customers                      | `port_routes` off                                            | Those listeners are removed; established TCP sessions continue    | Until cleared                           |
-| Backend verdicts from other regions are wrong                    | `gossip_verdicts` off                                        | Each proxy judges backends by its own checks                      | Until cleared                           |
-| A plugin webhook is being abused                                 | `plugin_webhooks` off                                        | The webhook listener answers 503; plugin ticks go on              | Until cleared                           |
-| Certificate orders keep failing                                  | `acme_issuance` off                                          | No new orders or renewals; served certificates keep working       | Until cleared                           |
-| Nobody should change backends, sniffers or route hints right now | `admin_write.backends`, `.sniffer_upload`, `.route_hint` off | Those write routes answer 403; reads and drain stay open          | Until cleared                           |
+| Symptom                                                          | Flip                                                                               | Cost                                                              | Ends                                    |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------- |
+| Players land on the wrong pool after a sniffer change            | `sniffers` off                                                                     | Routes with `sniffer:` never match; sniffer rejects stop dropping | Always has an end time (at most 7 days) |
+| A bad ACL, country list or limit locks real players out          | `acl`, `geo`, `rate_limit` or `per_source` off                                     | That protection is gone for new connections                       | Always has an end time (at most 7 days) |
+| A plugin's ports must stop taking customers                      | `port_routes` off                                                                  | Those listeners are removed; established TCP sessions continue    | Until cleared                           |
+| Backend verdicts from other regions are wrong                    | `gossip_verdicts` off                                                              | Each proxy judges backends by its own checks                      | Until cleared                           |
+| A plugin webhook is being abused                                 | `plugin_webhooks` off                                                              | The webhook listener answers 503; plugin ticks go on              | Until cleared                           |
+| Certificate orders keep failing                                  | `acme_issuance` off                                                                | No new orders or renewals; served certificates keep working       | Until cleared                           |
+| Nobody should change backends, sniffers or route hints right now | `admin_write.backends`, `admin_write.sniffer_upload`, `admin_write.route_hint` off | Those write routes answer 403; reads and drain stay open          | Until cleared                           |
+| No new tunnel origins or proxies may register                    | `tunnel_registration` off                                                          | New registrations are refused; existing tunnels are untouched     | Until cleared                           |
 
 ## In the console
 

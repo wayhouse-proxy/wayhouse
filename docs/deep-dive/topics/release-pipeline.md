@@ -35,13 +35,15 @@ The tool has two limits that the workflow fills in:
 
 ### The tag stays manual
 
-The tool is run with its release creation switched off. **It never tags and never publishes.** The maintainer merges the release pull request, waits for CI on the merge commit, and pushes the tag by hand. That keeps the publish workflow's checks in a defined order and keeps the one irreversible step with a person. Because the tool never sees a tag, it would stop opening release pull requests while a merged one is still marked as pending, so a first step in the workflow flips that label to "tagged" once the tag exists.
+The tool is run with its release creation switched off. **It never tags and never publishes.** The maintainer merges the release pull request, waits for CI on the merge commit, and creates the tag: with `git push`, or with the Tag release workflow below. That keeps the publish workflow's checks in a defined order and keeps the one irreversible step with a person. Because the tool never sees a tag, it would stop opening release pull requests while a merged one is still marked as pending, so a first step in the workflow flips that label to "tagged" once the tag exists.
+
+The **Tag release** workflow is the same step without a laptop. Only a person starts it, and it waits for the maintainer's approval in its `tag-release` environment before it does anything. It checks what the publish workflow checks (the version equals the workspace version, the commit is on main, CI passed on it, the tag is new, the release notes exist and, for a stable version, the release pull request is merged), creates the annotated tag through the API and then **dispatches** the publish workflow on it. The dispatch is needed because a tag created with the workflow's own token starts no workflow. This avoids a long-lived personal token, at the price of the `actions: write` permission.
 
 A pre-release is not made by the tool. Its version is set by hand in a normal pull request, and its tag carries the suffix. A release branch for a batch of interdependent work is documented as an alternative to the default trunk flow, with cherry picks recorded using `-x`, and nothing is backported automatically.
 
 ## What the tag triggers
 
-Pushing a tag of the form `v1.2.3` (with an optional suffix) runs one workflow, and **nothing else triggers it**. It has four stages.
+A tag of the form `v1.2.3` (with an optional suffix), pushed or dispatched by Tag release, runs one workflow. It has four stages.
 
 ### 1. Verify
 

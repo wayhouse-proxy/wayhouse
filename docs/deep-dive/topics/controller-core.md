@@ -64,14 +64,14 @@ The role lives in a shared cell that both the config API and the intent API hold
 
 ## Tokens by what they unlock
 
-With `--auth-token` set, the whole `/config*` surface is behind a bearer check, and the controller takes more tokens that each unlock less:
+With `--auth-token-file` set, the whole `/config*` surface is behind a bearer check, and the controller takes more tokens that each unlock less:
 
-- **admin** (`--auth-token`): everything.
-- **proxy** (`--proxy-token`): what a proxy calls, which is config fetch and subscribe, sealed secrets, plugin routes, intent and the tunnel peers. A compromised proxy cannot administer the fleet.
-- **agent** (`--agent-token`): peer registration and the proxy peers stream only.
-- **ui** (`--ui-token`): the routes the operator console proxies, and not sealed secrets, tunnel keys or the machine streams. Without it, enrolling a `ui` hands out the admin token.
-- **ingest** (`--ingest-token`): handed to a redeemed aggregator or proxy enrollment so it can push telemetry.
-- **metrics** (`--metrics-token`): only `GET /metrics`, so a scraper need not hold the admin token.
+- **admin** (`--auth-token-file`): everything.
+- **proxy** (`--proxy-token-file`): what a proxy calls, which is config fetch and subscribe, sealed secrets, plugin routes, intent and the tunnel peers. A compromised proxy cannot administer the fleet.
+- **agent** (`--agent-token-file`): peer registration and the proxy peers stream only.
+- **ui** (`--ui-token-file`): the routes the operator console proxies, and not sealed secrets, tunnel keys or the machine streams. Without it, enrolling a `ui` hands out the admin token.
+- **ingest** (`--ingest-token-file`): handed to a redeemed aggregator or proxy enrollment so it can push telemetry.
+- **metrics** (`--metrics-token-file`): only `GET /metrics`, so a scraper need not hold the admin token.
 
 The proxy, agent and ui tokens each require the admin token to be set, and every token is at least 16 bytes. Every token is read from a file, the credentials directory or the environment, never from the command line (see [secrets](secrets.md)). Without any token, the API is open, and that is accepted only on a loopback listen address or with an explicit `--insecure-no-auth`. Origins that enrolled hold a token of their own, covered in [the tunnel registry](tunnel-registry.md).
 

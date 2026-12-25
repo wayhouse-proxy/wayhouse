@@ -49,8 +49,26 @@ web:
           health_path: /api/system
 ```
 
-A complete example is [`deploy/compose/wayhouse-web.yaml`](../deploy/compose/wayhouse-web.yaml). The
-fields are described in [05 Configuration](05-configuration.md).
+A complete example is [`deploy/compose/wayhouse-web.yaml`](../deploy/compose/wayhouse-web.yaml).
+
+| Key (under `web:`) | Default          | Meaning                                                                                                      |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| `pool`             | `web`            | The pool whose targets are Caddy's HTTPS listener.                                                           |
+| `listen.https`     | `127.0.0.1:8443` | Where Caddy takes the HTTPS connections Wayhouse forwards.                                                   |
+| `listen.http`      | `127.0.0.1:8080` | The same for plain HTTP.                                                                                     |
+| `trusted_proxy`    | `[]`             | Addresses or CIDR blocks, besides loopback, whose PROXY headers Caddy believes, such as other gateway nodes. |
+| `internal_bind`    | `127.0.0.1`      | Address of the generated listeners for `via: wayhouse` upstreams. Must be loopback.                          |
+| `internal_ports`   | `19000-19999`    | Port range for those listeners, at most 1000 ports.                                                          |
+| `sites[]`          | `[]`             | One entry per site, below.                                                                                   |
+
+| Key (per site)        | Meaning                                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `hosts`               | Host names, exact or `*.suffix`.                                                                            |
+| `upstreams[]`         | `addr: host:port`, or `pool:` with `via: direct` (default) or `via: wayhouse` and an optional fixed `port`. |
+| `tls.cert`, `tls.key` | Certificate files the sync reads. Without `tls` the site is served over HTTP.                               |
+| `upstream_tls`        | Absent is plain HTTP; `verify`, `skip` or `{ ca_file: <path> }`.                                            |
+| `health_path`         | A path Caddy probes on each upstream. Passive checks are always on.                                         |
+| `enabled`             | `false` parks the site: checked but not rendered (`schema_version: 4`).                                     |
 
 ## What the sync renders
 
@@ -87,12 +105,11 @@ One Caddy JSON document, loaded with `POST /load` on Caddy's admin API:
 - The `admin` block is always identical (`listen` equal to `--caddy-admin`, `config.persist: false`).
   Without `persist: false` Caddy writes inline private keys to `autosave.json`.
 
-Caddy's own ACME is **off** (`automatic_https.disable`). Certificates come from files; controller-issued
-certificates are a separate work stream (#361 to #366). Running Caddy's built-in ACME next to the sync
-is not supported: every load replaces the whole configuration. The recipe items that ACME in Caddy
-would need (`http_port: 8080`, `alternate_port`, `disable_redirects`) are deliberately deferred until
-that work; how the ACME work is designed is in
-[certificates](deep-dive/topics/acme.md).
+Caddy's own ACME is **off** (`automatic_https.disable`). Certificates come from files. To have them
+issued and renewed for you, let the [controller's ACME](acme.md) do it and `wayhouse-certsync` write
+the files the sites point at (see [Without containers](#without-containers)). Running Caddy's
+built-in ACME next to the sync is not supported: every load replaces the whole configuration. How
+certificate issuance works is in [certificates](deep-dive/topics/acme.md).
 
 ## Safety rules
 
@@ -211,7 +228,8 @@ The sync reads the proxy's admin API at `127.0.0.1:9900`; if that API has a toke
   once the `web` pool's health check passes (`interval_sec`, 5 s in the examples) traffic flows.
   Lower the interval if that gap matters.
 - Metrics (`wayhouse_web_sync_*`) are in [06 Operations](06-operations-observability.md). Alert on
-  `time() - wayhouse_web_sync_last_ok`.
+  `time() - wayhouse_web_sync_last_ok`. `wayhouse_web_sync_loads_total` counts the documents Caddy
+  accepted.
 - The console's Configure > Web sites page shows the sync's last success, loads, refused documents and failed
   cycles when `wayhouse-ui` runs with `--web-sync-url` (the sync's `--metrics-listen` address, as
   `http://127.0.0.1:9904`) and, if the sync asks for a metrics token, `--web-sync-token-file` (credential
