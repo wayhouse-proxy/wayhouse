@@ -31,6 +31,8 @@ ExecStart=/usr/local/bin/wayhouse-control \
   --controller-secret-key-file=/var/lib/wayhouse/secret.keys \
   --aggregator-instance-url-allow=127.0.0.0/8
 # If any of the three stops the process exits and all three start again.
+# Above the 4096 connections each HTTP listener holds; systemd's default is 1024.
+LimitNOFILE=65536
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

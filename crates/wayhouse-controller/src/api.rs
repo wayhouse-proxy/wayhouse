@@ -480,17 +480,26 @@ impl AppState {
         Ok(out)
     }
 
-    /// The record that puts `revision` on `trial`.
+    /// The record that puts `revision` on `trial`. The fallback is what is live now, as the
+    /// revision lands: a write that landed after the trial was planned must not be undone by it
+    /// (and it has scrubbed the planned fallback). Scrubbed revisions count, so a replay of a
+    /// scrubbed log names the same one.
     fn pending_write(&self, revision: u64, trial: &Trial) -> SiblingWrite<'_> {
+        // A store that cannot be read here fails the write this record joins as well.
+        let newest = self.store.current_revision().ok().flatten().unwrap_or(0);
+        let live = (1..=newest)
+            .rev()
+            .find(|&rev| rev != revision && self.is_visible(rev, None));
+        let trial = Trial {
+            revert_to: live.unwrap_or(trial.revert_to),
+            ..trial.clone()
+        };
         SiblingWrite {
             tree: &self.pending,
             key: PENDING_KEY.to_vec(),
             value: Some(
-                serde_json::to_vec(&Pending {
-                    revision,
-                    trial: trial.clone(),
-                })
-                .expect("Pending always serializes"),
+                serde_json::to_vec(&Pending { revision, trial })
+                    .expect("Pending always serializes"),
             ),
         }
     }

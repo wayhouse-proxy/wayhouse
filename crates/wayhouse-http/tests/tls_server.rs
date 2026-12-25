@@ -269,6 +269,47 @@ async fn finished_handshakes_free_their_slot() {
     }
 }
 
+/// A TLS connection from `src` with its handshake finished and nothing sent since.
+async fn shaken_from(src: &str, addr: SocketAddr) -> Option<impl AsyncReadExt + Unpin> {
+    let mut roots = rustls::RootCertStore::empty();
+    let ca = std::fs::read(fixture("ca.pem")).unwrap();
+    for c in rustls::pki_types::CertificateDer::pem_slice_iter(&ca) {
+        roots.add(c.unwrap()).unwrap();
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect("localhost".try_into().unwrap(), idle_from(src, addr).await)
+        .await
+        .ok()
+}
+
+#[tokio::test]
+async fn finished_handshakes_waiting_for_a_free_connection_stay_bounded() {
+    let cert = ReloadingCert::new(fixture_files()).unwrap();
+    let listener = TlsListener::bind_with("127.0.0.1:0".parse().unwrap(), cert, limits(4, 200))
+        .await
+        .unwrap();
+    let addr = axum::serve::Listener::local_addr(&listener).unwrap();
+    // Nobody takes a connection, like a server at its connection cap. 64 fit the ready queue.
+    let _listener = listener;
+    let mut open = Vec::new();
+    for i in 0..90 {
+        open.extend(shaken_from(&format!("127.0.1.{}", i / 40 + 1), addr).await);
+    }
+    let mut kept = 0;
+    for conn in &mut open {
+        let read = tokio::time::timeout(Duration::from_millis(20), conn.read_u8()).await;
+        kept += usize::from(read.is_err());
+    }
+    assert!(kept <= 64 + 4, "{kept} connections wait without a limit");
+}
+
 #[test]
 fn the_default_limits() {
     let d = HandshakeLimits::default();

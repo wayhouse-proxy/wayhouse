@@ -3325,6 +3325,13 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_pool_code_can_be_minted_while_the_first_exists() {
+        let t = setup_ha().await;
+        mint_pool(&t, 2).await;
+        mint_pool(&t, 2).await;
+    }
+
+    #[tokio::test]
     async fn a_pool_name_enrolls_once_and_a_bad_or_missing_name_spends_nothing() {
         let t = setup_ha().await;
         let m = mint_pool(&t, 3).await;

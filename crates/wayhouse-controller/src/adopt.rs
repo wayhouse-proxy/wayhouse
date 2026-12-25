@@ -104,6 +104,7 @@ that tier with `--role slave` instead). There is no API call that undoes it.",
     request_body = AdoptRequest,
     responses(
         (status = 200, description = "Adopted. `seeded_config_revision` is the parent's revision this tier started from, `null` if the parent had none.", body = AdoptResponse),
+        (status = 400, description = "`parent_token` would travel over plain http beyond loopback.", body = crate::openapi::ErrorBody),
         (status = 409, description = "This controller runs HA, is already a slave, or has revision history.", body = crate::openapi::ErrorBody),
         (status = 500, description = "The local store failed.", body = crate::openapi::ErrorBody),
     )
@@ -117,6 +118,13 @@ async fn adopt(State(state): State<AdoptState>, Json(req): Json<AdoptRequest>) -
             "adoption is not supported on an HA controller (the role flip is per node); \
              start the tier with --role slave instead",
         );
+    }
+    if let Err(why) = wayhouse_http::bearer::check_bearer_transport_global(
+        "parent_url",
+        &req.parent_url,
+        req.parent_token.is_some(),
+    ) {
+        return (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: why })).into_response();
     }
     // Claim the flip before the slow parent fetch. The gate waits for every direct
     // write that already passed its role check and keeps new ones out until the claim
@@ -135,8 +143,29 @@ async fn adopt(State(state): State<AdoptState>, Json(req): Json<AdoptRequest>) -
     state.role.set(Role::Slave);
     drop(claim);
 
+    // In a task of its own: the server drops this handler when the client disconnects, and a
+    // tier that is a slave but follows nobody can only be recovered by a restart.
+    match tokio::spawn(follow(state, req)).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            tracing::error!(error = %e, "adoption failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// How long the first fetch may take before the answer goes out without it. The subscribe loop
+/// seeds the tier later.
+const SEED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Seeds the claimed tier from its new parent and starts the two relays.
+async fn follow(state: AdoptState, req: AdoptRequest) -> Response {
     let mut seeded_config_revision = None;
-    match crate::parent_client::fetch_initial(&req.parent_url, req.parent_token.as_deref()).await {
+    let seed = crate::parent_client::fetch_initial(&req.parent_url, req.parent_token.as_deref());
+    match tokio::time::timeout(SEED_TIMEOUT, seed)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer within {SEED_TIMEOUT:?}")))
+    {
         Ok(Some((revision, config))) => {
             seeded_config_revision = Some(revision);
             if let Err(e) = state.config.apply_relayed(config.into_bytes(), revision) {
@@ -265,6 +294,51 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn an_adoption_whose_caller_disconnects_still_follows_the_parent() {
+        let (state, _c, _i) = test_state();
+        let config = state.config.clone();
+        let parent_url = spawn_slow_parent(std::time::Duration::from_millis(300)).await;
+        let app = router(state);
+        let call = tokio::spawn(
+            app.oneshot(
+                HttpRequest::post("/admin/adopt")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"parent_url":"{parent_url}"}}"#)))
+                    .unwrap(),
+            ),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        call.abort(); // what hyper does when the client goes away
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while config.store.current_revision().unwrap().is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the tier is a slave but never took the parent's config");
+    }
+
+    #[tokio::test]
+    async fn a_parent_token_is_not_sent_over_plain_http() {
+        let (state, _c, _i) = test_state();
+        let role = state.role.clone();
+        let resp = router(state)
+            .oneshot(
+                HttpRequest::post("/admin/adopt")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"parent_url":"http://203.0.113.9:9901","parent_token":"t"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(role.get(), Role::Standalone);
     }
 
     #[tokio::test]
