@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.6.0](https://github.com/wayhouse-proxy/wayhouse/compare/v0.5.0...v0.6.0) (2026-12-25)
+
+
+### Features
+
+* **controller:** replicated console session store API ([#924](https://github.com/wayhouse-proxy/wayhouse/issues/924)) ([#930](https://github.com/wayhouse-proxy/wayhouse/issues/930)) ([67b07c8](https://github.com/wayhouse-proxy/wayhouse/commit/67b07c87195e894c4c53720809b2114a6a26815a))
+* **core:** follow token files while running, first in the aggregator ([#950](https://github.com/wayhouse-proxy/wayhouse/issues/950)) ([addb36a](https://github.com/wayhouse-proxy/wayhouse/commit/addb36a12daf386c3a1dbc0f8075b51cc480ac0b))
+* **core:** the controller follows its token files and Vault references ([#954](https://github.com/wayhouse-proxy/wayhouse/issues/954)) ([7332bf0](https://github.com/wayhouse-proxy/wayhouse/commit/7332bf09f320034224d5cadc665d18cb2f9c4f0e))
+* **core:** the proxy, agent and certsync follow their token files ([#955](https://github.com/wayhouse-proxy/wayhouse/issues/955)) ([71f0725](https://github.com/wayhouse-proxy/wayhouse/commit/71f0725b0ee26aa007d3347529c6414bc63ce64b))
+* **core:** vault:// token references, read by the aggregator first ([#951](https://github.com/wayhouse-proxy/wayhouse/issues/951)) ([13d8f66](https://github.com/wayhouse-proxy/wayhouse/commit/13d8f66d39f517836e3bd6e7577b9d630bd4d3a1))
+* **plugins:** fleet_nodes capability and fleet_nodes_get (ABI 0.4) ([#935](https://github.com/wayhouse-proxy/wayhouse/issues/935)) ([d701776](https://github.com/wayhouse-proxy/wayhouse/commit/d701776024196b0a12112c2a33fe323c95101c24))
+* **plugins:** proxy node report, --public-addr and the leader node board ([#926](https://github.com/wayhouse-proxy/wayhouse/issues/926)) ([15bb59f](https://github.com/wayhouse-proxy/wayhouse/commit/15bb59f80558fa46c29c16c105c2fee0dd92b101))
+* **ui:** an admin can end every session of one person ([#968](https://github.com/wayhouse-proxy/wayhouse/issues/968)) ([1a517a7](https://github.com/wayhouse-proxy/wayhouse/commit/1a517a743711496850f228b105471dd0a0332dab))
+* **ui:** OIDC single sign-on login, single issuer ([#922](https://github.com/wayhouse-proxy/wayhouse/issues/922)) ([#927](https://github.com/wayhouse-proxy/wayhouse/issues/927)) ([c3b1d90](https://github.com/wayhouse-proxy/wayhouse/commit/c3b1d9078a06a7d5e490b34a241b3c392d688f06))
+* **ui:** optional SSO allow-file ([#910](https://github.com/wayhouse-proxy/wayhouse/issues/910)) ([#936](https://github.com/wayhouse-proxy/wayhouse/issues/936)) ([578bfdb](https://github.com/wayhouse-proxy/wayhouse/commit/578bfdb14881d31c21491bec05ae9704b0a30b5f))
+* **ui:** several SSO providers with mix-up defences ([#923](https://github.com/wayhouse-proxy/wayhouse/issues/923)) ([#939](https://github.com/wayhouse-proxy/wayhouse/issues/939)) ([e86a210](https://github.com/wayhouse-proxy/wayhouse/commit/e86a210c70e41569a4d7df60e61b7fece9a59d76))
+* **ui:** shared SSO session store in the controller ([#925](https://github.com/wayhouse-proxy/wayhouse/issues/925)) ([#937](https://github.com/wayhouse-proxy/wayhouse/issues/937)) ([92ca409](https://github.com/wayhouse-proxy/wayhouse/commit/92ca409ca8170c62956366c5b7b2bbfb5ccd6fbd))
+* **ui:** sign out at the SSO provider ([#923](https://github.com/wayhouse-proxy/wayhouse/issues/923)) ([#941](https://github.com/wayhouse-proxy/wayhouse/issues/941)) ([78c2fdf](https://github.com/wayhouse-proxy/wayhouse/commit/78c2fdf81054d4c9771a4b0d5df34f1d799a3210))
+* **ui:** SSO UserInfo fallback for missing claims ([#923](https://github.com/wayhouse-proxy/wayhouse/issues/923)) ([#938](https://github.com/wayhouse-proxy/wayhouse/issues/938)) ([3742ebd](https://github.com/wayhouse-proxy/wayhouse/commit/3742ebd21da4536420a5c9d832174a05a840240d))
+* **ui:** UI, web-sync and wayhouse-control follow rotated tokens ([#956](https://github.com/wayhouse-proxy/wayhouse/issues/956)) ([0218285](https://github.com/wayhouse-proxy/wayhouse/commit/0218285ce24e523f1e210e62197073a3ba566277))
+
+
+### Bug Fixes
+
+* **core:** a new UDP listener takes its port from whichever listener had it ([#995](https://github.com/wayhouse-proxy/wayhouse/issues/995)) ([cb20ce8](https://github.com/wayhouse-proxy/wayhouse/commit/cb20ce8f985f2762a7023815e7ccc88c755db4e0))
+* **core:** gossip the health verdict, not a single probe ([#997](https://github.com/wayhouse-proxy/wayhouse/issues/997)) ([d1cce68](https://github.com/wayhouse-proxy/wayhouse/commit/d1cce68374880f8557b8cd29938027ecc8885675))
+* **core:** never send a loopback request through the environment's proxy ([#953](https://github.com/wayhouse-proxy/wayhouse/issues/953)) ([7832429](https://github.com/wayhouse-proxy/wayhouse/commit/78324297c66f8d8a11b4de1239e9fada67b7b599))
+* **deploy:** build the web proxy image with Caddy 2.11.9 and patched libraries ([#985](https://github.com/wayhouse-proxy/wayhouse/issues/985)) ([3bce8ae](https://github.com/wayhouse-proxy/wayhouse/commit/3bce8ae40ddd3c4900e0cf07223df76e00e045de))
+* **deps:** update wasmtime and crates with RustSec fixes ([#934](https://github.com/wayhouse-proxy/wayhouse/issues/934)) ([2a63841](https://github.com/wayhouse-proxy/wayhouse/commit/2a63841e6ff89738810ce84c1902d6e7dd7aa1d9))
+* **ha:** keep replicas in step after a replayed revert, and purge the log atomically ([#990](https://github.com/wayhouse-proxy/wayhouse/issues/990)) ([68e0cda](https://github.com/wayhouse-proxy/wayhouse/commit/68e0cda2d97894ecf07e95ab7b6ad696e0ed71cc))
+* **http:** end a request to a peer that went silent ([#998](https://github.com/wayhouse-proxy/wayhouse/issues/998)) ([aefc49e](https://github.com/wayhouse-proxy/wayhouse/commit/aefc49ef98f2263554d4b60ae3ea925c2a375445))
+* **plugin-host:** drop backend_health with an option-bound backends section ([#942](https://github.com/wayhouse-proxy/wayhouse/issues/942)) ([ec7de51](https://github.com/wayhouse-proxy/wayhouse/commit/ec7de51fbc5c63840cb4a949692349b8861a7fb3))
+* **plugin-host:** option-bound fleet_nodes networks, plus a fleet test ([#940](https://github.com/wayhouse-proxy/wayhouse/issues/940)) ([1a96007](https://github.com/wayhouse-proxy/wayhouse/commit/1a96007c535d9a2c4e1cdc5e586362704f61983c))
+* **plugin:** run init in every instance before an entry point ([#987](https://github.com/wayhouse-proxy/wayhouse/issues/987)) ([5977d67](https://github.com/wayhouse-proxy/wayhouse/commit/5977d6729a759adbe25c741c8e363de22552aefc))
+* **proxy:** never put an older controller revision back ([#999](https://github.com/wayhouse-proxy/wayhouse/issues/999)) ([8b7fc1d](https://github.com/wayhouse-proxy/wayhouse/commit/8b7fc1df51b5d1e6ba7db6643b6ba51a391070c7))
+* **proxy:** report again soon after the controller takes no health reports ([#972](https://github.com/wayhouse-proxy/wayhouse/issues/972)) ([189ed2a](https://github.com/wayhouse-proxy/wayhouse/commit/189ed2a73667b6e7b8e020a8a29c2b62a11bef0b))
+* **proxy:** start the first backend source a reload adds, and stop replaced ones cleanly ([#996](https://github.com/wayhouse-proxy/wayhouse/issues/996)) ([79480e6](https://github.com/wayhouse-proxy/wayhouse/commit/79480e6cd58670c755b8681e92e24964bc484022))
+* **ui:** ask for a username when the console uses a users file ([#992](https://github.com/wayhouse-proxy/wayhouse/issues/992)) ([3d9f11c](https://github.com/wayhouse-proxy/wayhouse/commit/3d9f11c07418de5add6c5979a80c4451a25579de))
+* **ui:** keep canaries, YAML anchors and new node credentials safe ([#994](https://github.com/wayhouse-proxy/wayhouse/issues/994)) ([993be6a](https://github.com/wayhouse-proxy/wayhouse/commit/993be6ae6755d4dbaf6011e49175405046269dea))
+* **ui:** retry the SSO provider every 10 s after a day of outage ([#912](https://github.com/wayhouse-proxy/wayhouse/issues/912)) ([#945](https://github.com/wayhouse-proxy/wayhouse/issues/945)) ([56b9ddb](https://github.com/wayhouse-proxy/wayhouse/commit/56b9ddbcd14db829be9fe011b7004d8e4c210435))
+* **ui:** SSO login pause and Secure cookie; warn about an unnamed proxy ([#969](https://github.com/wayhouse-proxy/wayhouse/issues/969)) ([c7fd0b0](https://github.com/wayhouse-proxy/wayhouse/commit/c7fd0b071afde65d0d955e06b2e929c2eba7fbe9))
+* **ui:** update vite to 6.4.6 (critical alert [#24](https://github.com/wayhouse-proxy/wayhouse/issues/24)) ([#933](https://github.com/wayhouse-proxy/wayhouse/issues/933)) ([7c80a5b](https://github.com/wayhouse-proxy/wayhouse/commit/7c80a5b56d07667cc968e8980f0e5c8b3c10be9d))
+
 ## [0.5.0](https://github.com/wayhouse-proxy/wayhouse/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
