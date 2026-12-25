@@ -7,6 +7,7 @@
 //! `kv` trees so a replica's log survives a process restart, not just its
 //! applied state machine.
 
+use std::convert::Infallible;
 use std::fmt::Debug;
 use std::ops::{Bound, RangeBounds};
 
@@ -14,6 +15,8 @@ use openraft::storage::{LogFlushed, RaftLogReader, RaftLogStorage};
 use openraft::{LogId, LogState, RaftLogId, StorageError, StorageIOError, Vote};
 
 use super::TypeConfig;
+use crate::kv::transaction::{ConflictableTransactionError, TransactionError};
+use crate::kv::Transactional;
 
 const VOTE_KEY: &[u8] = b"vote";
 const LAST_PURGED_KEY: &[u8] = b"last_purged";
@@ -47,6 +50,14 @@ impl LogStore {
 }
 
 type NodeIdT = super::NodeId;
+
+/// The storage error of a transaction whose closure never aborts.
+fn storage_error(e: TransactionError<Infallible>) -> crate::kv::Error {
+    match e {
+        TransactionError::Storage(e) => e,
+        TransactionError::Abort(never) => match never {},
+    }
+}
 
 impl RaftLogReader<TypeConfig> for LogStore {
     async fn try_get_log_entries<RB: RangeBounds<u64> + Clone + Debug + Send>(
@@ -183,13 +194,18 @@ impl RaftLogStorage<TypeConfig> for LogStore {
                 buf
             })
             .collect();
-        for k in keys {
-            self.entries.remove(k).map_err(Self::io_err)?;
-        }
         let bytes = serde_json::to_vec(&log_id).map_err(Self::io_err)?;
-        self.meta
-            .insert(LAST_PURGED_KEY, bytes)
-            .map_err(Self::io_err)?;
+        // One transaction for the entries and the purge point: a crash between them would leave
+        // a hole at the start of the log, and openraft then refuses to start.
+        (&self.entries, &self.meta)
+            .transaction(|(entries, meta)| {
+                for k in &keys {
+                    entries.remove(k)?;
+                }
+                meta.insert(LAST_PURGED_KEY, &bytes)?;
+                Ok::<_, ConflictableTransactionError<Infallible>>(())
+            })
+            .map_err(|e| Self::io_err(storage_error(e)))?;
         self.entries.flush_async().await.map_err(Self::io_err)?;
         self.meta.flush_async().await.map_err(Self::io_err)?;
         Ok(())
@@ -290,14 +306,9 @@ fn commit_redaction(
                     n += 1;
                 }
             }
-            Ok::<_, crate::kv::transaction::ConflictableTransactionError<std::convert::Infallible>>(
-                n,
-            )
+            Ok::<_, ConflictableTransactionError<Infallible>>(n)
         })
-        .map_err(|e| match e {
-            crate::kv::transaction::TransactionError::Storage(e) => e,
-            crate::kv::transaction::TransactionError::Abort(never) => match never {},
-        })?;
+        .map_err(storage_error)?;
     entries.flush()?;
     Ok(written)
 }
@@ -376,6 +387,38 @@ mod tests {
 
         let state = store.get_log_state().await.unwrap();
         assert_eq!(state.last_purged_log_id.unwrap().index, 2);
+    }
+
+    /// Every committed state is one a crash can leave behind, so another thread watches them: the
+    /// entries go all at once, and never before the purge point is recorded.
+    #[tokio::test]
+    async fn a_crash_during_a_purge_never_leaves_a_hole_in_the_log() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (mut store, _dir) = open();
+        let entries: Vec<_> = (0..300).map(entry).collect();
+        let mut batch = crate::kv::Batch::default();
+        for e in &entries {
+            batch.insert(encode_idx(e.log_id.index), serde_json::to_vec(e).unwrap());
+        }
+        store.entries.apply_batch(batch).unwrap();
+
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let (watched, stop) = (store.clone(), done.clone());
+        let watcher = std::thread::spawn(move || loop {
+            let last = stop.load(Ordering::SeqCst);
+            let first = watched.entries.iter().next().unwrap().unwrap().0;
+            let first = u64::from_be_bytes(first.as_ref().try_into().unwrap());
+            let marked = watched.meta.get(LAST_PURGED_KEY).unwrap().is_some();
+            if first != 0 && (first != 299 || !marked) {
+                return Err((first, marked));
+            }
+            if last {
+                return Ok(());
+            }
+        });
+        store.purge(entries[298].log_id).await.unwrap();
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(watcher.join().unwrap(), Ok(()));
     }
 
     const TOKEN: &str = "plain-admin-token-0123456789";
