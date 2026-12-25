@@ -4,10 +4,11 @@ import { ErrorState } from "./shell/States";
 import { Button, buttonClass, Input } from "./ui/Button";
 
 export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sso, setSso] = useState<SsoStatus>({ enabled: false, local: true, providers: [] });
+  const [sso, setSso] = useState<SsoStatus>({ enabled: false, local: true, username: false, providers: [] });
 
   useEffect(() => {
     void getSsoStatus().then(setSso);
@@ -18,7 +19,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await login(password);
+      await login(password, sso.username ? username : undefined);
       onLoggedIn();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "login failed");
@@ -51,6 +52,18 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         ))}
         {sso.local && (
           <>
+            {sso.username && (
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Username
+                <Input
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoFocus={!sso.enabled}
+                />
+              </label>
+            )}
             <label className="flex flex-col gap-1 text-sm font-medium">
               Password
               <Input

@@ -806,7 +806,7 @@ async fn callback_named(
 }
 
 /// `GET /ui/oidc/status`: whether the login page should offer "Sign in with SSO", and whether it
-/// still shows the password form (not with `--oidc-only`).
+/// still shows the password form (not with `--oidc-only`), with a username (`--users-file`) or not.
 async fn status(State(state): State<AppState>) -> Response {
     let local = !(state.oidc_only && state.ui_password.is_none() && state.users.is_none());
     let providers: Vec<_> = state
@@ -819,8 +819,13 @@ async fn status(State(state): State<AppState>) -> Response {
             None => serde_json::json!({ "name": "", "label": "SSO", "login": "/ui/oidc/login" }),
         })
         .collect();
-    Json(serde_json::json!({ "enabled": !providers.is_empty(), "local": local, "providers": providers }))
-        .into_response()
+    Json(serde_json::json!({
+        "enabled": !providers.is_empty(),
+        "local": local,
+        "username": state.users.is_some(),
+        "providers": providers,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

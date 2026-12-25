@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Login } from "./Login";
 
 function status(body: unknown) {
@@ -53,6 +54,36 @@ describe("Login", () => {
     );
     expect(screen.queryByText("Sign in with evil")).toBeNull();
     expect(screen.queryByText("Sign in with evil2")).toBeNull();
+  });
+
+  it("asks for a username when the server has a users file, and sends it", async () => {
+    // Like the server: 401 without a matching username.
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/ui/oidc/status") return new Response(JSON.stringify({ enabled: false, local: true, username: true, providers: [] }));
+      const body = JSON.parse(String(init?.body));
+      return body.username === "alice" && body.password === "right"
+        ? new Response("ok")
+        : new Response(JSON.stringify({ error: "wrong username or password" }), { status: 401 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const done = vi.fn();
+    render(<Login onLoggedIn={done} />);
+    await userEvent.type(await screen.findByLabelText("Username"), "alice");
+    await userEvent.type(screen.getByLabelText("Password"), "wrong");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("wrong username or password")).toBeTruthy();
+    expect(done).not.toHaveBeenCalled();
+    await userEvent.clear(screen.getByLabelText("Password"));
+    await userEvent.type(screen.getByLabelText("Password"), "right");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+  });
+
+  it("asks for the password only without a users file", async () => {
+    status({ enabled: false, local: true, username: false, providers: [] });
+    render(<Login onLoggedIn={() => {}} />);
+    await screen.findByLabelText("Password");
+    expect(screen.queryByLabelText("Username")).toBeNull();
   });
 
   it("falls back to the password form when the status cannot be read", async () => {

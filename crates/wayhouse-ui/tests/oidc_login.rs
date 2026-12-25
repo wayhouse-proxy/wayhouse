@@ -993,10 +993,17 @@ async fn status_tells_the_login_page_whether_sso_is_on() {
     let on = status(get_path(&app(&idp), "/ui/oidc/status", None).await).await;
     assert_eq!(
         on,
-        json!({"enabled":true,"local":true,"providers":[{"name":"","label":"SSO","login":"/ui/oidc/login"}]})
+        json!({"enabled":true,"local":true,"username":false,"providers":[{"name":"","label":"SSO","login":"/ui/oidc/login"}]})
     );
     let off = status(get_path(&router(AppState::new(None)), "/ui/oidc/status", None).await).await;
-    assert_eq!(off, json!({"enabled":false,"local":true,"providers":[]}));
+    assert_eq!(
+        off,
+        json!({"enabled":false,"local":true,"username":false,"providers":[]})
+    );
+    // With a users file the login needs a name, so the page has to ask for one.
+    let users = AppState::new(None).with_users(std::collections::HashMap::new());
+    let users = status(get_path(&router(users), "/ui/oidc/status", None).await).await;
+    assert_eq!(users["username"], json!(true));
     let issuer = idp.url.lock().unwrap().clone();
     let only = router(AppState::new(None).with_oidc(Oidc::new(config(&issuer)), true));
     let only = status(get_path(&only, "/ui/oidc/status", None).await).await;
