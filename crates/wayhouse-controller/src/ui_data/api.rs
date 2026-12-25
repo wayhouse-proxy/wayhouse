@@ -882,7 +882,7 @@ async fn delete_user_sessions(
             _ => return resp,
         }
     }
-    tracing::warn!(user = %username, ended, actor = ?actor(headers).as_deref().unwrap_or("-"), "sessions ended");
+    tracing::warn!(user = username, ended, actor = ?actor(headers).as_deref().unwrap_or("-"), "sessions ended");
     Json(json!({ "ended": ended })).into_response()
 }
 
