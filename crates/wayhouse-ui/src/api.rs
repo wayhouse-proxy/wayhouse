@@ -562,7 +562,12 @@ async fn end_user_sessions(
     Query(q): Query<UserQuery>,
 ) -> Response {
     let ended = state.sessions.revoke_user(&q.username).await;
-    tracing::warn!(user = %q.username, actor = by.as_deref().unwrap_or("-"), ?ended, "ending sessions");
+    tracing::warn!(
+        user = q.username,
+        actor = by.as_deref().unwrap_or("-"),
+        ?ended,
+        "ending sessions"
+    );
     match ended {
         Some(n) => Json(serde_json::json!({ "ended": n })).into_response(),
         None => (
@@ -1199,6 +1204,7 @@ mod tests {
             ("POST", "/api/tunnel/origins/fra-1/psk/rotate"),
             ("DELETE", "/api/tunnel/origins/fra-1"),
             ("DELETE", "/api/tunnel/proxies/edge-1"),
+            ("DELETE", "/ui/sessions?username=alice"),
         ] {
             let resp = app
                 .clone()

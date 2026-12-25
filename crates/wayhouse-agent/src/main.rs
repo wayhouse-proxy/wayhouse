@@ -375,28 +375,6 @@ fn load_psk(file: Option<&std::path::Path>) -> anyhow::Result<(Key, PathBuf)> {
     Ok((key, file.to_path_buf()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_agent_without_a_tunnel_key_refuses_to_start() {
-        let err = load_psk(None).unwrap_err().to_string();
-        assert!(err.contains("enroll"), "{err}");
-    }
-
-    #[test]
-    fn a_key_file_that_is_not_a_wireguard_key_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("tunnel-psk");
-        std::fs::write(&file, "not a key").unwrap();
-        assert!(load_psk(Some(&file)).is_err());
-        let good = wayhouse_enroll::generate_psk();
-        wayhouse_enroll::files::replace_psk(&file, &good).unwrap();
-        assert!(load_psk(Some(&file)).is_ok());
-    }
-}
-
 /// What an earlier `enroll` left in the data dir; each field is `None` when it is missing.
 #[derive(Default)]
 struct Enrolled {
@@ -422,4 +400,26 @@ fn enrolled_defaults(dir: &std::path::Path) -> anyhow::Result<Enrolled> {
         token_file: existing(TOKEN_FILE),
         psk_file: existing(PSK_FILE),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_without_a_tunnel_key_refuses_to_start() {
+        let err = load_psk(None).unwrap_err().to_string();
+        assert!(err.contains("enroll"), "{err}");
+    }
+
+    #[test]
+    fn a_key_file_that_is_not_a_wireguard_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tunnel-psk");
+        std::fs::write(&file, "not a key").unwrap();
+        assert!(load_psk(Some(&file)).is_err());
+        let good = wayhouse_enroll::generate_psk();
+        wayhouse_enroll::files::replace_psk(&file, &good).unwrap();
+        assert!(load_psk(Some(&file)).is_ok());
+    }
 }

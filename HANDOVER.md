@@ -24,7 +24,7 @@ so hosted Actions minutes are free; the cost is wall time and queue waits.
 
 ### Not done / not verified (all tracked in issues)
 
-- Built for 0.6.0, audited 2026-12-23 (fixes tracked in #958): `vault://` references with live
+- Built for 0.6.0, audited 2026-12-23 and 2026-12-25 (#958, #975): `vault://` references with live
   rotation, DNS steering (`dns-steering` plugin; Route 53 is #916), SSO (OIDC login, allow-file,
   shared sessions in the controller, several providers, sign-out at the provider; docs: manual
   `single-sign-on*.md`, threat register in the UI backend deep dive). Real
@@ -43,7 +43,7 @@ so hosted Actions minutes are free; the cost is wall time and queue waits.
 ### Traps that bit before
 
 - **Upgrade every controller replica before the first write of any new kind.** Levels: UI
-  data 9, plugin support 6. An older leader answers `409` until the last replica upgrades.
+  data 11, plugin support 8. An older leader answers `409` until the last replica upgrades.
   The operator checklist is [`docs/migrating.md`](docs/migrating.md).
 - **CodeQL flags names that look like secrets** in log lines, test fixtures and field
   names: keep such names out of messages, avoid hard-coded passwords and `http://` literals
