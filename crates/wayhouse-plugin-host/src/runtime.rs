@@ -328,6 +328,12 @@ impl PluginHost {
             linker: linker(&self.engine),
             info,
             limits: self.limits.clone(),
+            config: if config.is_null() {
+                Vec::new()
+            } else {
+                serde_json::to_vec(config)
+                    .map_err(|e| ModuleError::OptionsInvalid(e.to_string()))?
+            },
             http: None,
             port_assignments: Mutex::default(),
             backend_status: Mutex::default(),
@@ -351,6 +357,8 @@ pub struct Plugin {
     linker: Linker<CallState>,
     info: ModuleInfo,
     limits: Limits,
+    /// What `init` is given in every instance: the install config this module was loaded with.
+    config: Vec<u8>,
     http: Option<Arc<HttpEngine>>,
     /// What `port_routes_get` reports; the controller sets it before each call.
     port_assignments: Mutex<Arc<BTreeMap<String, u16>>>,
@@ -432,25 +440,10 @@ impl Plugin {
         self
     }
 
-    /// Call `init(config)`.
+    /// Call `init(config)` and report what it did. Every other call runs `init` again in its
+    /// own instance, with the config of [`PluginHost::load_with_config`].
     pub fn init(&self, config: &[u8], state: &StateSnapshot) -> Result<Effects, CallError> {
-        self.run(state, |store, inst| {
-            let memory = guest_memory(store, inst)?;
-            let (ptr, len) = if config.is_empty() {
-                (0, 0)
-            } else {
-                let alloc = inst.get_typed_func::<i32, i32>(&mut *store, "alloc")?;
-                let len = i32::try_from(config.len())?;
-                let ptr = alloc.call(&mut *store, len)?;
-                if ptr == 0 {
-                    wasmtime::bail!("alloc returned 0 for a {len} byte config");
-                }
-                memory.write(&mut *store, ptr as u32 as usize, config)?;
-                (ptr, len)
-            };
-            inst.get_typed_func::<(i32, i32), ()>(&mut *store, "init")?
-                .call(&mut *store, (ptr, len))
-        })
+        self.run(state, |store, inst| call_init(store, inst, config))
     }
 
     /// Call `on_timer()`. A plugin that did not declare the trigger is never called.
@@ -458,7 +451,7 @@ impl Plugin {
         if !self.info.caps.triggers.on_timer {
             return Err(CallError::CapabilityDenied("on_timer"));
         }
-        self.run(state, |store, inst| {
+        self.call(state, |store, inst| {
             inst.get_typed_func::<(), ()>(&mut *store, "on_timer")?
                 .call(&mut *store, ())
         })
@@ -475,7 +468,7 @@ impl Plugin {
             return Err(CallError::CapabilityDenied("on_webhook"));
         }
         let doc = serde_json::to_vec(request).map_err(|e| CallError::Trap(e.to_string()))?;
-        self.run(state, |store, inst| {
+        self.call(state, |store, inst| {
             let args = write_args(store, inst, &[&doc])?;
             inst.get_typed_func::<(i32, i32), ()>(&mut *store, "on_webhook")?
                 .call(&mut *store, (args[0].0, args[0].1))
@@ -493,7 +486,7 @@ impl Plugin {
             return Err(CallError::CapabilityDenied("on_acme_dns"));
         }
         let doc = serde_json::to_vec(request).map_err(|e| CallError::Trap(e.to_string()))?;
-        self.run(state, |store, inst| {
+        self.call(state, |store, inst| {
             let args = write_args(store, inst, &[&doc])?;
             inst.get_typed_func::<(i32, i32), ()>(&mut *store, "on_acme_dns")?
                 .call(&mut *store, (args[0].0, args[0].1))
@@ -521,7 +514,7 @@ impl Plugin {
         {
             return Ok(Effects::default());
         }
-        self.run(state, |store, inst| {
+        self.call(state, |store, inst| {
             let args = write_args(store, inst, &[kind.as_bytes(), payload])?;
             inst.get_typed_func::<(i32, i32, i32, i32), ()>(&mut *store, "on_event")?
                 .call(&mut *store, (args[0].0, args[0].1, args[1].0, args[1].1))
@@ -529,6 +522,14 @@ impl Plugin {
     }
 
     fn store(&self, snapshot: Arc<StateSnapshot>) -> Store<CallState> {
+        let mut store = Store::new(&self.engine, self.call_state(snapshot));
+        store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(EPOCH_DEADLINE_TICKS);
+        store
+    }
+
+    /// What a call starts with: nothing used yet.
+    fn call_state(&self, snapshot: Arc<StateSnapshot>) -> CallState {
         let state_entries = snapshot.len();
         let state_bytes = snapshot.iter().map(|(k, v)| k.len() + v.len()).sum();
         let mut caps = self.info.caps.clone();
@@ -539,7 +540,7 @@ impl Plugin {
                 .iter()
                 .map(String::as_str),
         );
-        let state = CallState {
+        CallState {
             limits: StoreLimitsBuilder::new()
                 .memory_size(self.limits.max_memory_bytes)
                 .instances(1)
@@ -574,11 +575,26 @@ impl Plugin {
             http: self.http.clone(),
             http_call: HttpCall::default(),
             http_doc: Vec::new(),
-        };
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|s| &mut s.limits);
-        store.set_epoch_deadline(EPOCH_DEADLINE_TICKS);
-        store
+        }
+    }
+
+    /// A call of an entry point: a fresh instance has nothing in memory, so it is set up with
+    /// `init` first. What `init` does here (log lines, state writes, route sets, its HTTP
+    /// calls) is dropped, as it was already reported by [`Plugin::init`] at load; only the
+    /// time it takes counts, against the same deadline as the entry point.
+    fn call(
+        &self,
+        state: &StateSnapshot,
+        f: impl FnOnce(&mut Store<CallState>, &Instance) -> wasmtime::Result<()>,
+    ) -> Result<Effects, CallError> {
+        self.run(state, |store, inst| {
+            call_init(store, inst, &self.config)?;
+            let fresh = self.call_state(Arc::new(state.clone()));
+            let replayed = std::mem::replace(store.data_mut(), fresh);
+            // A secret `init` sent is still scrubbed from what the entry point logs.
+            store.data_mut().http_call.scrubber = replayed.http_call.scrubber;
+            f(store, inst)
+        })
     }
 
     fn run(
@@ -627,6 +643,17 @@ impl Plugin {
             acme_dns,
         })
     }
+}
+
+/// Copies `config` into the guest and calls its `init` export.
+fn call_init(store: &mut Store<CallState>, inst: &Instance, config: &[u8]) -> wasmtime::Result<()> {
+    let (ptr, len) = if config.is_empty() {
+        (0, 0)
+    } else {
+        write_args(store, inst, &[config])?[0]
+    };
+    inst.get_typed_func::<(i32, i32), ()>(&mut *store, "init")?
+        .call(&mut *store, (ptr, len))
 }
 
 /// Copies each of `args` into guest memory through its `alloc` export; returns `(ptr, len)`.
