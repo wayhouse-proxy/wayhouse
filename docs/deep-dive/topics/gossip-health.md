@@ -19,7 +19,7 @@ The fabric does not decide anything. Every proxy publishes **its own opinion** o
 
 The authority model is one sided on purpose. The domain verdict can **only push a backend down**. It sets a `domain_down` flag next to the local `healthy` flag, and a backend counts as healthy only when its own checks say so **and** the domain does not override it. It never revives a backend. Only this proxy's own `rise` streak can clear the local flag. So the fabric adds a way to learn about failures sooner and from more angles, and cannot talk a proxy into sending players to a server its own probes see as dead.
 
-The health sweep does both jobs. After each active check it publishes the result into the mesh, and every sweep it refreshes each backend's `domain_down` from the current quorum verdict. The `gossip_verdicts` [runtime flag](runtime-feature-flags.md) switches the reading side off: the verdict is ignored and a standing override is cleared, while the mesh itself keeps running and established connections are untouched.
+The health sweep does both jobs. After each active check it publishes its own verdict into the mesh (the local `healthy` flag after `rise` and `fall`, so one lost probe is not a vote against a backend), and every sweep it refreshes each backend's `domain_down` from the current quorum verdict. The `gossip_verdicts` [runtime flag](runtime-feature-flags.md) switches the reading side off: the verdict is ignored and a standing override is cleared, while the mesh itself keeps running and established connections are untouched.
 
 ## Membership: SWIM, from a library
 
