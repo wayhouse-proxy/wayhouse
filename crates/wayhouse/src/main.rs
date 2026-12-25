@@ -718,13 +718,10 @@ async fn run(
 
     // After the best-effort initial fetch, hand a factory (not the prebuilt
     // sources) to the runtime: its `SourceManager` spawns one refresh task per
-    // pool `source` and reconciles them on every reload.
-    let source_factory: Option<Arc<dyn wayhouse_core::SourceFactory>> =
-        cfg.pools.iter().any(|p| p.source.is_some()).then(|| {
-            let f: Arc<dyn wayhouse_core::SourceFactory> =
-                Arc::new(discovery::DiscoveryFactory::new(tunnel_registry.clone()));
-            f
-        });
+    // pool `source` and reconciles them on every reload. Also without any source
+    // now: a reload can add the first one.
+    let source_factory: Arc<dyn wayhouse_core::SourceFactory> =
+        Arc::new(discovery::DiscoveryFactory::new(tunnel_registry.clone()));
 
     // Phase 14 slice 4 (docs/11): bring up the shared WireGuard interface
     // and start reconciling its peer list from the backend-peers registry,
@@ -756,7 +753,7 @@ async fn run(
         geo_db,
         sniffers.clone(),
         discovery,
-        source_factory,
+        Some(source_factory),
         cfg.gossip.clone(),
         cfg.workers,
     )
