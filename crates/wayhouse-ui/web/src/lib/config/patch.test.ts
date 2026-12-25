@@ -81,7 +81,8 @@ describe("diff", () => {
 describe("anchors and aliases", () => {
   const editOf = (text: string, change: (v: any) => void) => {
     const before = parseText(text).value;
-    const after = structuredClone(before);
+    // Not structuredClone: it keeps aliased objects shared, and then expects the bug this looks for.
+    const after = JSON.parse(JSON.stringify(before));
     change(after);
     const out = patchText(text, before, after);
     expect(parseText(out).value).toEqual(after);
