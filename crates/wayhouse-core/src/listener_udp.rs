@@ -69,7 +69,7 @@ use crate::route_hint::RouteHints;
 use crate::snapshot::Snapshot;
 use crate::sniff::Sniffers;
 use crate::src_conns::{SourceGuard, SourceLimiter};
-use crate::util::{is_local_resource_error, mono_ms};
+use crate::util::{is_proxy_side_error, mono_ms};
 use wayhouse_config::features::{ACL, GEO};
 
 /// Max datagram we will relay in either direction.
@@ -1068,8 +1068,11 @@ async fn open_session(
     let upstream = match connect_upstream(backend, up_src).await {
         Ok(u) => Arc::new(u),
         Err(e) => {
-            // Running out of fds or ports is ours, not the backend's.
-            if let Some(g) = guard.as_ref().filter(|_| !is_local_resource_error(&e)) {
+            // A local shortage or a source we cannot bind is ours, not the backend's.
+            if let Some(g) = guard
+                .as_ref()
+                .filter(|_| !is_proxy_side_error(&e, cfg.transparent))
+            {
                 g.observe(false);
             }
             tracing::warn!(
@@ -1117,7 +1120,10 @@ async fn open_session(
     // the far side, so success proves nothing: the first reply (see
     // `spawn_reply`) is the passive success.
     if let Err(e) = upstream.send(&first_out).await {
-        if let Some(g) = guard.as_ref().filter(|_| !is_local_resource_error(&e)) {
+        if let Some(g) = guard
+            .as_ref()
+            .filter(|_| !is_proxy_side_error(&e, cfg.transparent))
+        {
             g.observe(false);
         }
         tracing::warn!(listener = %cfg.name, %backend, error = %e, "udp first datagram failed");

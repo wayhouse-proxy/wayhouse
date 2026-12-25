@@ -48,6 +48,45 @@ async fn first_reply(sock: &UdpSocket, payload: &[u8], buf: &mut [u8]) -> usize 
     panic!("the listener never answered the first datagram");
 }
 
+/// A datagram the proxy itself cannot send on (too long once the PROXY header is in front) says
+/// nothing about the backend, so it must not count against its health.
+#[tokio::test]
+async fn a_datagram_too_long_to_forward_does_not_mark_the_backend_down() {
+    let backend = echo_backend(1).await;
+    let proxy_addr = free_udp_addr();
+    let cfg = parse_str(&format!(
+        r#"
+pools:
+  - name: p
+    targets: ["{backend}"]
+    proxy_protocol: v2-udp
+    health_check: {{ type: none, interval_sec: 60, fall: 1 }}
+listeners:
+  - name: l
+    bind: "{proxy_addr}"
+    protocol: udp
+    pool: p
+"#
+    ))
+    .unwrap();
+    let runtime = Runtime::start(Snapshot::from_config(&cfg), std::sync::Arc::default(), 1);
+    let handle = runtime.handle();
+    let warm = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    warm.connect(proxy_addr).await.unwrap();
+    first_reply(&warm, b"hi", &mut [0u8; 64]).await;
+
+    let long = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    // 65507 is the most an IPv4 datagram carries.
+    long.send_to(&[0u8; 65507], proxy_addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let snap = handle.current();
+    assert!(snap.pool("p").unwrap().backends()[0].is_healthy());
+    runtime
+        .shutdown_with_grace(Duration::from_millis(100))
+        .await;
+}
+
 #[tokio::test]
 async fn forwards_udp_datagrams_and_reuses_the_session() {
     let b1 = echo_backend(1).await;
