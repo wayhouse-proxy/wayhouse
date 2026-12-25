@@ -123,24 +123,23 @@ CMD ["--data-dir", "/data"]
 
 # Caddy for the web front door (docs/web-proxy.md), published as `wayhouse-caddy`. The spike
 # (#355) used built-in modules only, so this is stock Caddy; we only rebuild it ourselves
-# because the official image's Go toolchain lags the Go security releases (the 2.11.7 image
-# is built with Go 1.26.8; Trivy flags crypto/x509, crypto/tls and net/http, fixed in Go
-# 1.26.9 and 1.26.10, and golang.org/x/net/http2; Caddy 2.11.7 also pins go-jose/v4 4.1.5,
-# affected by the JWK-parsing DoS fixed in 4.1.6). The build stage below compiles the pinned
-# Caddy with a patched Go, golang.org/x/net and go-jose and the final stage swaps that binary in.
-# Bump: change CADDY_VERSION and XCADDY_VERSION / GOLANG_X_NET_VERSION / GO_JOSE_VERSION (Dependabot does not track
+# because the official image lags the Go security releases: Trivy flags Go before 1.26.12
+# (net/http, mime), golang.org/x/net before 0.64.0 and klauspost/compress before 1.20.2 (zstd),
+# and Caddy 2.11.9 requires x/net 0.60.0 and compress 1.20.1. The build stage below compiles the
+# pinned Caddy with patched versions of the three and the final stage swaps that binary in.
+# Bump: change CADDY_VERSION and XCADDY_VERSION / GOLANG_X_NET_VERSION / COMPRESS_VERSION (Dependabot does not track
 # these ARGs), the golang tag/digest (`docker manifest inspect golang:<ver>-alpine`)
 # and the `FROM caddy:<ver>@sha256:…` line (index digest of `docker manifest inspect caddy:<ver>`);
 # deploy/check-caddy-image.sh then checks the image reports that version. Drop the build stage
 # once the official caddy image ships a Go with the fixes. For a DNS-01 module add
 # `--with <module>` to the xcaddy line and re-pin.
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS caddy-build
 ARG TARGETOS
 ARG TARGETARCH
-ARG CADDY_VERSION=2.11.7
+ARG CADDY_VERSION=2.11.9
 ARG XCADDY_VERSION=0.4.7
-ARG GOLANG_X_NET_VERSION=0.62.0
-ARG GO_JOSE_VERSION=4.1.6
+ARG GOLANG_X_NET_VERSION=0.64.0
+ARG COMPRESS_VERSION=1.20.2
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 # sum.golang.org drops the odd request (HTTP/2 INTERNAL_ERROR) and fails a CI build; retry with
 # backoff. Verification stays on: a retry re-checks every module, it never skips one.
@@ -149,9 +148,9 @@ RUN retry() { for d in 0 10 30 60; do sleep $d; "$@" && return 0; done; return 1
 RUN retry() { for d in 0 10 30 60; do sleep $d; "$@" && return 0; done; return 1; }; \
     retry env GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build v${CADDY_VERSION} \
       --replace golang.org/x/net=golang.org/x/net@v${GOLANG_X_NET_VERSION} \
-      --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v${GO_JOSE_VERSION} \
+      --replace github.com/klauspost/compress=github.com/klauspost/compress@v${COMPRESS_VERSION} \
       --output /out/caddy
-FROM caddy:2.11.7@sha256:3095ad245c353e3bdb27a38f22a095c1cfa9e295ab21c0214c3e72b0e2960525 AS wayhouse-caddy
+FROM caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 AS wayhouse-caddy
 # The base image grants /usr/bin/caddy cap_net_bind_service as a file capability. We listen
 # on high ports and run unprivileged, and a file capability makes exec fail once a
 # deployment drops all capabilities (a common k8s hardening). COPY --from replaces the file
